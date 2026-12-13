@@ -1,0 +1,365 @@
+{
+  "label": "hybrid_best_strict",
+  "timestamp": "2026-12-13 16:52:46",
+  "url": "http://127.0.0.1:8179",
+  "model": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+  "engine_version": "0.1.75.2",
+  "avg_uncached_prefill_tok_s": 1088.17,
+  "avg_decode_tok_s": 97.42,
+  "cases": [
+    {
+      "id": "p1_short_direct",
+      "description": "Short prompt, direct answer (thinking off)",
+      "wall_s": 3.072,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 50,
+        "completion_tokens": 180,
+        "total_tokens": 230,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 50,
+        "prompt_ms": 557.3,
+        "prompt_per_token_ms": 11.146,
+        "prompt_per_second": 89.7,
+        "predicted_n": 180,
+        "predicted_ms": 2507.4,
+        "predicted_per_token_ms": 13.93,
+        "predicted_per_second": 71.8,
+        "draft_n": 121,
+        "draft_n_accepted": 77
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 50,
+          "reused_tokens": 0,
+          "read_tokens": 50,
+          "prompt_ms": 557.0,
+          "prompt_tok_s": 89.7,
+          "generated_tokens": 180,
+          "decode_ms": 2507.0,
+          "decode_tok_s": 71.8,
+          "drafts_accepted": 77,
+          "drafts_total": 121,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 90.1,
+          "hits": 63885,
+          "lookups": 70883
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.3,
+          "block_reads": 83160,
+          "ram_read_mib": 2.3
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 940,
+      "content_preview": "- **Token reuse across experts**: Multiple experts may process the same token's activation vector; staging it in shared memory lets all experts within a block read from fast on-chip SRAM instead of re"
+    },
+    {
+      "id": "p2_prose_2k",
+      "description": "~2.2K token technical context prefill + prose synthesis (thinking off)",
+      "wall_s": 4.734,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 2108,
+        "completion_tokens": 220,
+        "total_tokens": 2328,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2108,
+        "prompt_ms": 2436.6,
+        "prompt_per_token_ms": 1.156,
+        "prompt_per_second": 865.1,
+        "predicted_n": 220,
+        "predicted_ms": 2288.8,
+        "predicted_per_token_ms": 10.404,
+        "predicted_per_second": 96.1,
+        "draft_n": 158,
+        "draft_n_accepted": 118
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 2108,
+          "reused_tokens": 0,
+          "read_tokens": 2108,
+          "prompt_ms": 2437.0,
+          "prompt_tok_s": 865.1,
+          "generated_tokens": 220,
+          "decode_ms": 2289.0,
+          "decode_tok_s": 96.1,
+          "drafts_accepted": 118,
+          "drafts_total": 158,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 95.1,
+          "hits": 78989,
+          "lookups": 83030
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.57,
+          "block_reads": 1355600,
+          "ram_read_mib": 23.4
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 871,
+      "content_preview": "# VRAM Budget vs. PCIe Transfer vs. Kernel Occupancy \u2014 6-Point Optimization Checklist\n\nBased on the engineering notes, here is a structured checklist that prioritizes the three bottleneck domains in o"
+    },
+    {
+      "id": "p3_code_8k",
+      "description": "~8K token C++/HIP code prefill + analysis/code output (thinking off)",
+      "wall_s": 11.032,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 11816,
+        "completion_tokens": 256,
+        "total_tokens": 12072,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 11816,
+        "prompt_ms": 8276.9,
+        "prompt_per_token_ms": 0.7,
+        "prompt_per_second": 1427.6,
+        "predicted_n": 256,
+        "predicted_ms": 2736.7,
+        "predicted_per_token_ms": 10.69,
+        "predicted_per_second": 93.5,
+        "draft_n": 194,
+        "draft_n_accepted": 137
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 11816,
+          "reused_tokens": 0,
+          "read_tokens": 11816,
+          "prompt_ms": 8277.0,
+          "prompt_tok_s": 1427.6,
+          "generated_tokens": 256,
+          "decode_ms": 2737.0,
+          "decode_tok_s": 93.5,
+          "drafts_accepted": 137,
+          "drafts_total": 194,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 95.1,
+          "hits": 95003,
+          "lookups": 99893
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 98.41,
+          "block_reads": 1627780,
+          "ram_read_mib": 104.1
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 1053,
+      "content_preview": "Here is the analysis of the alignment and pointer-aliasing hazards present in the generated code, followed by the corrected device helper template.\n\n### Analysis of Hazards\n\n1.  **Strict Aliasing Viol"
+    },
+    {
+      "id": "p4_cached_followup",
+      "description": "Multi-turn continuation reusing p3_code_8k prefix in KV cache",
+      "wall_s": 2.403,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 12128,
+        "completion_tokens": 200,
+        "total_tokens": 12328,
+        "prompt_tokens_details": {
+          "cached_tokens": 12071
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 12071,
+        "prompt_n": 57,
+        "prompt_ms": 402.7,
+        "prompt_per_token_ms": 7.065,
+        "prompt_per_second": 141.5,
+        "predicted_n": 200,
+        "predicted_ms": 1989.3,
+        "predicted_per_token_ms": 9.947,
+        "predicted_per_second": 100.5,
+        "draft_n": 128,
+        "draft_n_accepted": 110
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 12128,
+          "reused_tokens": 12071,
+          "read_tokens": 57,
+          "prompt_ms": 403.0,
+          "prompt_tok_s": 141.6,
+          "generated_tokens": 200,
+          "decode_ms": 1989.0,
+          "decode_tok_s": 100.5,
+          "drafts_accepted": 110,
+          "drafts_total": 128,
+          "checkpoints": 2
+        },
+        "expert_cache": {
+          "hit_rate_pct": 96.1,
+          "hits": 66896,
+          "lookups": 69634
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.08,
+          "block_reads": 3034770,
+          "ram_read_mib": 112.2
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 769,
+      "content_preview": "Based on the previous analysis, the core hazard was the strict aliasing violation and potential misalignment when casting `const int8_t*` to `const int32_t*`. The corrected approach uses `memcpy` to s"
+    },
+    {
+      "id": "p5_thinking_low",
+      "description": "Realistic low-effort reasoning + answer (~1.2K prompt)",
+      "wall_s": 4.609,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 921,
+        "completion_tokens": 384,
+        "total_tokens": 1305,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 384
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 921,
+        "prompt_ms": 1363.2,
+        "prompt_per_token_ms": 1.48,
+        "prompt_per_second": 675.6,
+        "predicted_n": 384,
+        "predicted_ms": 3238.3,
+        "predicted_per_token_ms": 8.433,
+        "predicted_per_second": 118.6,
+        "draft_n": 268,
+        "draft_n_accepted": 234
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 921,
+          "reused_tokens": 0,
+          "read_tokens": 921,
+          "prompt_ms": 1363.0,
+          "prompt_tok_s": 675.6,
+          "generated_tokens": 384,
+          "decode_ms": 3238.0,
+          "decode_tok_s": 118.6,
+          "drafts_accepted": 234,
+          "drafts_total": 268,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 96.8,
+          "hits": 129289,
+          "lookups": 133618
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.72,
+          "block_reads": 1173710,
+          "ram_read_mib": 13.1
+        }
+      },
+      "reasoning_chars": 909,
+      "content_chars": 0,
+      "content_preview": ""
+    },
+    {
+      "id": "p6_ram_kv_24k",
+      "description": "~24K prompt exceeding --kv-resident 20480 (forces host-RAM KV streaming)",
+      "wall_s": 18.667,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 24105,
+        "completion_tokens": 128,
+        "total_tokens": 24233,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 24105,
+        "prompt_ms": 17411.7,
+        "prompt_per_token_ms": 0.722,
+        "prompt_per_second": 1384.4,
+        "predicted_n": 128,
+        "predicted_ms": 1230.5,
+        "predicted_per_token_ms": 9.613,
+        "predicted_per_second": 104.0,
+        "draft_n": 77,
+        "draft_n_accepted": 75
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 24105,
+          "reused_tokens": 0,
+          "read_tokens": 24105,
+          "prompt_ms": 17412.0,
+          "prompt_tok_s": 1384.4,
+          "generated_tokens": 128,
+          "decode_ms": 1231.0,
+          "decode_tok_s": 104.0,
+          "drafts_accepted": 75,
+          "drafts_total": 77,
+          "checkpoints": 2
+        },
+        "expert_cache": {
+          "hit_rate_pct": 94.1,
+          "hits": 39067,
+          "lookups": 41505
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 94.81,
+          "block_reads": 688090,
+          "ram_read_mib": 144.0
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 579,
+      "content_preview": "Based on the text provided, which consists of identical \"Note\" and \"Observation\" pairs repeated from #0 through #299, here is the summary of the recurring bottleneck themes:\n\n1.  **Latency Component B"
+    }
+  ]
+}

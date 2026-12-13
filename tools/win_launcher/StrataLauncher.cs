@@ -1,0 +1,1514 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace StrataLauncher
+{
+    internal static class Program
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            bool smokeUi = false;
+            bool expandOpt = false;
+            string testConfig = null;
+            string screenshotPath = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--smoke-ui", StringComparison.OrdinalIgnoreCase))
+                    smokeUi = true;
+                else if (string.Equals(args[i], "--expand-optional", StringComparison.OrdinalIgnoreCase))
+                    expandOpt = true;
+                else if (string.Equals(args[i], "--test-config", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    testConfig = args[++i];
+                else if (string.Equals(args[i], "--screenshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    screenshotPath = args[++i];
+            }
+
+            using (var form = new LauncherForm(smokeUi, testConfig, screenshotPath, expandOpt))
+            {
+                Application.Run(form);
+                if (form.ExitCode != 0) return form.ExitCode;
+            }
+            return 0;
+        }
+    }
+
+    internal sealed class LauncherForm : Form
+    {
+        private readonly string _binDir;
+        private readonly string _repoRoot;
+        private readonly string _stateFile;
+        private readonly bool _smokeUi;
+        private readonly string _testConfig;
+        private readonly string _screenshotPath;
+        private bool _isLoadingState;
+        public int ExitCode { get; private set; }
+
+        private RadioButton _rbFast;
+        private RadioButton _rbStrict;
+        private RadioButton _rbCustom;
+        private bool _updatingPreset;
+
+        private TextBox _tbPack;
+        private TextBox _tbTrunk;
+        private TextBox _tbPle;
+        private TextBox _tbProfile;
+        private TextBox _tbMtp;
+        private TextBox _tbTokenizer;
+        private TextBox _tbMmproj;
+        private TextBox _tbVisionExe;
+        private TextBox _tbPythonExe;
+
+        private CheckBox _cbUseDenseSameAsTrunk;
+        private CheckBox _cbNoPle;
+        private ComboBox _cmbPleIo;
+        private CheckBox _cbEnableMtp;
+        private NumericUpDown _nudSpec;
+        private TextBox _tbSpecMinP;
+        private CheckBox _cbVision;
+
+        private ComboBox _cmbKv;
+        private ComboBox _cmbMaxCtx;
+        private ComboBox _cmbKvRes;
+        private NumericUpDown _nudPrefill;
+        private NumericUpDown _nudVramRes;
+        private NumericUpDown _nudConvCache;
+        private ComboBox _cmbEffort;
+
+        private CheckBox _cbExperimental;
+        private CheckBox _cbPrefillMmq;
+        private CheckBox _cbDenseI8;
+        private CheckBox _cbExpdec;
+        private CheckBox _cbExpdecDown;
+        private NumericUpDown _nudExpdecR;
+        private NumericUpDown _nudExpdecMinB;
+        private CheckBox _cbProvenSafe;
+        private CheckBox _cbShStreamOff;
+        private CheckBox _cbDeterministic;
+        private NumericUpDown _nudArenaPin;
+        private NumericUpDown _nudRamKeep;
+
+        private TextBox _tbHost;
+        private NumericUpDown _nudPort;
+        private CheckBox _cbOpenBrowser;
+
+        private Button _btnStart;
+        private Button _btnStop;
+        private Button _btnOpenUi;
+        private Label _lblStatus;
+        private RichTextBox _logBox;
+
+        private Panel _modelSpacer;
+        private TableLayoutPanel _optionalGrid;
+        private Button _btnToggleOptional;
+        private bool _showOptional;
+
+        private Process _serverProc;
+        private CancellationTokenSource _healthCts;
+
+        private static readonly Color BgDark = Color.FromArgb(24, 26, 32);
+        private static readonly Color PanelDark = Color.FromArgb(33, 36, 44);
+        private static readonly Color InputDark = Color.FromArgb(43, 47, 58);
+        private static readonly Color BorderDark = Color.FromArgb(62, 68, 82);
+        private static readonly Color TextLight = Color.FromArgb(236, 240, 248);
+        private static readonly Color MutedText = Color.FromArgb(165, 174, 192);
+        private static readonly Color AccentGreen = Color.FromArgb(35, 165, 90);
+        private static readonly Color AccentBlue = Color.FromArgb(56, 132, 244);
+        private static readonly Color AccentRed = Color.FromArgb(212, 68, 72);
+
+        public LauncherForm(bool smokeUi, string testConfig, string screenshotPath, bool expandOpt)
+        {
+            _smokeUi = smokeUi;
+            _testConfig = testConfig;
+            _screenshotPath = screenshotPath;
+            _binDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            _repoRoot = ResolveRepoRoot(_binDir);
+            _stateFile = Path.Combine(_binDir, "launcher_state.json");
+
+            Text = "Strata RDNA2 Launcher (gfx1031 Hybrid Fork)";
+            Size = new Size(1180, 820);
+            MinimumSize = new Size(1060, 720);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = BgDark;
+            ForeColor = TextLight;
+            Font = new Font("Segoe UI", 9.5f);
+
+            BuildUi();
+            ApplyPresetFast();
+            AutoDetectPython();
+            LoadState();
+            if (expandOpt) SetOptionalExpanded(true);
+            HookAutoPersist();
+
+            FormClosing += delegate
+            {
+                if (string.IsNullOrEmpty(_testConfig) && !_smokeUi && string.IsNullOrEmpty(_screenshotPath)) SaveState();
+                StopServerInternal();
+            };
+
+            if (!string.IsNullOrEmpty(_screenshotPath))
+            {
+                Shown += delegate
+                {
+                    PerformLayout();
+                    Refresh();
+                    BeginInvoke(new Action(delegate
+                    {
+                        using (var bmp = new Bitmap(Width, Height))
+                        {
+                            DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                            bmp.Save(_screenshotPath, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        Close();
+                    }));
+                };
+            }
+            else if (_smokeUi)
+            {
+                Shown += delegate
+                {
+                    AppendLog("[smoke-ui] Window initialized cleanly; verifying presets and closing.");
+                    ApplyPresetStrict();
+                    ApplyPresetFast();
+                    var cfg = BuildConfigDict();
+                    AppendLog("[smoke-ui] Built config keys=" + cfg.Count + ", kv=" + _cmbKv.Text + " verified.");
+                    BeginInvoke(new Action(Close));
+                };
+            }
+            else if (!string.IsNullOrEmpty(_testConfig))
+            {
+                Shown += delegate { RunAutomatedTestAsync(_testConfig); };
+            }
+        }
+
+        private static string ResolveRepoRoot(string binDir)
+        {
+            var cur = new DirectoryInfo(binDir);
+            while (cur != null)
+            {
+                if (File.Exists(Path.Combine(cur.FullName, "terminal", "serve", "server.py")))
+                    return cur.FullName;
+                cur = cur.Parent;
+            }
+            return Directory.GetParent(binDir) != null ? Directory.GetParent(binDir).FullName : binDir;
+        }
+
+        private void BuildUi()
+        {
+            var container = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10),
+                BackColor = BgDark
+            };
+
+            // 1. Top Bar: Presets & Utilities
+            var topGroup = MakeGroup("1. Mode Preset · Quick Actions", 64);
+            var topFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true };
+            _rbFast = new RadioButton { Text = "Fast (RDNA2 Hybrid)", AutoSize = true, Checked = true, Margin = new Padding(4, 6, 10, 4) };
+            _rbStrict = new RadioButton { Text = "Strict (Exact)", AutoSize = true, Margin = new Padding(4, 6, 10, 4) };
+            _rbCustom = new RadioButton { Text = "Custom", AutoSize = true, Margin = new Padding(4, 6, 12, 4) };
+            _rbFast.CheckedChanged += delegate { if (_rbFast.Checked && !_updatingPreset) ApplyPresetFast(); };
+            _rbStrict.CheckedChanged += delegate { if (_rbStrict.Checked && !_updatingPreset) ApplyPresetStrict(); };
+
+            topFlow.Controls.Add(_rbFast);
+            topFlow.Controls.Add(_rbStrict);
+            topFlow.Controls.Add(_rbCustom);
+            topFlow.Controls.Add(MakeButton("Auto-Detect Folder...", 146, delegate { AutoDetectModelFolder(); }));
+            topFlow.Controls.Add(MakeButton("Load Config...", 106, delegate { LoadConfigDialog(); }));
+            topFlow.Controls.Add(MakeButton("Save Config...", 106, delegate { SaveConfigDialog(); }));
+            topFlow.Controls.Add(MakeButton("Unpack comgr", 118, delegate { EnsureComgrUnpackedAsync(); }));
+            topFlow.Controls.Add(MakeButton("Check Device", 108, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }));
+            topFlow.Controls.Add(MakeButton("Run Parity Tests", 124, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }));
+            topGroup.Controls.Add(topFlow);
+
+            // 2. Model & Paths Selector (compact core rows + collapsible Optional Paths)
+            var modelGroup = MakeGroup("2. Model Files · Server Python", 180);
+            var modelWrap = new Panel { Dock = DockStyle.Fill, BackColor = PanelDark };
+
+            var mgCore = new TableLayoutPanel { Dock = DockStyle.Top, Height = 120, AutoSize = false, ColumnCount = 4 };
+            mgCore.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
+            mgCore.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            mgCore.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            mgCore.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 232));
+
+            int row = 0;
+            _tbPack = AddPathRow(mgCore, row++, "Pack Folder (--pack):", true, null);
+            mgCore.Controls.Add(new Label { Text = "Optional if --native set", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, row - 1);
+
+            _tbTrunk = AddPathRow(mgCore, row++, "Model GGUF (--native):", false, "GGUF files (*.gguf)|*.gguf|All (*.*)|*.*");
+            _cbUseDenseSameAsTrunk = MakeCheck("Also --native-dense-gguf", true);
+            mgCore.Controls.Add(_cbUseDenseSameAsTrunk, 3, row - 1);
+
+            _tbPle = AddPathRow(mgCore, row++, "PLE GGUF (--ple-gguf):", false, "GGUF files (*.gguf)|*.gguf|All (*.*)|*.*");
+            var plePanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            _cbNoPle = MakeCheck("--no-ple", false);
+            _cmbPleIo = MakeCombo(76, "direct", "mmap", "ram");
+            _cmbPleIo.Margin = new Padding(4, 2, 0, 0);
+            plePanel.Controls.Add(_cbNoPle);
+            plePanel.Controls.Add(_cmbPleIo);
+            mgCore.Controls.Add(plePanel, 3, row - 1);
+
+            _tbPythonExe = AddPathRow(mgCore, row++, "Server Python (.exe):", false, "python.exe|python.exe|All (*.*)|*.*");
+            var pyBtn = MakeButton("Setup .venv", 104, delegate { SetupTerminalVenvAsync(); });
+            pyBtn.Height = 24;
+            pyBtn.Margin = new Padding(2, 2, 0, 0);
+            mgCore.Controls.Add(pyBtn, 3, row - 1);
+
+            // Slim toggle bar for optional paths
+            var optBar = new Panel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(2, 4, 0, 4) };
+            _btnToggleOptional = MakeButton("Show Optional Paths (Profile / MTP / Tokenizer / Vision)", 356, delegate { SetOptionalExpanded(!_showOptional); });
+            _btnToggleOptional.Height = 25;
+            _btnToggleOptional.Dock = DockStyle.Left;
+            var optHint = new Label
+            {
+                Text = "  Hidden unless customized (Auto-Detect fills Profile & MTP)",
+                UseMnemonic = false,
+                ForeColor = MutedText,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            optBar.Controls.Add(optHint);
+            optBar.Controls.Add(_btnToggleOptional);
+
+            // Collapsible 5 optional rows
+            _optionalGrid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 154, AutoSize = false, ColumnCount = 4, Visible = false };
+            _optionalGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
+            _optionalGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _optionalGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            _optionalGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 232));
+
+            int orow = 0;
+            _tbProfile = AddPathRow(_optionalGrid, orow++, "Expert Profile (--expert-profile):", false, "Profile (*.bin)|*.bin|All (*.*)|*.*");
+            _optionalGrid.Controls.Add(new Label { Text = "Optional .bin", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, orow - 1);
+
+            _tbMtp = AddPathRow(_optionalGrid, orow++, "MTP Draft Dir (--mtp):", true, null);
+            var mtpPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            _cbEnableMtp = MakeCheck("MTP", true);
+            _cbEnableMtp.Margin = new Padding(2, 4, 4, 0);
+            _nudSpec = MakeNum(0, 8, 3, 42);
+            _tbSpecMinP = new TextBox { Text = "0.5", Width = 40, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 0, 0) };
+            mtpPanel.Controls.Add(_cbEnableMtp);
+            mtpPanel.Controls.Add(new Label { Text = "spec:", ForeColor = MutedText, AutoSize = true, Margin = new Padding(2, 5, 2, 0) });
+            mtpPanel.Controls.Add(_nudSpec);
+            mtpPanel.Controls.Add(new Label { Text = "min-p:", ForeColor = MutedText, AutoSize = true, Margin = new Padding(4, 5, 2, 0) });
+            mtpPanel.Controls.Add(_tbSpecMinP);
+            _optionalGrid.Controls.Add(mtpPanel, 3, orow - 1);
+
+            _tbTokenizer = AddPathRow(_optionalGrid, orow++, "Tokenizer Dir:", true, null);
+            _optionalGrid.Controls.Add(new Label { Text = "Default: <pack>\\tokenizer", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, orow - 1);
+
+            _tbMmproj = AddPathRow(_optionalGrid, orow++, "Vision mmproj GGUF:", false, "GGUF files (*.gguf)|*.gguf|All (*.*)|*.*");
+            _cbVision = MakeCheck("Enable --vision", false);
+            _optionalGrid.Controls.Add(_cbVision, 3, orow - 1);
+
+            _tbVisionExe = AddPathRow(_optionalGrid, orow++, "Vision Executable:", false, "Executable (*.exe)|*.exe|All (*.*)|*.*");
+            _optionalGrid.Controls.Add(new Label { Text = "Optional if vision off", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, orow - 1);
+
+            // Reverse add order for Dock=Top stacking inside Panel
+            modelWrap.Controls.Add(_optionalGrid);
+            modelWrap.Controls.Add(optBar);
+            modelWrap.Controls.Add(mgCore);
+            modelGroup.Controls.Add(modelWrap);
+
+            // 3. KV Cache & RDNA2 Kernel Toggles (structured 4-row grid, never overflows horizontally)
+            var tuneGroup = MakeGroup("3. 256K KV Cache · RDNA2 Kernel Toggles · Server Endpoint", 162);
+            var tg = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 1, RowCount = 4 };
+            tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 33));
+            tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 33));
+            tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+            tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+
+            var rowA = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            _cmbKv = MakeCombo(78, "nvfp4", "q4_0", "k8v4", "int8", "fp16", "fp8");
+            _cmbMaxCtx = MakeEditableCombo(86, "262144", "131072", "65536", "32768", "16384");
+            _cmbKvRes = MakeEditableCombo(78, "20480", "36864", "0");
+            _nudPrefill = MakeNum(512, 16384, 4096, 62);
+            _nudVramRes = MakeNum(64, 4096, 256, 56);
+            _nudConvCache = MakeNum(0, 16384, 0, 52);
+            _cmbEffort = MakeCombo(74, "high", "medium", "low", "off");
+            AddLabeled(rowA, "KV (--kv):", _cmbKv);
+            AddLabeled(rowA, "Max Ctx:", _cmbMaxCtx);
+            AddLabeled(rowA, "KV VRAM Cells:", _cmbKvRes);
+            AddLabeled(rowA, "Prefill:", _nudPrefill);
+            AddLabeled(rowA, "VRAM Res MiB:", _nudVramRes);
+            AddLabeled(rowA, "Conv Cache:", _nudConvCache);
+            AddLabeled(rowA, "Thinking:", _cmbEffort);
+            tg.Controls.Add(rowA, 0, 0);
+
+            var rowB = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            _nudArenaPin = MakeNum(0, 64, 11, 46);
+            _nudRamKeep = MakeNum(0, 64, 4, 46);
+            _nudExpdecR = MakeNum(1, 8, 2, 44);
+            _nudExpdecMinB = MakeNum(1, 16, 2, 44);
+            _tbHost = new TextBox { Text = "127.0.0.1", Width = 96, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 6, 0) };
+            _nudPort = MakeNum(1024, 65535, 8179, 64);
+            _cbOpenBrowser = MakeCheck("Open Browser Ready", false);
+            AddLabeled(rowB, "Arena Pin (GiB):", _nudArenaPin);
+            AddLabeled(rowB, "RAM Keep (GiB):", _nudRamKeep);
+            AddLabeled(rowB, "EXPDEC R:", _nudExpdecR);
+            AddLabeled(rowB, "MINB:", _nudExpdecMinB);
+            AddLabeled(rowB, "Host:", _tbHost);
+            AddLabeled(rowB, "Port:", _nudPort);
+            rowB.Controls.Add(_cbOpenBrowser);
+            tg.Controls.Add(rowB, 0, 1);
+
+            var rowC = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+            var rowD = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+            for (int c = 0; c < 4; c++)
+            {
+                rowC.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+                rowD.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            }
+
+            _cbExperimental = MakeCheck("Experimental RDNA2 (GFX103X)", true);
+            _cbPrefillMmq = MakeCheck("PREFILL_MMQ (MMQ Prefill)", true);
+            _cbDenseI8 = MakeCheck("DENSE_I8 (+UPMIX / F32O)", true);
+            _cbProvenSafe = MakeCheck("Proven Flags (ROUTE/HC_Q8/TSUM)", true);
+            _cbExpdec = MakeCheck("EXPDEC (Gate/Up Kernel)", true);
+            _cbExpdecDown = MakeCheck("EXPDEC_DOWN (Strict Only)", false);
+            _cbShStreamOff = MakeCheck("SH_STREAM=0 (Win Safe)", true);
+            _cbDeterministic = MakeCheck("--deterministic", false);
+
+            foreach (var cb in new[] { _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbShStreamOff, _cbDeterministic })
+                cb.CheckedChanged += delegate { if (!_updatingPreset) _rbCustom.Checked = true; };
+
+            rowC.Controls.Add(_cbExperimental, 0, 0);
+            rowC.Controls.Add(_cbPrefillMmq, 1, 0);
+            rowC.Controls.Add(_cbDenseI8, 2, 0);
+            rowC.Controls.Add(_cbProvenSafe, 3, 0);
+            rowD.Controls.Add(_cbExpdec, 0, 0);
+            rowD.Controls.Add(_cbExpdecDown, 1, 0);
+            rowD.Controls.Add(_cbShStreamOff, 2, 0);
+            rowD.Controls.Add(_cbDeterministic, 3, 0);
+            tg.Controls.Add(rowC, 0, 2);
+            tg.Controls.Add(rowD, 0, 3);
+
+            tuneGroup.Controls.Add(tg);
+
+            // 4. Launch Controls + Live Log
+            var logGroup = new GroupBox
+            {
+                Text = "4. Server Control · Live Console Output",
+                Dock = DockStyle.Fill,
+                ForeColor = Color.FromArgb(150, 190, 255),
+                BackColor = PanelDark,
+                Padding = new Padding(8, 6, 8, 8)
+            };
+            var logLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            logLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var ctrlFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false };
+            _btnStart = MakeButton("Start Server", 124, delegate { StartServerAsync(); });
+            _btnStart.BackColor = AccentGreen;
+            _btnStop = MakeButton("Stop Server", 110, delegate { StopServerInternal(); });
+            _btnStop.BackColor = AccentRed;
+            _btnStop.Enabled = false;
+            _btnOpenUi = MakeButton("Open Chat UI", 114, delegate { OpenWebUi(); });
+            _btnOpenUi.BackColor = AccentBlue;
+            var btnCopyUrl = MakeButton("Copy /v1 URL", 108, delegate
+            {
+                string u = string.Format("http://{0}:{1}/v1", _tbHost.Text.Trim(), (int)_nudPort.Value);
+                Clipboard.SetText(u);
+                AppendLog("[info] Copied " + u);
+            });
+            var btnClear = MakeButton("Clear Log", 90, delegate { _logBox.Clear(); });
+            _lblStatus = new Label
+            {
+                Text = "Idle (Port 8179 stopped)",
+                AutoSize = true,
+                ForeColor = MutedText,
+                Font = new Font("Segoe UI Semibold", 9.5f),
+                Margin = new Padding(12, 7, 4, 4)
+            };
+
+            ctrlFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnOpenUi, btnCopyUrl, btnClear, _lblStatus });
+            logLayout.Controls.Add(ctrlFlow, 0, 0);
+
+            _logBox = new RichTextBox
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                BackColor = Color.FromArgb(16, 18, 22),
+                ForeColor = Color.FromArgb(215, 224, 234),
+                Font = new Font("Consolas", 9f),
+                BorderStyle = BorderStyle.FixedSingle,
+                WordWrap = false
+            };
+            logLayout.Controls.Add(_logBox, 0, 1);
+            logGroup.Controls.Add(logLayout);
+
+            // Reverse order so Dock=Top stacks top-down and Dock=Fill claims remaining space!
+            _modelSpacer = WithSpacer(modelGroup, 6);
+            container.Controls.Add(logGroup);
+            container.Controls.Add(WithSpacer(tuneGroup, 6));
+            container.Controls.Add(_modelSpacer);
+            container.Controls.Add(WithSpacer(topGroup, 6));
+            Controls.Add(container);
+        }
+
+        private void SetOptionalExpanded(bool expand)
+        {
+            _showOptional = expand;
+            _optionalGrid.Visible = expand;
+            _modelSpacer.Height = (expand ? 336 : 180) + 6;
+            _btnToggleOptional.Text = expand
+                ? "Hide Optional Paths (Profile / MTP / Tokenizer / Vision)"
+                : "Show Optional Paths (Profile / MTP / Tokenizer / Vision)";
+        }
+
+        private static Panel WithSpacer(Control inner, int bottomGap)
+        {
+            return new Panel { Dock = DockStyle.Top, Height = inner.Height + bottomGap, Padding = new Padding(0, 0, 0, bottomGap), Controls = { inner } };
+        }
+
+        private GroupBox MakeGroup(string title, int height)
+        {
+            return new GroupBox
+            {
+                Text = title,
+                Dock = DockStyle.Fill,
+                Height = height,
+                ForeColor = Color.FromArgb(150, 190, 255),
+                BackColor = PanelDark,
+                Padding = new Padding(8, 6, 8, 6)
+            };
+        }
+
+        private Button MakeButton(string text, int width, EventHandler onClick)
+        {
+            var b = new Button
+            {
+                Text = text,
+                Width = width,
+                Height = 29,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = InputDark,
+                ForeColor = TextLight,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(3, 3, 5, 3)
+            };
+            b.FlatAppearance.BorderColor = BorderDark;
+            b.Click += onClick;
+            return b;
+        }
+
+        private CheckBox MakeCheck(string text, bool isChecked)
+        {
+            return new CheckBox
+            {
+                Text = text,
+                Checked = isChecked,
+                AutoSize = true,
+                ForeColor = TextLight,
+                Margin = new Padding(6, 5, 10, 3)
+            };
+        }
+
+        private ComboBox MakeCombo(int width, params string[] items)
+        {
+            var c = new ComboBox
+            {
+                Width = width,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = InputDark,
+                ForeColor = TextLight,
+                FlatStyle = FlatStyle.Flat
+            };
+            c.Items.AddRange(items);
+            if (items.Length > 0) c.SelectedIndex = 0;
+            return c;
+        }
+
+        private ComboBox MakeEditableCombo(int width, params string[] items)
+        {
+            var c = new ComboBox
+            {
+                Width = width,
+                DropDownStyle = ComboBoxStyle.DropDown,
+                BackColor = InputDark,
+                ForeColor = TextLight,
+                FlatStyle = FlatStyle.Flat
+            };
+            c.Items.AddRange(items);
+            if (items.Length > 0) c.Text = items[0];
+            return c;
+        }
+
+        private NumericUpDown MakeNum(int min, int max, int val, int width)
+        {
+            return new NumericUpDown
+            {
+                Minimum = min,
+                Maximum = max,
+                Value = val,
+                Width = width,
+                BackColor = InputDark,
+                ForeColor = TextLight,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+        }
+
+        private void AddLabeled(FlowLayoutPanel panel, string label, Control ctrl)
+        {
+            panel.Controls.Add(new Label
+            {
+                Text = label,
+                AutoSize = true,
+                ForeColor = MutedText,
+                Margin = new Padding(6, 6, 2, 3)
+            });
+            panel.Controls.Add(ctrl);
+        }
+
+        private TextBox AddPathRow(TableLayoutPanel grid, int row, string label, bool isFolder, string filter)
+        {
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            var lbl = new Label { Text = label, ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left };
+            var tb = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = InputDark,
+                ForeColor = TextLight,
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(2, 3, 4, 3)
+            };
+            var btn = MakeButton("Browse...", 84, delegate
+            {
+                if (isFolder)
+                {
+                    using (var fbd = new FolderBrowserDialog())
+                    {
+                        if (Directory.Exists(tb.Text)) fbd.SelectedPath = tb.Text;
+                        if (fbd.ShowDialog(this) == DialogResult.OK)
+                            tb.Text = fbd.SelectedPath;
+                    }
+                }
+                else
+                {
+                    using (var ofd = new OpenFileDialog { Filter = filter ?? "All files (*.*)|*.*" })
+                    {
+                        if (File.Exists(tb.Text)) ofd.InitialDirectory = Path.GetDirectoryName(tb.Text);
+                        if (ofd.ShowDialog(this) == DialogResult.OK)
+                            tb.Text = ofd.FileName;
+                    }
+                }
+            });
+            btn.Height = 24;
+            grid.Controls.Add(lbl, 0, row);
+            grid.Controls.Add(tb, 1, row);
+            grid.Controls.Add(btn, 2, row);
+            return tb;
+        }
+
+        private void ApplyPresetFast()
+        {
+            _updatingPreset = true;
+            _rbFast.Checked = true;
+            _cmbKv.SelectedItem = "nvfp4";
+            _cmbMaxCtx.Text = "262144";
+            _cmbKvRes.Text = "20480";
+            _cbExperimental.Checked = true;
+            _cbPrefillMmq.Checked = true;
+            _cbDenseI8.Checked = true;
+            _cbExpdec.Checked = true;
+            _cbExpdecDown.Checked = false;
+            _nudExpdecR.Value = 2;
+            _nudExpdecMinB.Value = 2;
+            _cbProvenSafe.Checked = true;
+            _cbShStreamOff.Checked = true;
+            _cbDeterministic.Checked = false;
+            _nudArenaPin.Value = 11;
+            _nudRamKeep.Value = 4;
+            _updatingPreset = false;
+        }
+
+        private void ApplyPresetStrict()
+        {
+            _updatingPreset = true;
+            _rbStrict.Checked = true;
+            _cmbKv.SelectedItem = "nvfp4";
+            _cmbMaxCtx.Text = "262144";
+            _cmbKvRes.Text = "20480";
+            _cbExperimental.Checked = false;
+            _cbPrefillMmq.Checked = false;
+            _cbDenseI8.Checked = false;
+            _cbExpdec.Checked = true;
+            _cbExpdecDown.Checked = true;
+            _nudExpdecR.Value = 1;
+            _nudExpdecMinB.Value = 4;
+            _cbProvenSafe.Checked = true;
+            _cbShStreamOff.Checked = true;
+            _cbDeterministic.Checked = false;
+            _nudArenaPin.Value = 11;
+            _nudRamKeep.Value = 4;
+            _updatingPreset = false;
+        }
+
+        private void AutoDetectModelFolder()
+        {
+            using (var fbd = new FolderBrowserDialog { Description = "Pick prepared model folder (auto-fills trunk GGUF, profile, PLE, MTP)" })
+            {
+                if (fbd.ShowDialog(this) != DialogResult.OK) return;
+                _tbPack.Text = _tbPack.Text.Trim();
+                string dir = fbd.SelectedPath;
+                var ggufs = Directory.GetFiles(dir, "*.gguf", SearchOption.AllDirectories);
+                foreach (var g in ggufs)
+                {
+                    string name = Path.GetFileName(g).ToLowerInvariant();
+                    if (name.Contains("ngram") && string.IsNullOrWhiteSpace(_tbPle.Text)) _tbPle.Text = g;
+                    else if (name.Contains("mmproj") && string.IsNullOrWhiteSpace(_tbMmproj.Text)) _tbMmproj.Text = g;
+                    else if (name.Contains("trunk") || (!name.Contains("ngram") && !name.Contains("mmproj"))) _tbTrunk.Text = g;
+                }
+                var profs = Directory.GetFiles(dir, "*expert-profile*.bin", SearchOption.AllDirectories);
+                if (profs.Length > 0) _tbProfile.Text = profs[0];
+                foreach (var d in Directory.GetDirectories(dir, "*mtp*", SearchOption.AllDirectories))
+                {
+                    _tbMtp.Text = d;
+                    break;
+                }
+                SaveState();
+                AppendLog("[auto-detect] Scanned " + dir);
+            }
+        }
+
+        private void AutoDetectPython()
+        {
+            if (!string.IsNullOrWhiteSpace(_tbPythonExe.Text) && File.Exists(_tbPythonExe.Text)) return;
+            var candidates = new[]
+            {
+                Path.Combine(_repoRoot, "terminal", "python", "python.exe"),
+                Path.Combine(_repoRoot, "terminal", ".venv", "Scripts", "python.exe"),
+                Path.Combine(_repoRoot, ".venv", "Scripts", "python.exe"),
+                Path.Combine(_binDir, "python", "python.exe")
+            };
+            foreach (var c in candidates)
+            {
+                if (File.Exists(c)) { _tbPythonExe.Text = c; return; }
+            }
+            string fromWhere = FindOnPath("python.exe");
+            if (!string.IsNullOrEmpty(fromWhere)) _tbPythonExe.Text = fromWhere;
+        }
+
+        private static string FindOnPath(string exeName)
+        {
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (var p in pathEnv.Split(';'))
+            {
+                try
+                {
+                    string cand = Path.Combine(p.Trim(), exeName);
+                    if (File.Exists(cand) && !cand.ToLowerInvariant().Contains("windowsapps"))
+                        return cand;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private Dictionary<string, object> BuildConfigDict()
+        {
+            var args = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_tbPack.Text))
+            {
+                args.Add("--pack");
+                args.Add(_tbPack.Text.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(_tbTrunk.Text))
+            {
+                args.Add("--native");
+                args.Add(_tbTrunk.Text.Trim());
+                if (_cbUseDenseSameAsTrunk.Checked)
+                {
+                    args.Add("--native-dense-gguf");
+                    args.Add(_tbTrunk.Text.Trim());
+                }
+            }
+            if (_cbNoPle.Checked)
+            {
+                args.Add("--no-ple");
+            }
+            else if (!string.IsNullOrWhiteSpace(_tbPle.Text))
+            {
+                args.Add("--ple-gguf");
+                args.Add(_tbPle.Text.Trim());
+                args.Add("--ple-io");
+                args.Add(_cmbPleIo.Text);
+            }
+            if (!string.IsNullOrWhiteSpace(_tbProfile.Text))
+            {
+                args.Add("--expert-profile");
+                args.Add(_tbProfile.Text.Trim());
+            }
+            args.AddRange(new[]
+            {
+                "--expert-cache", "auto",
+                "--prefill", ((int)_nudPrefill.Value).ToString(),
+                "--vram-reserve-mib", ((int)_nudVramRes.Value).ToString(),
+                "--kv", _cmbKv.Text,
+                "--max-context", string.IsNullOrWhiteSpace(_cmbMaxCtx.Text) ? "262144" : _cmbMaxCtx.Text.Trim(),
+                "--kv-resident", string.IsNullOrWhiteSpace(_cmbKvRes.Text) ? "20480" : _cmbKvRes.Text.Trim(),
+                "--conversation-cache-mib", ((int)_nudConvCache.Value).ToString()
+            });
+            if (_cbDeterministic.Checked) args.Add("--deterministic");
+            if (_cbVision.Checked) args.Add("--vision");
+
+            var env = new Dictionary<string, object>();
+            if (!_cbExperimental.Checked)
+                env["STRATA_GFX103X_EXPERIMENTAL"] = "0";
+            env["STRATA_PREFILL_MMQ"] = _cbPrefillMmq.Checked ? "1" : "0";
+            if (_cbDenseI8.Checked)
+            {
+                env["STRATA_DENSE_I8"] = "1";
+                env["STRATA_DENSE_I8_UPMIX"] = "1";
+                env["STRATA_DENSE_I8_F32O"] = "1";
+            }
+            else
+            {
+                env["STRATA_DENSE_I8"] = "0";
+            }
+            env["STRATA_EXPDEC"] = _cbExpdec.Checked ? "1" : "0";
+            env["STRATA_EXPDEC_DOWN"] = _cbExpdecDown.Checked ? "1" : "0";
+            env["STRATA_EXPDEC_R"] = ((int)_nudExpdecR.Value).ToString();
+            env["STRATA_EXPDEC_MINB"] = ((int)_nudExpdecMinB.Value).ToString();
+
+            if (_cbProvenSafe.Checked)
+            {
+                env["STRATA_ROUTE_WIN"] = "1";
+                env["STRATA_HC_Q8"] = "1";
+                env["STRATA_TSUM"] = "1";
+                env["STRATA_CVEC_FUSE"] = "1";
+            }
+            if (_cbShStreamOff.Checked)
+                env["STRATA_SH_STREAM"] = "0";
+            env["STRATA_RAM_KEEP_GIB"] = ((int)_nudRamKeep.Value).ToString();
+            env["STRATA_ARENA_PIN_GIB"] = ((int)_nudArenaPin.Value).ToString();
+            env["STRATA_ROUTE_TAIL_SKIP"] = "0";
+
+            string tokDir = _tbTokenizer.Text.Trim();
+            if (string.IsNullOrEmpty(tokDir) && !string.IsNullOrWhiteSpace(_tbPack.Text))
+            {
+                string guess = Path.Combine(_tbPack.Text.Trim(), "tokenizer");
+                if (Directory.Exists(guess)) tokDir = guess;
+            }
+
+            string logDir = Path.Combine(_binDir, "logs");
+            Directory.CreateDirectory(logDir);
+
+            var cfg = new Dictionary<string, object>
+            {
+                { "arch", "qwen4exp_q4_lite" },
+                { "args", args.ToArray() },
+                { "backend", "hip" },
+                { "cwd", Path.Combine(_repoRoot, "terminal") },
+                { "drafting", "off" },
+                { "effort", _cmbEffort.Text },
+                { "env", env },
+                { "exe", Path.Combine(_binDir, "strata.exe") },
+                { "gpu", 0 },
+                { "gpus_asked", true },
+                { "hip_ordinal", 0 },
+                { "host", _tbHost.Text.Trim() },
+                { "lib_dirs", new[] { _binDir, Path.Combine(_binDir, "rocm", "bin") } },
+                { "log", Path.Combine(logDir, "strata_launcher.log") },
+                { "model_name", "qwen4-35b-a3b-gsq-rco-iq3_xxs" },
+                { "open_browser", _cbOpenBrowser.Checked },
+                { "port", (int)_nudPort.Value },
+                { "thinking", string.Equals(_cmbEffort.Text, "off", StringComparison.OrdinalIgnoreCase) ? "off" : "on" }
+            };
+
+            if (!string.IsNullOrEmpty(tokDir)) cfg["tokenizer"] = tokDir;
+            if (_cbEnableMtp.Checked && !string.IsNullOrWhiteSpace(_tbMtp.Text))
+            {
+                cfg["qwen4_mtp"] = _tbMtp.Text.Trim();
+                cfg["qwen4_mtp_mode"] = "on";
+                cfg["qwen4_mtp_spec"] = (int)_nudSpec.Value;
+                args.Add("--spec");
+                args.Add(((int)_nudSpec.Value).ToString());
+                args.Add("--spec-min-p");
+                args.Add(string.IsNullOrWhiteSpace(_tbSpecMinP.Text) ? "0.5" : _tbSpecMinP.Text.Trim());
+                cfg["args"] = args.ToArray();
+            }
+            if (_cbVision.Checked && !string.IsNullOrWhiteSpace(_tbMmproj.Text))
+            {
+                cfg["vision"] = new Dictionary<string, object>
+                {
+                    { "exe", _tbVisionExe.Text.Trim() },
+                    { "gpu", false },
+                    { "max_tokens", 1024 },
+                    { "mmproj", _tbMmproj.Text.Trim() },
+                    { "model", _tbTrunk.Text.Trim() },
+                    { "threads", 8 }
+                };
+            }
+            return cfg;
+        }
+
+        private bool EnsureComgrUnpackedSync()
+        {
+            string dll = Path.Combine(_binDir, "amd_comgr.dll");
+            string dllRocm = Path.Combine(_binDir, "rocm", "bin", "amd_comgr.dll");
+            if (File.Exists(dll) && File.Exists(dllRocm)) return true;
+            string bat = Path.Combine(_binDir, "unpack_comgr.bat");
+            if (!File.Exists(bat))
+            {
+                AppendLog("[error] Neither amd_comgr.dll nor unpack_comgr.bat exists in " + _binDir);
+                return false;
+            }
+            AppendLog("[unpack] Extracting amd_comgr.dll.zip...");
+            var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"")
+            {
+                WorkingDirectory = _binDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            });
+            string outStr = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            if (!string.IsNullOrWhiteSpace(outStr)) AppendLog(outStr.TrimEnd());
+            return p.ExitCode == 0 && File.Exists(dll);
+        }
+
+        private void EnsureComgrUnpackedAsync()
+        {
+            Task.Run(delegate { EnsureComgrUnpackedSync(); });
+        }
+
+        private void SetupTerminalVenvAsync()
+        {
+            string py = _tbPythonExe.Text.Trim();
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                MessageBox.Show(this, "Pick an existing Python 3.10+ executable first in 'Server Python (.exe)'.", "Python Missing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string termDir = Path.Combine(_repoRoot, "terminal");
+            string req = Path.Combine(termDir, "requirements.txt");
+            string venvDir = Path.Combine(termDir, ".venv");
+            if (!File.Exists(req))
+            {
+                MessageBox.Show(this, "Could not find terminal\\requirements.txt at:\n" + req, "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            Task.Run(delegate
+            {
+                AppendLog("[venv] Creating/updating " + venvDir + " ...");
+                string cmd = string.Format("if not exist \"{0}\\Scripts\\python.exe\" \"{1}\" -m venv \"{0}\" && \"{0}\\Scripts\\python.exe\" -m pip install -r \"{2}\"",
+                    venvDir, py, req);
+                int rc = RunCaptured("cmd.exe", "/c \"" + cmd + "\"", termDir);
+                if (rc == 0)
+                {
+                    string vpy = Path.Combine(venvDir, "Scripts", "python.exe");
+                    BeginInvoke(new Action(delegate { _tbPythonExe.Text = vpy; }));
+                    AppendLog("[venv] Ready: " + vpy);
+                }
+                else
+                {
+                    AppendLog("[venv] Failed with exit code " + rc);
+                }
+            });
+        }
+
+        private void RunUtilityExe(string exeName, string args, string workDir)
+        {
+            Task.Run(delegate
+            {
+                EnsureComgrUnpackedSync();
+                string exe = Path.Combine(_binDir, exeName);
+                RunCaptured(exe, args, workDir);
+            });
+        }
+
+        private void RunUtilityBatch(string batPath)
+        {
+            Task.Run(delegate
+            {
+                RunCaptured("cmd.exe", "/c \"" + batPath + "\"", Path.GetDirectoryName(batPath));
+            });
+        }
+
+        private int RunCaptured(string file, string args, string workDir)
+        {
+            var psi = new ProcessStartInfo(file, args)
+            {
+                WorkingDirectory = workDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.EnvironmentVariables["PATH"] = _binDir + ";" + Path.Combine(_binDir, "rocm", "bin") + ";" + Environment.GetEnvironmentVariable("PATH");
+            using (var p = new Process { StartInfo = psi })
+            {
+                p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+                p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                p.WaitForExit();
+                AppendLog("[exit] " + Path.GetFileName(file) + " -> " + p.ExitCode);
+                return p.ExitCode;
+            }
+        }
+
+        private void AlertUser(string text, string caption, MessageBoxIcon icon)
+        {
+            AppendLog("[alert] " + caption + ": " + text);
+            if (!string.IsNullOrEmpty(_testConfig) || _smokeUi)
+                throw new InvalidOperationException(caption + ": " + text);
+            MessageBox.Show(this, text, caption, MessageBoxButtons.OK, icon);
+        }
+
+        private void StartServerAsync()
+        {
+            if (_serverProc != null && !_serverProc.HasExited) return;
+            string py = _tbPythonExe.Text.Trim();
+            string serverPy = Path.Combine(_repoRoot, "terminal", "serve", "server.py");
+            if (!File.Exists(serverPy))
+            {
+                AlertUser("terminal\\serve\\server.py not found under:\n" + _repoRoot, "Missing Repo Files", MessageBoxIcon.Error);
+                return;
+            }
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AlertUser("Select a Python 3.10+ executable (with terminal\\requirements.txt installed) or click 'Setup .venv'.", "Python Missing", MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_tbTrunk.Text) || !File.Exists(_tbTrunk.Text.Trim()))
+            {
+                AlertUser("Select a valid native Trunk GGUF model file first.", "Model Missing", MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(_testConfig) && !_smokeUi) SaveState();
+            var cfg = BuildConfigDict();
+            string cfgPath = Path.Combine(_binDir, "active_launch_config.json");
+            WriteJsonUtf8NoBom(cfgPath, cfg);
+
+            string host = _tbHost.Text.Trim();
+            int port = (int)_nudPort.Value;
+
+            _btnStart.Enabled = false;
+            _btnStop.Enabled = true;
+            SetStatus("Starting engine (loading weights)...", Color.Gold);
+
+            Task.Run(delegate
+            {
+                if (!EnsureComgrUnpackedSync())
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        _btnStart.Enabled = true;
+                        _btnStop.Enabled = false;
+                        SetStatus("Failed to unpack amd_comgr.dll", AccentRed);
+                    }));
+                    return;
+                }
+
+                string cliArgs = string.Format("\"{0}\" --engine strata --config \"{1}\" --host {2} --port {3} --offline --no-api-key",
+                    serverPy, cfgPath, host, port);
+                var psi = new ProcessStartInfo(py, cliArgs)
+                {
+                    WorkingDirectory = Path.Combine(_repoRoot, "terminal"),
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                psi.EnvironmentVariables["STRATA_NO_PRESET"] = "1";
+                psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+
+                try
+                {
+                    _serverProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                    _serverProc.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+                    _serverProc.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+                    _serverProc.Exited += delegate
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            _btnStart.Enabled = true;
+                            _btnStop.Enabled = false;
+                            SetStatus("Stopped (exit " + (_serverProc != null ? _serverProc.ExitCode.ToString() : "?") + ")", MutedText);
+                        }));
+                    };
+                    _serverProc.Start();
+                    _serverProc.BeginOutputReadLine();
+                    _serverProc.BeginErrorReadLine();
+                    AppendLog("[launch] Started PID=" + _serverProc.Id + " config=" + cfgPath);
+
+                    _healthCts = new CancellationTokenSource();
+                    PollHealthLoop(host, port, _healthCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[error] " + ex.Message);
+                    BeginInvoke(new Action(delegate
+                    {
+                        _btnStart.Enabled = true;
+                        _btnStop.Enabled = false;
+                        SetStatus("Launch failed", AccentRed);
+                    }));
+                }
+            });
+        }
+
+        private void PollHealthLoop(string host, int port, CancellationToken ct)
+        {
+            string url = string.Format("http://{0}:{1}/health", host, port);
+            while (!ct.IsCancellationRequested && _serverProc != null && !_serverProc.HasExited)
+            {
+                try
+                {
+                    using (var wc = new WebClient())
+                    {
+                        string body = wc.DownloadString(url);
+                        if (body.Contains("\"loaded\":true") || body.Contains("\"loaded\": true"))
+                        {
+                            BeginInvoke(new Action(delegate
+                            {
+                                SetStatus(string.Format("READY http://{0}:{1}/v1", host, port), Color.LightGreen);
+                                if (_cbOpenBrowser.Checked) OpenWebUi();
+                            }));
+                            return;
+                        }
+                    }
+                }
+                catch { }
+                Thread.Sleep(1000);
+            }
+        }
+
+        private void StopServerInternal()
+        {
+            try
+            {
+                if (_healthCts != null) _healthCts.Cancel();
+                if (_serverProc != null && !_serverProc.HasExited)
+                {
+                    AppendLog("[stop] Terminating server PID=" + _serverProc.Id + "...");
+                    Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + _serverProc.Id)
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    }).WaitForExit();
+                }
+            }
+            catch { }
+        }
+
+        private void OpenWebUi()
+        {
+            string u = string.Format("http://{0}:{1}/", _tbHost.Text.Trim(), (int)_nudPort.Value);
+            Process.Start(new ProcessStartInfo(u) { UseShellExecute = true });
+        }
+
+        private void SaveConfigDialog()
+        {
+            using (var sfd = new SaveFileDialog { Filter = "JSON (*.json)|*.json", FileName = "strata_config.json" })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                WriteJsonUtf8NoBom(sfd.FileName, BuildConfigDict());
+                AppendLog("[config] Saved " + sfd.FileName);
+            }
+        }
+
+        private void LoadConfigDialog()
+        {
+            using (var ofd = new OpenFileDialog { Filter = "JSON (*.json)|*.json" })
+            {
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                ApplyConfigFromJson(File.ReadAllText(ofd.FileName, Encoding.UTF8));
+                AppendLog("[config] Loaded " + ofd.FileName);
+            }
+        }
+
+        private static void SetNumClamped(NumericUpDown nud, decimal v)
+        {
+            if (v < nud.Minimum) v = nud.Minimum;
+            if (v > nud.Maximum) v = nud.Maximum;
+            nud.Value = v;
+        }
+
+        private void ApplyConfigFromJson(string json)
+        {
+            var ser = new JavaScriptSerializer();
+            var d = ser.Deserialize<Dictionary<string, object>>(json);
+            if (d == null) return;
+            _updatingPreset = true;
+            try
+            {
+                if (d.ContainsKey("args") && d["args"] is IList)
+                {
+                    var a = (IList)d["args"];
+                    _cbDeterministic.Checked = false;
+                    _cbVision.Checked = false;
+                    _cbNoPle.Checked = false;
+                    _cbUseDenseSameAsTrunk.Checked = false;
+                    for (int i = 0; i < a.Count; i++)
+                    {
+                        string k = Convert.ToString(a[i]);
+                        string v = (i + 1 < a.Count) ? Convert.ToString(a[i + 1]) : "";
+                        if (k == "--pack") { _tbPack.Text = v; i++; }
+                        else if (k == "--native") { _tbTrunk.Text = v; i++; }
+                        else if (k == "--native-dense-gguf") { _cbUseDenseSameAsTrunk.Checked = true; i++; }
+                        else if (k == "--ple-gguf") { _tbPle.Text = v; i++; }
+                        else if (k == "--ple-io") { if (_cmbPleIo.Items.Contains(v)) _cmbPleIo.SelectedItem = v; i++; }
+                        else if (k == "--no-ple") _cbNoPle.Checked = true;
+                        else if (k == "--expert-profile") { _tbProfile.Text = v; i++; }
+                        else if (k == "--kv") { if (_cmbKv.Items.Contains(v)) _cmbKv.SelectedItem = v; i++; }
+                        else if (k == "--max-context") { _cmbMaxCtx.Text = v; i++; }
+                        else if (k == "--kv-resident") { _cmbKvRes.Text = v; i++; }
+                        else if (k == "--prefill") { int n; if (int.TryParse(v, out n)) SetNumClamped(_nudPrefill, n); i++; }
+                        else if (k == "--vram-reserve-mib") { int n; if (int.TryParse(v, out n)) SetNumClamped(_nudVramRes, n); i++; }
+                        else if (k == "--conversation-cache-mib") { int n; if (int.TryParse(v, out n)) SetNumClamped(_nudConvCache, n); i++; }
+                        else if (k == "--deterministic") _cbDeterministic.Checked = true;
+                        else if (k == "--vision") _cbVision.Checked = true;
+                        else if (k == "--spec-min-p") { _tbSpecMinP.Text = v; i++; }
+                    }
+                }
+                if (d.ContainsKey("tokenizer")) _tbTokenizer.Text = Convert.ToString(d["tokenizer"]);
+                if (d.ContainsKey("qwen4_mtp")) { _tbMtp.Text = Convert.ToString(d["qwen4_mtp"]); _cbEnableMtp.Checked = !string.IsNullOrWhiteSpace(_tbMtp.Text); }
+                if (d.ContainsKey("qwen4_mtp_spec")) SetNumClamped(_nudSpec, Convert.ToInt32(d["qwen4_mtp_spec"]));
+                if (d.ContainsKey("effort")) { string eff = Convert.ToString(d["effort"]); if (_cmbEffort.Items.Contains(eff)) _cmbEffort.SelectedItem = eff; }
+                if (d.ContainsKey("port")) SetNumClamped(_nudPort, Convert.ToInt32(d["port"]));
+                if (d.ContainsKey("host")) _tbHost.Text = Convert.ToString(d["host"]);
+                if (d.ContainsKey("vision") && d["vision"] is IDictionary)
+                {
+                    var vis = (IDictionary)d["vision"];
+                    if (vis.Contains("mmproj")) _tbMmproj.Text = Convert.ToString(vis["mmproj"]);
+                    if (vis.Contains("exe")) _tbVisionExe.Text = Convert.ToString(vis["exe"]);
+                }
+                if (d.ContainsKey("env") && d["env"] is IDictionary)
+                {
+                    var env = (IDictionary)d["env"];
+                    _cbExperimental.Checked = !env.Contains("STRATA_GFX103X_EXPERIMENTAL") || Convert.ToString(env["STRATA_GFX103X_EXPERIMENTAL"]) != "0";
+                    _cbPrefillMmq.Checked = env.Contains("STRATA_PREFILL_MMQ") && Convert.ToString(env["STRATA_PREFILL_MMQ"]) == "1";
+                    _cbDenseI8.Checked = env.Contains("STRATA_DENSE_I8") && Convert.ToString(env["STRATA_DENSE_I8"]) == "1";
+                    _cbExpdec.Checked = !env.Contains("STRATA_EXPDEC") || Convert.ToString(env["STRATA_EXPDEC"]) == "1";
+                    _cbExpdecDown.Checked = env.Contains("STRATA_EXPDEC_DOWN") && Convert.ToString(env["STRATA_EXPDEC_DOWN"]) == "1";
+                    _cbProvenSafe.Checked = !env.Contains("STRATA_ROUTE_WIN") || Convert.ToString(env["STRATA_ROUTE_WIN"]) == "1";
+                    _cbShStreamOff.Checked = !env.Contains("STRATA_SH_STREAM") || Convert.ToString(env["STRATA_SH_STREAM"]) == "0";
+                    if (env.Contains("STRATA_EXPDEC_R")) SetNumClamped(_nudExpdecR, Convert.ToInt32(env["STRATA_EXPDEC_R"]));
+                    if (env.Contains("STRATA_EXPDEC_MINB")) SetNumClamped(_nudExpdecMinB, Convert.ToInt32(env["STRATA_EXPDEC_MINB"]));
+                    if (env.Contains("STRATA_ARENA_PIN_GIB")) SetNumClamped(_nudArenaPin, Convert.ToInt32(env["STRATA_ARENA_PIN_GIB"]));
+                    if (env.Contains("STRATA_RAM_KEEP_GIB")) SetNumClamped(_nudRamKeep, Convert.ToInt32(env["STRATA_RAM_KEEP_GIB"]));
+                }
+                _rbCustom.Checked = true;
+            }
+            finally
+            {
+                _updatingPreset = false;
+            }
+        }
+
+        private void RunAutomatedTestAsync(string configPath)
+        {
+            ExitCode = 1;
+            Task.Run(delegate
+            {
+                try
+                {
+                    AppendLog("[test-config] Loading " + configPath);
+                    string raw = File.ReadAllText(configPath, Encoding.UTF8);
+                    Invoke(new Action(delegate
+                    {
+                        ApplyConfigFromJson(raw);
+                        var ser = new JavaScriptSerializer();
+                        var d = ser.Deserialize<Dictionary<string, object>>(raw);
+                        if (d != null && d.ContainsKey("python")) _tbPythonExe.Text = Convert.ToString(d["python"]);
+                        StartServerAsync();
+                    }));
+
+                    string host = "127.0.0.1";
+                    int port = 8179;
+                    var d0 = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
+                    if (d0 != null && d0.ContainsKey("host")) host = Convert.ToString(d0["host"]);
+                    if (d0 != null && d0.ContainsKey("port")) port = Convert.ToInt32(d0["port"]);
+
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(150);
+                    bool ready = false;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        try
+                        {
+                            using (var wc = new WebClient())
+                            {
+                                string body = wc.DownloadString(string.Format("http://{0}:{1}/health", host, port));
+                                if (body.Contains("\"loaded\":true") || body.Contains("\"loaded\": true"))
+                                {
+                                    AppendLog("[test-config] HEALTH_OK: " + body);
+                                    ready = true;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                        Thread.Sleep(1000);
+                    }
+                    if (!ready) throw new Exception("Timed out waiting for /health");
+
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers[HttpRequestHeader.ContentType] = "application/json";
+                        string req = "{\"model\":\"qwen4-35b-a3b-gsq-rco-iq3_xxs\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: LAUNCHER_TEST_OK\"}],\"max_tokens\":24,\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}}";
+                        string resp = wc.UploadString(string.Format("http://{0}:{1}/v1/chat/completions", host, port), req);
+                        AppendLog("[test-config] CHAT_OK: " + resp.Substring(0, Math.Min(300, resp.Length)));
+                    }
+
+                    StopServerInternal();
+                    ExitCode = 0;
+                    AppendLog("[test-config] PASSED cleanly.");
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[test-config] FAILED: " + ex);
+                    StopServerInternal();
+                    ExitCode = 1;
+                }
+                finally
+                {
+                    Thread.Sleep(500);
+                    BeginInvoke(new Action(Close));
+                }
+            });
+        }
+
+        private void HookAutoPersist()
+        {
+            EventHandler onChange = delegate { if (!_isLoadingState && !_updatingPreset) SaveState(); };
+            foreach (var tb in new[] { _tbPack, _tbTrunk, _tbPle, _tbProfile, _tbMtp, _tbSpecMinP, _tbTokenizer, _tbMmproj, _tbVisionExe, _tbPythonExe, _tbHost })
+                tb.TextChanged += onChange;
+            foreach (var cb in new[] { _cbUseDenseSameAsTrunk, _cbNoPle, _cbEnableMtp, _cbVision, _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbShStreamOff, _cbDeterministic, _cbOpenBrowser })
+                cb.CheckedChanged += onChange;
+            foreach (var cmb in new[] { _cmbPleIo, _cmbKv, _cmbMaxCtx, _cmbKvRes, _cmbEffort })
+            {
+                cmb.SelectedIndexChanged += onChange;
+                cmb.TextChanged += onChange;
+            }
+            foreach (var nud in new[] { _nudSpec, _nudPrefill, _nudVramRes, _nudConvCache, _nudArenaPin, _nudRamKeep, _nudExpdecR, _nudExpdecMinB, _nudPort })
+                nud.ValueChanged += onChange;
+            _rbFast.CheckedChanged += onChange;
+            _rbStrict.CheckedChanged += onChange;
+            _rbCustom.CheckedChanged += onChange;
+        }
+
+        private Dictionary<string, object> CaptureFieldsDict()
+        {
+            return new Dictionary<string, object>
+            {
+                { "preset", _rbFast.Checked ? "fast" : (_rbStrict.Checked ? "strict" : "custom") },
+                { "show_optional", _showOptional },
+                { "pack", _tbPack.Text.Trim() },
+                { "trunk", _tbTrunk.Text.Trim() },
+                { "use_dense_same", _cbUseDenseSameAsTrunk.Checked },
+                { "ple", _tbPle.Text.Trim() },
+                { "no_ple", _cbNoPle.Checked },
+                { "ple_io", _cmbPleIo.Text },
+                { "profile", _tbProfile.Text.Trim() },
+                { "mtp", _tbMtp.Text.Trim() },
+                { "enable_mtp", _cbEnableMtp.Checked },
+                { "spec", (int)_nudSpec.Value },
+                { "spec_min_p", _tbSpecMinP.Text.Trim() },
+                { "tokenizer", _tbTokenizer.Text.Trim() },
+                { "mmproj", _tbMmproj.Text.Trim() },
+                { "vision_exe", _tbVisionExe.Text.Trim() },
+                { "enable_vision", _cbVision.Checked },
+                { "python", _tbPythonExe.Text.Trim() },
+                { "kv", _cmbKv.Text },
+                { "max_ctx", _cmbMaxCtx.Text.Trim() },
+                { "kv_res", _cmbKvRes.Text.Trim() },
+                { "prefill", (int)_nudPrefill.Value },
+                { "vram_res", (int)_nudVramRes.Value },
+                { "conv_cache", (int)_nudConvCache.Value },
+                { "effort", _cmbEffort.Text },
+                { "arena_pin", (int)_nudArenaPin.Value },
+                { "ram_keep", (int)_nudRamKeep.Value },
+                { "expdec_r", (int)_nudExpdecR.Value },
+                { "expdec_minb", (int)_nudExpdecMinB.Value },
+                { "host", _tbHost.Text.Trim() },
+                { "port", (int)_nudPort.Value },
+                { "open_browser", _cbOpenBrowser.Checked },
+                { "experimental", _cbExperimental.Checked },
+                { "prefill_mmq", _cbPrefillMmq.Checked },
+                { "dense_i8", _cbDenseI8.Checked },
+                { "proven_safe", _cbProvenSafe.Checked },
+                { "expdec", _cbExpdec.Checked },
+                { "expdec_down", _cbExpdecDown.Checked },
+                { "sh_stream_off", _cbShStreamOff.Checked },
+                { "deterministic", _cbDeterministic.Checked }
+            };
+        }
+
+        private void RestoreFieldsDict(IDictionary f)
+        {
+            if (f == null) return;
+            _updatingPreset = true;
+            try
+            {
+                if (f.Contains("pack")) _tbPack.Text = Convert.ToString(f["pack"]);
+                if (f.Contains("trunk")) _tbTrunk.Text = Convert.ToString(f["trunk"]);
+                if (f.Contains("use_dense_same")) _cbUseDenseSameAsTrunk.Checked = Convert.ToBoolean(f["use_dense_same"]);
+                if (f.Contains("ple")) _tbPle.Text = Convert.ToString(f["ple"]);
+                if (f.Contains("no_ple")) _cbNoPle.Checked = Convert.ToBoolean(f["no_ple"]);
+                if (f.Contains("ple_io") && _cmbPleIo.Items.Contains(Convert.ToString(f["ple_io"]))) _cmbPleIo.SelectedItem = Convert.ToString(f["ple_io"]);
+                if (f.Contains("profile")) _tbProfile.Text = Convert.ToString(f["profile"]);
+                if (f.Contains("mtp")) _tbMtp.Text = Convert.ToString(f["mtp"]);
+                if (f.Contains("enable_mtp")) _cbEnableMtp.Checked = Convert.ToBoolean(f["enable_mtp"]);
+                if (f.Contains("spec")) SetNumClamped(_nudSpec, Convert.ToInt32(f["spec"]));
+                if (f.Contains("spec_min_p")) _tbSpecMinP.Text = Convert.ToString(f["spec_min_p"]);
+                if (f.Contains("tokenizer")) _tbTokenizer.Text = Convert.ToString(f["tokenizer"]);
+                if (f.Contains("mmproj")) _tbMmproj.Text = Convert.ToString(f["mmproj"]);
+                if (f.Contains("vision_exe")) _tbVisionExe.Text = Convert.ToString(f["vision_exe"]);
+                if (f.Contains("enable_vision")) _cbVision.Checked = Convert.ToBoolean(f["enable_vision"]);
+                if (f.Contains("python") && !string.IsNullOrWhiteSpace(Convert.ToString(f["python"]))) _tbPythonExe.Text = Convert.ToString(f["python"]);
+                if (f.Contains("kv") && _cmbKv.Items.Contains(Convert.ToString(f["kv"]))) _cmbKv.SelectedItem = Convert.ToString(f["kv"]);
+                if (f.Contains("max_ctx")) _cmbMaxCtx.Text = Convert.ToString(f["max_ctx"]);
+                if (f.Contains("kv_res")) _cmbKvRes.Text = Convert.ToString(f["kv_res"]);
+                if (f.Contains("prefill")) SetNumClamped(_nudPrefill, Convert.ToInt32(f["prefill"]));
+                if (f.Contains("vram_res")) SetNumClamped(_nudVramRes, Convert.ToInt32(f["vram_res"]));
+                if (f.Contains("conv_cache")) SetNumClamped(_nudConvCache, Convert.ToInt32(f["conv_cache"]));
+                if (f.Contains("effort") && _cmbEffort.Items.Contains(Convert.ToString(f["effort"]))) _cmbEffort.SelectedItem = Convert.ToString(f["effort"]);
+                if (f.Contains("arena_pin")) SetNumClamped(_nudArenaPin, Convert.ToInt32(f["arena_pin"]));
+                if (f.Contains("ram_keep")) SetNumClamped(_nudRamKeep, Convert.ToInt32(f["ram_keep"]));
+                if (f.Contains("expdec_r")) SetNumClamped(_nudExpdecR, Convert.ToInt32(f["expdec_r"]));
+                if (f.Contains("expdec_minb")) SetNumClamped(_nudExpdecMinB, Convert.ToInt32(f["expdec_minb"]));
+                if (f.Contains("host")) _tbHost.Text = Convert.ToString(f["host"]);
+                if (f.Contains("port")) SetNumClamped(_nudPort, Convert.ToInt32(f["port"]));
+                if (f.Contains("open_browser")) _cbOpenBrowser.Checked = Convert.ToBoolean(f["open_browser"]);
+                if (f.Contains("experimental")) _cbExperimental.Checked = Convert.ToBoolean(f["experimental"]);
+                if (f.Contains("prefill_mmq")) _cbPrefillMmq.Checked = Convert.ToBoolean(f["prefill_mmq"]);
+                if (f.Contains("dense_i8")) _cbDenseI8.Checked = Convert.ToBoolean(f["dense_i8"]);
+                if (f.Contains("proven_safe")) _cbProvenSafe.Checked = Convert.ToBoolean(f["proven_safe"]);
+                if (f.Contains("expdec")) _cbExpdec.Checked = Convert.ToBoolean(f["expdec"]);
+                if (f.Contains("expdec_down")) _cbExpdecDown.Checked = Convert.ToBoolean(f["expdec_down"]);
+                if (f.Contains("sh_stream_off")) _cbShStreamOff.Checked = Convert.ToBoolean(f["sh_stream_off"]);
+                if (f.Contains("deterministic")) _cbDeterministic.Checked = Convert.ToBoolean(f["deterministic"]);
+                string preset = f.Contains("preset") ? Convert.ToString(f["preset"]) : "fast";
+                _rbFast.Checked = (preset == "fast");
+                _rbStrict.Checked = (preset == "strict");
+                _rbCustom.Checked = (preset != "fast" && preset != "strict");
+                if (f.Contains("show_optional")) SetOptionalExpanded(Convert.ToBoolean(f["show_optional"]));
+            }
+            finally
+            {
+                _updatingPreset = false;
+            }
+        }
+
+        private void SaveState()
+        {
+            if (_isLoadingState || !string.IsNullOrEmpty(_testConfig) || _smokeUi || !string.IsNullOrEmpty(_screenshotPath))
+                return;
+            try
+            {
+                var st = new Dictionary<string, object>
+                {
+                    { "python", _tbPythonExe.Text.Trim() },
+                    { "fields", CaptureFieldsDict() },
+                    { "cfg", BuildConfigDict() }
+                };
+                WriteJsonUtf8NoBom(_stateFile, st);
+            }
+            catch { }
+        }
+
+        private void LoadState()
+        {
+            _isLoadingState = true;
+            try
+            {
+                if (!File.Exists(_stateFile)) return;
+                var ser = new JavaScriptSerializer();
+                var st = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(_stateFile, Encoding.UTF8));
+                if (st == null) return;
+                if (st.ContainsKey("fields") && st["fields"] is IDictionary)
+                {
+                    RestoreFieldsDict((IDictionary)st["fields"]);
+                    return;
+                }
+                if (st.ContainsKey("python") && !string.IsNullOrWhiteSpace(Convert.ToString(st["python"])))
+                    _tbPythonExe.Text = Convert.ToString(st["python"]);
+                if (st.ContainsKey("cfg"))
+                    ApplyConfigFromJson(ser.Serialize(st["cfg"]));
+            }
+            catch { }
+            finally
+            {
+                _isLoadingState = false;
+            }
+        }
+
+        private static void WriteJsonUtf8NoBom(string path, object obj)
+        {
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            string raw = ser.Serialize(obj);
+            File.WriteAllText(path, PrettyJson(raw), new UTF8Encoding(false));
+        }
+
+        private static string PrettyJson(string json)
+        {
+            var sb = new StringBuilder();
+            int indent = 0;
+            bool inStr = false;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (ch == '"')
+                {
+                    bool escaped = false;
+                    for (int k = i - 1; k >= 0 && json[k] == '\\'; k--) escaped = !escaped;
+                    if (!escaped) inStr = !inStr;
+                }
+                if (!inStr)
+                {
+                    if (ch == '{' || ch == '[') { sb.Append(ch).Append('\n').Append(new string(' ', ++indent * 2)); continue; }
+                    if (ch == '}' || ch == ']') { sb.Append('\n').Append(new string(' ', --indent * 2)).Append(ch); continue; }
+                    if (ch == ',') { sb.Append(",\n").Append(new string(' ', indent * 2)); continue; }
+                    if (ch == ':') { sb.Append(": "); continue; }
+                }
+                sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        private void SetStatus(string text, Color color)
+        {
+            _lblStatus.Text = text;
+            _lblStatus.ForeColor = color;
+        }
+
+        private void AppendLog(string line)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action<string>(AppendLog), line); } catch { }
+                return;
+            }
+            _logBox.AppendText(line + Environment.NewLine);
+            _logBox.SelectionStart = _logBox.TextLength;
+            _logBox.ScrollToCaret();
+        }
+    }
+}

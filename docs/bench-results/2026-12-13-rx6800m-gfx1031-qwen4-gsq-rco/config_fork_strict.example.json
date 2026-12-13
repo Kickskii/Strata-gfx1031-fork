@@ -1,0 +1,44 @@
+{
+  "arch": "qwen4exp_q4_lite",
+  "args": [
+    "--pack", "/path/to/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs",
+    "--native", "/path/to/models/trunk40-GSQ-RCO-IQ3_XXS.gguf",
+    "--native-dense-gguf", "/path/to/models/trunk40-GSQ-RCO-IQ3_XXS.gguf",
+    "--ple-gguf", "/path/to/models/Qwen4-35B-A3B-ngram-BF16.gguf",
+    "--expert-profile", "/path/to/models/expert-profile-40x256.bin",
+    "--expert-cache", "auto",
+    "--prefill", "4096",
+    "--vram-reserve-mib", "256",
+    "--kv", "nvfp4",
+    "--spec", "2",
+    "--max-context", "262144",
+    "--kv-resident", "20480",
+    "--conversation-cache-mib", "0"
+  ],
+  "backend": "hip",
+  "effort": "high",
+  "env": {
+    "STRATA_GFX103X_EXPERIMENTAL": "0",
+    "STRATA_DENSE_I8": "0",
+    "STRATA_EXPDEC": "1",
+    "STRATA_EXPDEC_DOWN": "1",
+    "STRATA_ROUTE_WIN": "1",
+    "STRATA_HC_Q8": "1",
+    "STRATA_TSUM": "1",
+    "STRATA_CVEC_FUSE": "1",
+    "STRATA_RAM_KEEP_GIB": "4",
+    "STRATA_ARENA_PIN_GIB": "11",
+    "STRATA_ROUTE_TAIL_SKIP": "0"
+  },
+  "exe": "bin/strata.exe",
+  "lib_dirs": [
+    "bin",
+    "bin/rocm/bin"
+  ],
+  "model_name": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+  "port": 8179,
+  "qwen4_mtp": "/path/to/models/mtp-rt-blk40",
+  "qwen4_mtp_mode": "on",
+  "qwen4_mtp_spec": 3,
+  "thinking": "on"
+}

@@ -22,6 +22,7 @@ Use the guide for your GPU and operating system. Model and feature support can d
 | --- | --- |
 | NVIDIA RTX 20 / 30 / 40 / 50 | [Install](INSTALL.md#what-you-need) |
 | AMD Radeon (RX and AI PRO R9700) | [AMD / HIP](AMD_HIP.md) |
+| AMD RDNA2 (`gfx1030` / `gfx1031` Windows & Linux forks) | [RDNA2 overview](RDNA2.md), [Windows `gfx1031` fork guide](GFX1031_FORK.md), [Launcher GUI guide](LAUNCHER_GUIDE.md) |
 | AMD Ryzen AI Max / Strix Halo | [Strix Halo](STRIX_HALO.md), [on Windows](STRIX_HALO_WINDOWS.md) |
 | Intel Arc on Linux | [Intel Arc](INTEL_ARC.md) |
 | Apple Silicon | [Mac / Metal](MAC.md) |

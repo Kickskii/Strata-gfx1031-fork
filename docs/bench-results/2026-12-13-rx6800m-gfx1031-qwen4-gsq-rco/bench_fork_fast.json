@@ -1,0 +1,365 @@
+{
+  "label": "hybrid_best_fast",
+  "timestamp": "2026-12-13 16:54:06",
+  "url": "http://127.0.0.1:8179",
+  "model": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+  "engine_version": "0.1.75.2",
+  "avg_uncached_prefill_tok_s": 1178.8,
+  "avg_decode_tok_s": 97.95,
+  "cases": [
+    {
+      "id": "p1_short_direct",
+      "description": "Short prompt, direct answer (thinking off)",
+      "wall_s": 2.921,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 50,
+        "completion_tokens": 180,
+        "total_tokens": 230,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 50,
+        "prompt_ms": 512.0,
+        "prompt_per_token_ms": 10.24,
+        "prompt_per_second": 97.7,
+        "predicted_n": 180,
+        "predicted_ms": 2403.2,
+        "predicted_per_token_ms": 13.351,
+        "predicted_per_second": 74.9,
+        "draft_n": 116,
+        "draft_n_accepted": 78
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 50,
+          "reused_tokens": 0,
+          "read_tokens": 50,
+          "prompt_ms": 512.0,
+          "prompt_tok_s": 97.7,
+          "generated_tokens": 180,
+          "decode_ms": 2403.0,
+          "decode_tok_s": 74.9,
+          "drafts_accepted": 78,
+          "drafts_total": 116,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 89.8,
+          "hits": 61961,
+          "lookups": 69012
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.29,
+          "block_reads": 81730,
+          "ram_read_mib": 2.3
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 953,
+      "content_preview": "- **Token reuse across experts**: In sparse MoE, multiple experts may process the same token's activation vector; staging it in shared memory lets all co-resident threads/experts read from fast on-chi"
+    },
+    {
+      "id": "p2_prose_2k",
+      "description": "~2.2K token technical context prefill + prose synthesis (thinking off)",
+      "wall_s": 4.457,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 2108,
+        "completion_tokens": 220,
+        "total_tokens": 2328,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2108,
+        "prompt_ms": 2179.5,
+        "prompt_per_token_ms": 1.034,
+        "prompt_per_second": 967.2,
+        "predicted_n": 220,
+        "predicted_ms": 2269.2,
+        "predicted_per_token_ms": 10.315,
+        "predicted_per_second": 97.0,
+        "draft_n": 153,
+        "draft_n_accepted": 117
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 2108,
+          "reused_tokens": 0,
+          "read_tokens": 2108,
+          "prompt_ms": 2180.0,
+          "prompt_tok_s": 967.2,
+          "generated_tokens": 220,
+          "decode_ms": 2269.0,
+          "decode_tok_s": 96.9,
+          "drafts_accepted": 117,
+          "drafts_total": 153,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 94.4,
+          "hits": 77102,
+          "lookups": 81657
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.96,
+          "block_reads": 1335060,
+          "ram_read_mib": 2.3
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 836,
+      "content_preview": "# VRAM / PCIe / Occupancy Optimization Checklist\n\n**Target:** Sparse MoE inference on RDNA2 discrete GPU (12 GiB VRAM, PCIe 3.0 x8/x16)\n\n---\n\n## 1. Quantize KV Cache to 4-Bit Blocks (VRAM Budget \u2014 Hig"
+    },
+    {
+      "id": "p3_code_8k",
+      "description": "~8K token C++/HIP code prefill + analysis/code output (thinking off)",
+      "wall_s": 10.344,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 11816,
+        "completion_tokens": 256,
+        "total_tokens": 12072,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 11816,
+        "prompt_ms": 7668.3,
+        "prompt_per_token_ms": 0.649,
+        "prompt_per_second": 1540.9,
+        "predicted_n": 256,
+        "predicted_ms": 2657.2,
+        "predicted_per_token_ms": 10.38,
+        "predicted_per_second": 96.3,
+        "draft_n": 166,
+        "draft_n_accepted": 128
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 11816,
+          "reused_tokens": 0,
+          "read_tokens": 11816,
+          "prompt_ms": 7668.0,
+          "prompt_tok_s": 1540.9,
+          "generated_tokens": 256,
+          "decode_ms": 2657.0,
+          "decode_tok_s": 96.3,
+          "drafts_accepted": 128,
+          "drafts_total": 166,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 95.1,
+          "hits": 89246,
+          "lookups": 93809
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.96,
+          "block_reads": 1530280,
+          "ram_read_mib": 2.7
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 1020,
+      "content_preview": "# Alignment and Pointer-Aliasing Hazard Analysis\n\n## The Core Bug\n\nEvery one of the 68 segment functions contains the same dangerous cast:\n\n```cpp\n((const int32_t*)x)[i]   // x is const int8_t*\n```\n\nT"
+    },
+    {
+      "id": "p4_cached_followup",
+      "description": "Multi-turn continuation reusing p3_code_8k prefix in KV cache",
+      "wall_s": 2.803,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 12129,
+        "completion_tokens": 200,
+        "total_tokens": 12329,
+        "prompt_tokens_details": {
+          "cached_tokens": 11811
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 11811,
+        "prompt_n": 318,
+        "prompt_ms": 835.9,
+        "prompt_per_token_ms": 2.629,
+        "prompt_per_second": 380.4,
+        "predicted_n": 200,
+        "predicted_ms": 1955.7,
+        "predicted_per_token_ms": 9.779,
+        "predicted_per_second": 102.3,
+        "draft_n": 139,
+        "draft_n_accepted": 110
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 12129,
+          "reused_tokens": 11811,
+          "read_tokens": 318,
+          "prompt_ms": 836.0,
+          "prompt_tok_s": 380.4,
+          "generated_tokens": 200,
+          "decode_ms": 1956.0,
+          "decode_tok_s": 102.3,
+          "drafts_accepted": 110,
+          "drafts_total": 139,
+          "checkpoints": 2
+        },
+        "expert_cache": {
+          "hit_rate_pct": 95.5,
+          "hits": 69887,
+          "lookups": 73143
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.96,
+          "block_reads": 2726770,
+          "ram_read_mib": 4.7
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 554,
+      "content_preview": "# Specialized `block_q8_1` Helper with Trailing `half2` Scale\n\n## The `block_q8_1` Layout\n\nA single `block_q8_1` in llama.cpp-style quantization is:\n\n```\nOffset 0..15   : 16 \u00d7 int8_t   (q)   \u2014 16 byte"
+    },
+    {
+      "id": "p5_thinking_low",
+      "description": "Realistic low-effort reasoning + answer (~1.2K prompt)",
+      "wall_s": 4.409,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 921,
+        "completion_tokens": 384,
+        "total_tokens": 1305,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 384
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 921,
+        "prompt_ms": 1325.8,
+        "prompt_per_token_ms": 1.44,
+        "prompt_per_second": 694.7,
+        "predicted_n": 384,
+        "predicted_ms": 3077.6,
+        "predicted_per_token_ms": 8.015,
+        "predicted_per_second": 124.8,
+        "draft_n": 261,
+        "draft_n_accepted": 235
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 921,
+          "reused_tokens": 0,
+          "read_tokens": 921,
+          "prompt_ms": 1326.0,
+          "prompt_tok_s": 694.7,
+          "generated_tokens": 384,
+          "decode_ms": 3078.0,
+          "decode_tok_s": 124.8,
+          "drafts_accepted": 235,
+          "drafts_total": 261,
+          "checkpoints": 1
+        },
+        "expert_cache": {
+          "hit_rate_pct": 96.7,
+          "hits": 126729,
+          "lookups": 131064
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 99.92,
+          "block_reads": 1149520,
+          "ram_read_mib": 3.9
+        }
+      },
+      "reasoning_chars": 912,
+      "content_chars": 0,
+      "content_preview": ""
+    },
+    {
+      "id": "p6_ram_kv_24k",
+      "description": "~24K prompt exceeding --kv-resident 20480 (forces host-RAM KV streaming)",
+      "wall_s": 17.348,
+      "finish_reason": "length",
+      "needle_ok": null,
+      "usage": {
+        "prompt_tokens": 24105,
+        "completion_tokens": 128,
+        "total_tokens": 24233,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 24105,
+        "prompt_ms": 15938.1,
+        "prompt_per_token_ms": 0.661,
+        "prompt_per_second": 1512.4,
+        "predicted_n": 128,
+        "predicted_ms": 1383.9,
+        "predicted_per_token_ms": 10.812,
+        "predicted_per_second": 92.5,
+        "draft_n": 91,
+        "draft_n_accepted": 66
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 24105,
+          "reused_tokens": 0,
+          "read_tokens": 24105,
+          "prompt_ms": 15938.0,
+          "prompt_tok_s": 1512.4,
+          "generated_tokens": 128,
+          "decode_ms": 1384.0,
+          "decode_tok_s": 92.5,
+          "drafts_accepted": 66,
+          "drafts_total": 91,
+          "checkpoints": 2
+        },
+        "expert_cache": {
+          "hit_rate_pct": 94.0,
+          "hits": 45908,
+          "lookups": 48839
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 98.61,
+          "block_reads": 806210,
+          "ram_read_mib": 45.3
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 570,
+      "content_preview": "The provided text consists of a single repeating pair of statements (a \"Note\" and an \"Observation\") that cycles identically from Note #0 through Observation #299. There is no variation in content acro"
+    }
+  ]
+}

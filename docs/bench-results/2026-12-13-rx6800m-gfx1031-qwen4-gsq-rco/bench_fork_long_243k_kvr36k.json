@@ -1,0 +1,247 @@
+{
+  "label": "hybrid_long_nvfp4_36k",
+  "timestamp": "2026-12-13 16:49:06",
+  "url": "http://127.0.0.1:8179",
+  "model": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+  "engine_version": "0.1.75.2",
+  "avg_uncached_prefill_tok_s": 1404.67,
+  "avg_decode_tok_s": 68.67,
+  "cases": [
+    {
+      "id": "long_64k",
+      "description": "~64K uncached prefill + host-RAM KV streaming + needle recall",
+      "wall_s": 41.796,
+      "finish_reason": "stop",
+      "needle_ok": true,
+      "usage": {
+        "prompt_tokens": 61500,
+        "completion_tokens": 13,
+        "total_tokens": 61513,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 61500,
+        "prompt_ms": 41551.1,
+        "prompt_per_token_ms": 0.676,
+        "prompt_per_second": 1480.1,
+        "predicted_n": 13,
+        "predicted_ms": 188.8,
+        "predicted_per_token_ms": 14.523,
+        "predicted_per_second": 68.9,
+        "draft_n": 10,
+        "draft_n_accepted": 8
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 61500,
+          "reused_tokens": 0,
+          "read_tokens": 61500,
+          "prompt_ms": 41551.0,
+          "prompt_tok_s": 1480.1,
+          "generated_tokens": 13,
+          "decode_ms": 189.0,
+          "decode_tok_s": 68.9,
+          "drafts_accepted": 8,
+          "drafts_total": 10,
+          "checkpoints": 4
+        },
+        "expert_cache": {
+          "hit_rate_pct": 64.0,
+          "hits": 2986,
+          "lookups": 4667
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 91.5,
+          "block_reads": 97570,
+          "ram_read_mib": 33.4
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 27,
+      "content_preview": "VERIFICATION-TAG-OMEGA-4917"
+    },
+    {
+      "id": "long_128k",
+      "description": "~128K uncached prefill + host-RAM KV streaming + needle recall",
+      "wall_s": 90.449,
+      "finish_reason": "stop",
+      "needle_ok": true,
+      "usage": {
+        "prompt_tokens": 127113,
+        "completion_tokens": 13,
+        "total_tokens": 127126,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 127113,
+        "prompt_ms": 90155.8,
+        "prompt_per_token_ms": 0.709,
+        "prompt_per_second": 1409.9,
+        "predicted_n": 13,
+        "predicted_ms": 164.6,
+        "predicted_per_token_ms": 12.662,
+        "predicted_per_second": 79.0,
+        "draft_n": 9,
+        "draft_n_accepted": 8
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 127113,
+          "reused_tokens": 0,
+          "read_tokens": 127113,
+          "prompt_ms": 90156.0,
+          "prompt_tok_s": 1409.9,
+          "generated_tokens": 13,
+          "decode_ms": 165.0,
+          "decode_tok_s": 79.0,
+          "drafts_accepted": 8,
+          "drafts_total": 9,
+          "checkpoints": 6
+        },
+        "expert_cache": {
+          "hit_rate_pct": 73.7,
+          "hits": 3246,
+          "lookups": 4403
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 82.04,
+          "block_reads": 92430,
+          "ram_read_mib": 66.9
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 27,
+      "content_preview": "VERIFICATION-TAG-SIGMA-8324"
+    },
+    {
+      "id": "long_243k",
+      "description": "~243K uncached prefill (near 262144 cap) + host-RAM KV streaming + needle recall",
+      "wall_s": 183.888,
+      "finish_reason": "stop",
+      "needle_ok": true,
+      "usage": {
+        "prompt_tokens": 242832,
+        "completion_tokens": 13,
+        "total_tokens": 242845,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 242832,
+        "prompt_ms": 183410.4,
+        "prompt_per_token_ms": 0.755,
+        "prompt_per_second": 1324.0,
+        "predicted_n": 13,
+        "predicted_ms": 233.4,
+        "predicted_per_token_ms": 17.954,
+        "predicted_per_second": 55.7,
+        "draft_n": 13,
+        "draft_n_accepted": 6
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 242832,
+          "reused_tokens": 0,
+          "read_tokens": 242832,
+          "prompt_ms": 183410.0,
+          "prompt_tok_s": 1324.0,
+          "generated_tokens": 13,
+          "decode_ms": 233.0,
+          "decode_tok_s": 55.7,
+          "drafts_accepted": 6,
+          "drafts_total": 13,
+          "checkpoints": 6
+        },
+        "expert_cache": {
+          "hit_rate_pct": 84.2,
+          "hits": 5292,
+          "lookups": 6282
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 81.46,
+          "block_reads": 123220,
+          "ram_read_mib": 92.0
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 27,
+      "content_preview": "VERIFICATION-TAG-KAPPA-7159"
+    },
+    {
+      "id": "long_243k_decode",
+      "description": "Multi-turn decode reusing ~243K prompt KV cache across 200 generated tokens",
+      "wall_s": 3.494,
+      "finish_reason": "length",
+      "needle_ok": true,
+      "usage": {
+        "prompt_tokens": 242907,
+        "completion_tokens": 200,
+        "total_tokens": 243107,
+        "prompt_tokens_details": {
+          "cached_tokens": 242844
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 242844,
+        "prompt_n": 63,
+        "prompt_ms": 593.6,
+        "prompt_per_token_ms": 9.422,
+        "prompt_per_second": 106.1,
+        "predicted_n": 200,
+        "predicted_ms": 2811.6,
+        "predicted_per_token_ms": 14.058,
+        "predicted_per_second": 71.1,
+        "draft_n": 154,
+        "draft_n_accepted": 97
+      },
+      "log_metrics": {
+        "engine_serve": {
+          "prompt_tokens": 242907,
+          "reused_tokens": 242844,
+          "read_tokens": 63,
+          "prompt_ms": 594.0,
+          "prompt_tok_s": 106.1,
+          "generated_tokens": 200,
+          "decode_ms": 2812.0,
+          "decode_tok_s": 71.1,
+          "drafts_accepted": 97,
+          "drafts_total": 154,
+          "checkpoints": 6
+        },
+        "expert_cache": {
+          "hit_rate_pct": 90.0,
+          "hits": 73284,
+          "lookups": 81451
+        },
+        "kv_streaming": {
+          "vram_hit_pct": 92.18,
+          "block_reads": 1761270,
+          "ram_read_mib": 554.5
+        }
+      },
+      "reasoning_chars": 0,
+      "content_chars": 803,
+      "content_preview": "The exact checksum passphrase is `VERIFICATION-TAG-KAPPA-7159`.\n\nHere are four concise technical bullet points explaining why 4-bit NVFP4 KV streaming over pinned host RAM scales to 262,144 tokens on "
+    }
+  ]
+}
