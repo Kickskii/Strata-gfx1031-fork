@@ -1032,6 +1032,8 @@ template<int TY> inline constexpr bool kStageIqGrid = (TY == 16 || TY == 17 || T
 __device__ __forceinline__ void iq_sync_lds() {
 #if defined(__gfx1200__) || defined(__gfx1201__)
     asm volatile("s_wait_dscnt 0x0\n\ts_barrier_signal -1\n\ts_barrier_wait -1" ::: "memory");
+#elif defined(__gfx1030__) || defined(__gfx1031__)
+    asm volatile("s_waitcnt lgkmcnt(0)\n\ts_barrier" ::: "memory");
 #else
     __syncthreads();   // every other target keeps the full barrier (the other HIP targets were not run for this change)
 #endif
@@ -1215,14 +1217,33 @@ template<> struct Split<21> {   // IQ3_S
     struct W { int g[8]; int ls; float dw; };
     template<bool STAGE_GRID = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
-        const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
+        const block_iq3_s* __restrict__ bq3 = (const block_iq3_s*) vbq + kbx;
+        const uint32_t* grid = STAGE_GRID ? s_grid : iq3s_grid;
+        W r;
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+        uint64_t qs64;
+        uint32_t sg4;
+        __builtin_memcpy(&qs64, bq3->qs + 4 * iqs, 8);
+        __builtin_memcpy(&sg4, bq3->signs + 2 * iqs, 4);
+        const int qh = bq3->qh[iqs / 2];
+        const uint32_t qs0 = (uint32_t) qs64, qs1 = (uint32_t) (qs64 >> 32);
+        const uint32_t qp[4] = { qs0 & 0xFFFFu, qs0 >> 16, qs1 & 0xFFFFu, qs1 >> 16 };
+#pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            const int l0 = p * 2;
+            const uint32_t qpair = qp[p];
+            const uint32_t g0 = grid[(qpair & 0xFFu) | ((qh << (8 - l0)) & 0x100)];
+            const uint32_t g1 = grid[(qpair >> 8)   | ((qh << (7 - l0)) & 0x100)];
+            const uint32_t sg = (sg4 >> (8 * p)) & 0xFFu;
+            r.g[l0 + 0] = strata::hip_compat::apply_signs_nib_pos(g0, sg);
+            r.g[l0 + 1] = strata::hip_compat::apply_signs_nib_pos(g1, sg >> 4);
+        }
+#else
         const int2 qs_packed = make_int2(get_int_b2(bq3->qs, iqs + 0), get_int_b2(bq3->qs, iqs + 1));
         const uint8_t* qs = (const uint8_t*) &qs_packed;
         const int qh = bq3->qh[iqs / 2];
         const int signs_packed_32 = get_int_b2(bq3->signs, iqs / 2);
         const uint8_t* signs_packed_8 = (const uint8_t*) &signs_packed_32;
-        const uint32_t* grid = STAGE_GRID ? s_grid : iq3s_grid;
-        W r;
 #pragma unroll
         for (int l0 = 0; l0 < 8; l0 += 2) {
             const int2 grid_pos = make_int2(grid[qs[l0 + 0] | ((qh << (8 - l0)) & 0x100)],
@@ -1240,6 +1261,7 @@ template<> struct Split<21> {   // IQ3_S
                 r.g[l0 + 1] = __vsub4(grid_pos.y ^ signs1, signs1);
             }
         }
+#endif
         r.ls = 1 + 2 * ((bq3->scales[iqs / 4] >> ((iqs << 1) & 0x04)) & 0x0F);
         r.dw = __half2float(bq3->d);
         return r;
@@ -2920,6 +2942,60 @@ __device__ __forceinline__ void ed_gu_rows(const uint8_t* const* wr, const int4*
         }
 }
 
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+template<int TG, int R, int XB = ED_XB>
+__device__ __forceinline__ void ed_gu_rows_dyn(const uint8_t* const* wr, const int4* __restrict__ s_u,
+                                               const float* __restrict__ s_ds, const uint32_t* __restrict__ s_grid, int t,
+                                               int n, float (&s)[R][ED_NC]) {
+    using F = Fmt<TG>;
+    using S = Split<TG>;
+    constexpr int J0 = XB == 64 ? 2 : 3;
+    float s16[R][ED_NC];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < ED_NC; ++c) { s[r][c] = 0.0f; s16[r][c] = 0.0f; }
+#pragma unroll
+    for (int j = 0; j < J0; ++j) {
+        const int k = t + 32 * j;
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        typename S::W w[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r) w[r] = S::template load<true>(wr[r], kbx, iqs, s_grid);
+        for (int c = 0; c < n; ++c) {
+            int u[8];
+            ed_load_u<XB>(s_u, c, k, u);
+            const float d8 = s_ds[c * XB + k];
+#pragma unroll
+            for (int r = 0; r < R; ++r) s[r][c] += S::apply_u(w[r], u, d8);
+        }
+    }
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        const int k = t + 16 + 32 * j;
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        typename S::W w[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r) w[r] = S::template load<true>(wr[r], kbx, iqs, s_grid);
+        for (int c = 0; c < n; ++c) {
+            int u[8];
+            ed_load_u<XB>(s_u, c, k, u);
+            const float d8 = s_ds[c * XB + k];
+#pragma unroll
+            for (int r = 0; r < R; ++r) s16[r][c] += S::apply_u(w[r], u, d8);
+        }
+    }
+    for (int c = 0; c < n; ++c) {
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            s[r][c] = __fadd_rn(s[r][c], s16[r][c]);
+#pragma unroll
+            for (int o = 8; o > 0; o >>= 1) s[r][c] += __shfl_xor_sync(0xffffffffu, s[r][c], o);
+        }
+    }
+}
+#endif
+
 // gate/up: 16 sub-warps of 16 lanes, R rows each = 16 R rows per pass, `rb` rows per block (a multiple of 16 R; 2 n_ff
 // is one too, so a pass is whole or absent for the entire block).  Group stride as native_gu_multi_kernel.
 template<int TG, int R, int MINB, int XB>
@@ -2971,12 +3047,25 @@ __global__ void __launch_bounds__(256, MINB) expdec_gu_kernel(
 #pragma unroll
                             for (int r = 0; r < R; ++r) dst[(size_t) (e + c) * n_ff + r0 + r] = s[r][c];
                 };
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+                if (n == 1) {
+                    run(std::integral_constant<int, 1>{});
+                } else {
+                    float s[R][ED_NC];
+                    ed_gu_rows_dyn<TG, R, XB>(wr, s_u, s_ds, s_grid_buf, t, n, s);
+                    for (int c = 0; c < n; ++c)
+                        if (t == c)
+#pragma unroll
+                            for (int r = 0; r < R; ++r) dst[(size_t) (e + c) * n_ff + r0 + r] = s[r][c];
+                }
+#else
                 switch (n) {
                     case 1: run(std::integral_constant<int, 1>{}); break;
                     case 2: run(std::integral_constant<int, 2>{}); break;
                     case 3: run(std::integral_constant<int, 3>{}); break;
                     default: run(std::integral_constant<int, 4>{}); break;
                 }
+#endif
             }
         }
     }
@@ -3392,6 +3481,128 @@ __global__ void __launch_bounds__(256) swiglu_q8_1_entries_kernel(const float* _
         q8_1_store(h, hq, i);
     }
 }
+
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+template<int TG, int XB>
+__global__ void __launch_bounds__(256, 3) expdec_gu_swiglu_q81_kernel(
+    const unsigned long long* __restrict__ grp_ptr, const int32_t* __restrict__ grp_start,
+    const int32_t* __restrict__ n_groups, const int32_t* __restrict__ ent_tok,
+    const block_q8_1* __restrict__ xq, NativeExpertLayout L, block_q8_1* __restrict__ hq) {
+#pragma clang fp contract(off)
+    using F = Fmt<TG>;
+    using S = Split<TG>;
+    constexpr int J0 = XB == 64 ? 2 : 3;
+    const int ng = *n_groups;
+    if ((int) blockIdx.y >= ng) return;
+    STRATA_SHARED_ALIGN16(int4, s_u, ED_NC * 2 * XB);
+    __shared__ float s_ds[ED_NC * XB];
+    STRATA_SHARED_ALIGN16_U32(s_grid_buf, EdGrid<TG>::words);
+    __shared__ float s_swi[ED_NC][32];
+    const int tid = threadIdx.x;
+    EdGrid<TG>::copy(s_grid_buf, tid);
+    const int sw = tid >> 4, t = tid & 15;
+    const int col_base = (int) blockIdx.x * 32;
+    const int n_ff = (int) L.n_ff;
+
+    for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+        const uint8_t* __restrict__ blob = (const uint8_t*) grp_ptr[g];
+        const int e0 = grp_start[g], e1 = grp_start[g + 1];
+        for (int e = e0; e < e1; e += ED_NC) {
+            const int n = min(ED_NC, e1 - e);
+            if (g > (int) blockIdx.y || e > e0) iq_sync_lds();
+            for (int c = 0; c < n; ++c) ed_stage_entry<XB, true>(s_u, s_ds, c, xq + (size_t) ent_tok[e + c] * XB, tid);
+            iq_sync_lds();
+
+            for (int p = 0; p < 2; ++p) {
+                const int r0 = col_base + p * 16 + sw;
+                const uint8_t* __restrict__ wg = blob + (size_t) r0 * L.gu_row;
+                const uint8_t* __restrict__ wu = blob + L.up_off + (size_t) r0 * L.gu_row;
+
+                float sg[ED_NC] = {}, sg16[ED_NC] = {};
+#pragma unroll
+                for (int j = 0; j < J0; ++j) {
+                    const int k = t + 32 * j;
+                    const typename S::W w = S::template load<true>(wg, k / F::ipb, F::step * (k % F::ipb), s_grid_buf);
+                    if (n == 1) {
+                        int u[8]; ed_load_u<XB>(s_u, 0, k, u);
+                        sg[0] += S::apply_u(w, u, s_ds[k]);
+                    } else {
+                        for (int c = 0; c < n; ++c) {
+                            int u[8]; ed_load_u<XB>(s_u, c, k, u);
+                            sg[c] += S::apply_u(w, u, s_ds[c * XB + k]);
+                        }
+                    }
+                }
+#pragma unroll
+                for (int j = 0; j < 2; ++j) {
+                    const int k = t + 16 + 32 * j;
+                    const typename S::W w = S::template load<true>(wg, k / F::ipb, F::step * (k % F::ipb), s_grid_buf);
+                    if (n == 1) {
+                        int u[8]; ed_load_u<XB>(s_u, 0, k, u);
+                        sg16[0] += S::apply_u(w, u, s_ds[k]);
+                    } else {
+                        for (int c = 0; c < n; ++c) {
+                            int u[8]; ed_load_u<XB>(s_u, c, k, u);
+                            sg16[c] += S::apply_u(w, u, s_ds[c * XB + k]);
+                        }
+                    }
+                }
+                for (int c = 0; c < n; ++c) {
+                    float gv = __fadd_rn(sg[c], sg16[c]);
+#pragma unroll
+                    for (int o = 8; o > 0; o >>= 1) gv += __shfl_xor_sync(0xffffffffu, gv, o);
+                    if (t == 0) s_swi[c][p * 16 + sw] = gv;
+                }
+
+                float su[ED_NC] = {}, su16[ED_NC] = {};
+#pragma unroll
+                for (int j = 0; j < J0; ++j) {
+                    const int k = t + 32 * j;
+                    const typename S::W w = S::template load<true>(wu, k / F::ipb, F::step * (k % F::ipb), s_grid_buf);
+                    if (n == 1) {
+                        int u[8]; ed_load_u<XB>(s_u, 0, k, u);
+                        su[0] += S::apply_u(w, u, s_ds[k]);
+                    } else {
+                        for (int c = 0; c < n; ++c) {
+                            int u[8]; ed_load_u<XB>(s_u, c, k, u);
+                            su[c] += S::apply_u(w, u, s_ds[c * XB + k]);
+                        }
+                    }
+                }
+#pragma unroll
+                for (int j = 0; j < 2; ++j) {
+                    const int k = t + 16 + 32 * j;
+                    const typename S::W w = S::template load<true>(wu, k / F::ipb, F::step * (k % F::ipb), s_grid_buf);
+                    if (n == 1) {
+                        int u[8]; ed_load_u<XB>(s_u, 0, k, u);
+                        su16[0] += S::apply_u(w, u, s_ds[k]);
+                    } else {
+                        for (int c = 0; c < n; ++c) {
+                            int u[8]; ed_load_u<XB>(s_u, c, k, u);
+                            su16[c] += S::apply_u(w, u, s_ds[c * XB + k]);
+                        }
+                    }
+                }
+                for (int c = 0; c < n; ++c) {
+                    float uv = __fadd_rn(su[c], su16[c]);
+#pragma unroll
+                    for (int o = 8; o > 0; o >>= 1) uv += __shfl_xor_sync(0xffffffffu, uv, o);
+                    if (t == 0) {
+                        const float gv = s_swi[c][p * 16 + sw];
+                        s_swi[c][p * 16 + sw] = (gv / (1.0f + __expf(-gv))) * uv;
+                    }
+                }
+            }
+            iq_sync_lds();
+            const int w_id = tid >> 5, lane = tid & 31;
+            if (w_id < n) {
+                const float xi = s_swi[w_id][lane];
+                q8_1_store(xi, hq, (long long) (e + w_id) * n_ff + (long long) col_base + lane);
+            }
+        }
+    }
+}
+#endif
 
 // 147-verify (STRATA_GU_SWIGLU=1): native_gu_multi_kernel's 16-lane gate and up rows, SwiGLU and the q8_1 blocks in ONE
 // launch.  A block owns 32 consecutive hidden columns r of a group: its 32 sub-warps each compute gate row r and up row
@@ -4845,6 +5056,41 @@ bool expdec_gu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cuda
     if (L.n_embd == 32 * 64) dispatch(std::integral_constant<int, 64>{});
     else dispatch(std::integral_constant<int, ED_XB>{});
     return true;
+}
+
+bool expdec_gu_swiglu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigned long long* grp_ptr,
+                      const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X,
+                      block_q8_1* hq) {
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+    static const bool gsw_on = [] { const char* v = std::getenv("STRATA_EXPDEC_GSW"); return v != nullptr && std::atoi(v) != 0; }();
+    static const bool is_103x = [] {
+        int dev = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess) return false;
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, dev) != cudaSuccess) return false;
+        return strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1030") || strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1031");
+    }();
+    if (!is_103x || !gsw_on || !expdec_mode() || g_old_kernels || !expdec_gu_ok(L) || L.n_ff % 32 != 0) return false;
+    expdec_note(L, true, true, s, gy, cap_groups);
+    const dim3 grid((unsigned) (L.n_ff / 32), (unsigned) gy);
+    auto dispatch = [&](auto xb_c) {
+        constexpr int XB = decltype(xb_c)::value;
+        switch (L.gu_type) {
+            case 16: expdec_gu_swiglu_q81_kernel<16, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 17: expdec_gu_swiglu_q81_kernel<17, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 18: expdec_gu_swiglu_q81_kernel<18, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 21: expdec_gu_swiglu_q81_kernel<21, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            case 23: expdec_gu_swiglu_q81_kernel<23, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            default: expdec_gu_swiglu_q81_kernel<22, XB><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+        }
+    };
+    if (L.n_embd == 32 * 64) dispatch(std::integral_constant<int, 64>{});
+    else dispatch(std::integral_constant<int, ED_XB>{});
+    return true;
+#else
+    (void) L; (void) gy; (void) cap_groups; (void) s; (void) grp_ptr; (void) grp_start; (void) n_groups; (void) ent_tok; (void) X; (void) hq;
+    return false;
+#endif
 }
 template<int TD, int R>
 void expdec_down_r(int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigned long long* grp_ptr, const int32_t* grp_start,
@@ -8084,7 +8330,11 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #endif
     if (tpx_gu_done) tpx_gu_check(L, ggu, s, grp_ptr, grp_start, n_groups, ent_tok, X,
                                   gate, up, h, out, (size_t) cap_groups, (size_t) cap_entries);
-    if (gs_layout && !nib_layout(L) && g_exp_phase == 0 && !v1 && gu_swiglu_on() && !(expdec_mode() && !g_old_kernels && expdec_gu_ok(L))) {
+    if (g_exp_phase == 0 && !v1 && expdec_gu_swiglu(L, gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, hq)) {
+        gs_done = true;
+        check("native_expert_grouped/expdec_gu+swiglu");
+    }
+    if (!gs_done && gs_layout && !nib_layout(L) && g_exp_phase == 0 && !v1 && gu_swiglu_on() && !(expdec_mode() && !g_old_kernels && expdec_gu_ok(L))) {
         switch (L.gu_type) {
 #define STRATA_GS(T) case T: gs_done = launch_gu_swiglu<T>(L, gy, s, grp_ptr, grp_start, n_groups, ent_tok, X, hq); break;
             STRATA_GU_FMTS(STRATA_GS)

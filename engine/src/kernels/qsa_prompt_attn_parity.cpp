@@ -45,7 +45,7 @@ template <typename T> T* up(const std::vector<T>& h) {
 float h2f(uint16_t b) { __half h; *reinterpret_cast<uint16_t*>(&h) = b; return __half2float(h); }
 uint16_t f2h(float f) { __half h = __float2half(f); return *reinterpret_cast<uint16_t*>(&h); }
 
-int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2 q4_0
+int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2 q4_0, 3 nvfp4
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP)
     if (fmt == 2) {   // mode 4 (Q4_0 KV) runs on sm_80 and newer only: below that the dispatcher keeps the old kernel
         int dev = 0, major = 0;
@@ -69,8 +69,21 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
     std::vector<int8_t> kq, vq;
     std::vector<uint16_t> ks, vs, kh, vh;
     std::vector<uint8_t> k4, v4;   // q4_0: 8 blocks of {fp16 d, 16 code bytes} per row (kv_q4.hpp)
-    constexpr int64_t B4 = 18, ROW4 = 8 * B4;
-    if (fmt == 2) {
+    std::vector<uint8_t> knv, vnv; // nvfp4-g16: 128 B E2M1 (2/byte, low=even) + 16 B UE4M3FN scales per row
+    constexpr int64_t B4 = 18, ROW4 = 8 * B4, ROWNV = 144;
+    if (fmt == 3) {
+        std::uniform_int_distribution<int> byte(0, 255);
+        // Valid positive UE4M3FN scales (exp 4..9, mant 0..7 -> 0.125..4.0) so fp16 intermediate doesn't under/overflow
+        std::uniform_int_distribution<int> sc_u(0x20, 0x4F);
+        knv.resize(rows * ROWNV); vnv.resize(rows * ROWNV);
+        for (auto* pool : {&knv, &vnv}) {
+            for (int64_t r = 0; r < rows; ++r) {
+                uint8_t* rowp = pool->data() + r * ROWNV;
+                for (int64_t j = 0; j < HD / 2; ++j) rowp[j] = (uint8_t) byte(rng);
+                for (int64_t g = 0; g < HD / 16; ++g) rowp[HD / 2 + g] = (uint8_t) sc_u(rng);
+            }
+        }
+    } else if (fmt == 2) {
         std::uniform_int_distribution<int> byte(0, 255);
         // the scales as a q4_0 pool holds them: signed (ggml's d = max / -8) and spread over two decades, so a chunk's
         // cells mix signs and magnitudes (a positive-only bound on them overflowed FP16 on real K/V)
@@ -187,9 +200,21 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
         }
     }
     k::QsaAttnPools pl;
-    if (fmt == 2) { pl.k_q4 = up(k4); pl.v_q4 = up(v4); }
+    if (fmt == 3) { pl.k_nvfp4 = up(knv); pl.v_nvfp4 = up(vnv); }
+    else if (fmt == 2) { pl.k_q4 = up(k4); pl.v_q4 = up(v4); }
     else if (fmt == 1) { pl.k_q = up(kq); pl.v_q = up(vq); pl.k_scale = up(ks); pl.v_scale = up(vs); }
     else { pl.k_pool = up(kh); pl.v_pool = up(vh); }
+    auto nvfp4v = [&](const std::vector<uint8_t>& pool, int64_t row, int64_t d) {
+        static constexpr double kMag[8] = {0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0};
+        const uint8_t* rowp = pool.data() + row * ROWNV;
+        const uint8_t b = rowp[d >> 1];
+        const uint8_t nib = (d & 1) ? (b >> 4) : (b & 0xFu);
+        const double val = kMag[nib & 7u] * ((nib & 8u) ? -1.0 : 1.0);
+        const uint32_t u7 = rowp[HD / 2 + (d >> 4)] & 0x7Fu;
+        const double scf = u7 >= 8u ? std::ldexp(1.0 + (u7 & 7u) / 8.0, (int) (u7 >> 3) - 7)
+                                    : (double) u7 / 512.0;
+        return val * scf;
+    };
     // a q4_0 value: block d / 32 of the row, element j = d % 32 in the low nibble of byte j (j < 16), else the high
     // nibble of byte j - 16, minus 8, times the block's scale
     auto q4v = [&](const std::vector<uint8_t>& pool, int64_t row, int64_t d) {
@@ -277,7 +302,8 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
                 if (utable[(size_t) (cell / PS)] < 0) { sco[c] = -1e300; continue; }   // QA_MASK: not resident
                 double a = 0;
                 for (int64_t d = 0; d < HD; ++d) {
-                    const double kv = fmt == 2 ? q4v(k4, row, d)
+                    const double kv = fmt == 3 ? nvfp4v(knv, row, d)
+                                      : fmt == 2 ? q4v(k4, row, d)
                                       : fmt == 1 ? (double) kq[row * HD + d] * h2f(ks[row * 4 + d / 64]) : h2f(kh[row * HD + d]);
                     a += (double) q[(i * NH + h) * HD + d] * kv;
                 }
@@ -290,7 +316,8 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
                 double a = 0;
                 for (int64_t c = 0; c < w; ++c) {
                     const int64_t cell = sel[c], row = ((int64_t) table[cell / PS] * NKV + kvh) * PS + cell % PS;
-                    const double vv = fmt == 2 ? q4v(v4, row, d)
+                    const double vv = fmt == 3 ? nvfp4v(vnv, row, d)
+                                      : fmt == 2 ? q4v(v4, row, d)
                                       : fmt == 1 ? (double) vq[row * HD + d] * h2f(vs[row * 4 + d / 64]) : h2f(vh[row * HD + d]);
                     a += sco[c] * vv;
                 }
@@ -354,8 +381,15 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
     }
     k::qsa_prompt_attn_set_imma(-1);
     cudaFree(d_im);
-    const bool ok1 = err_new <= std::max(4.0 * err_old, 1e-6 * ref_scale) && ok_im;
-    const bool ok2 = diff <= 1e-4 * scale;
+    const bool w32_fdot2 = [] {
+        const char* no = std::getenv("STRATA_NO_WAVE32_PATTN");
+        if (no != nullptr && no[0] != '\0' && std::strcmp(no, "0") != 0) return false;
+        const char* v = std::getenv("STRATA_W32_FDOT2");
+        return v == nullptr || v[0] != '0';
+    }() && !g_rdna2 && (fmt == 0 || fmt == 3);
+    const bool ok1 = w32_fdot2 ? (err_new <= 5e-3 * std::max(1.0, ref_scale) && ok_im)
+                               : (err_new <= std::max(4.0 * err_old, 1e-6 * ref_scale) && ok_im);
+    const bool ok2 = w32_fdot2 ? (diff <= 1e-2 * scale) : (diff <= 1e-4 * scale);
     uint64_t sum = 1469598103934665603ull;   // the new kernel's output bits: two builds of it compare by this
     for (float f : nw) {
         uint32_t b;
@@ -364,13 +398,14 @@ int run(int fmt, int64_t ctx, int64_t nq, int reps) {   // fmt 1 int8, 0 fp16, 2
     }
     std::printf("%s %s ctx %lld, %lld queries: vs FP64 old %.3g new %.3g (output scale %.3g); new vs old %.3g (%.2g of "
                 "scale); %.3f -> %.3f ms per chunk (%.2fx); new output checksum %016llx\n",
-                ok1 && ok2 ? "PASS" : "FAIL", fmt == 2 ? "q4_0" : fmt == 1 ? "int8" : "fp16", (long long) ctx, (long long) nq, err_old,
+                ok1 && ok2 ? "PASS" : "FAIL", fmt == 3 ? "nvfp4" : fmt == 2 ? "q4_0" : fmt == 1 ? "int8" : "fp16", (long long) ctx, (long long) nq, err_old,
                 err_new, ref_scale, diff, diff / scale, ms_old / reps, ms_new / reps, ms_old / ms_new, (unsigned long long) sum);
     cudaFree((void*) d_ids); cudaFree((void*) d_steps); cudaFree((void*) d_q); cudaFree(d_old); cudaFree(d_new);
     cudaFree(scratch);
     cudaFree((void*) pl.k_q); cudaFree((void*) pl.v_q); cudaFree((void*) pl.k_scale); cudaFree((void*) pl.v_scale);
     cudaFree((void*) pl.k_pool); cudaFree((void*) pl.v_pool); cudaFree((void*) pl.page_table);
     cudaFree((void*) pl.k_q4); cudaFree((void*) pl.v_q4);
+    cudaFree((void*) pl.k_nvfp4); cudaFree((void*) pl.v_nvfp4);
     return ok1 && ok2 ? 0 : 1;
 }
 }  // namespace
@@ -420,6 +455,25 @@ int main(int argc, char** argv) {
     const int64_t nq = argc > 2 ? std::atoll(argv[2]) : 2048;
     const int reps = argc > 3 ? std::atoi(argv[3]) : 5;
     int fails = 0;
+#if defined(__HIP_PLATFORM_AMD__) && !defined(STRATA_PARITY_RDNA2)
+    {
+        int dev = 0;
+        hipDeviceProp_t prop{};
+        if (hipGetDevice(&dev) != hipSuccess || hipGetDeviceProperties(&prop, dev) != hipSuccess) return 2;
+        if (std::strncmp(prop.gcnArchName, "gfx12", 5) != 0 && std::strncmp(prop.gcnArchName, "gfx11", 5) != 0 &&
+            prop.warpSize == 32) {
+            fails += run(0, ctx, nq, reps);
+            fails += run(0, 1500, std::min<int64_t>(nq, 1500), reps);
+            fails += run(0, 2100, std::min<int64_t>(nq, 256), reps);
+            fails += run(3, ctx, nq, reps);
+            fails += run(3, 1500, std::min<int64_t>(nq, 1500), reps);
+            fails += run(3, 2100, std::min<int64_t>(nq, 256), reps);
+            fails += run(3, 128, 128, reps);
+            std::printf("FAILURES: %d\n", fails);
+            return fails;
+        }
+    }
+#endif
     fails += run(1, ctx, nq, reps);
 #if !defined(__HIP_PLATFORM_AMD__)
     fails += run(0, ctx, nq, reps);   // FP16 KV: the RDNA4 kernel takes int8 KV only

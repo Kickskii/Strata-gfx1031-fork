@@ -100,6 +100,14 @@ __device__ __forceinline__ int vcmpne4(int a, int b) {
     return static_cast<int>(byte_mask01(nonzero >> 7));
 }
 
+// Fast 4-instruction sign application for positive i-quant codebook grids (g_byte in 1..127).
+// Since g_byte >= 1, (g_byte ^ 0xFF) + 1 = 256 - g_byte <= 255 never carries across byte lanes.
+__device__ __forceinline__ int apply_signs_nib_pos(uint32_t grid, uint32_t nib) {
+    const uint32_t b = __umul24(nib & 0xFu, 0x204081u) & 0x01010101u;
+    const uint32_t m = byte_mask01(b);
+    return static_cast<int>((grid ^ m) + b);
+}
+
 // CUDA's mask argument describes participating lanes. The current kernel set uses full
 // wave32 masks; reject future partial-mask use instead of silently dropping its semantics.
 __device__ __forceinline__ void require_full_wave_mask(uint32_t mask) {

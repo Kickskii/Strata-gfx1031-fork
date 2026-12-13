@@ -2237,7 +2237,7 @@ __device__ __forceinline__ void tiles_bf_rows(const GrMulti& m, int row0, int T,
 // gfx1030: R = 2 is 162 + 2 blocks; at 2-4 tokens the exact kernels take 110-112 VGPRs (9 waves a SIMD: 4 blocks a WGP,
 // 144 at once) and asked for 10 waves (5 blocks a WGP, all 164 at once) they fit 96 (1 = no request)
 constexpr int i8_tiles_waves(int r, int max_t, bool exact_t) { return r == 2 && exact_t && max_t >= 2 ? 10 : 1; }
-#if defined(__gfx1030__)
+#if defined(__gfx1030__) || defined(__gfx1031__)
 #define STRATA_I8_TILES_WAVES(n) __attribute__((amdgpu_waves_per_eu(n)))
 #else
 #define STRATA_I8_TILES_WAVES(n)
@@ -2390,7 +2390,7 @@ __device__ __forceinline__ void up_i8_mix(const GrMulti& m, int T, const UpPre<M
 constexpr int i8_up_waves(int max_t, bool exact_t, int u, bool tsum) {
     return u == 8 || (!tsum && exact_t && (max_t >= 4 || (max_t == 3 && u >= 4))) ? 1 : 12;
 }
-#if defined(__gfx1030__)
+#if defined(__gfx1030__) || defined(__gfx1031__)
 #define STRATA_I8_UP_WAVES(n) __attribute__((amdgpu_waves_per_eu(n)))
 #else
 #define STRATA_I8_UP_WAVES(n)

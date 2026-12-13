@@ -21,7 +21,9 @@ Measured on 2026-12-13 after a clean OS reboot using [`bench_ab.py`](bench_ab.py
 | `bench_fork_strict` (**Fork Strict**) | **`nvfp4`** | **1088.17 tok/s** | 89.7 / 71.8 | 865.1 / 96.1 | 1427.6 / 93.5 | 141.6 / 100.5 | 675.6 / 118.6 | 1384.4 / 104.0 | **97.42 tok/s** |
 | `bench_fork_nvfp4_base` (**Fork nvfp4**) | **`nvfp4`** | **1102.50 tok/s** | 101.2 / 76.7 | 936.2 / 97.9 | 1423.6 / 100.4 | 169.6 / 105.9 | 672.4 / 122.5 | 1377.8 / **112.6** | **102.67 tok/s** |
 | `bench_fork_mmq_i8_nvfp4` (**Fork MMQ+I8**) | **`nvfp4`** | **1182.72 tok/s** | 100.6 / 73.9 | 964.4 / 102.5 | **1544.6** / 95.3 | 162.1 / 100.4 | 704.7 / **126.0** | **1517.2** / 108.7 | **101.13 tok/s** |
-| `bench_fork_fast` (**Fork Fast preset**) | **`nvfp4`** | **1178.80 tok/s** | 97.7 / 74.9 | **967.2** / 96.9 | **1540.9** / 96.3 | 380.4 / **102.3** | 694.7 / **124.8** | **1512.4** / 92.5 | **97.95 tok/s** |
+| `bench_fork_fast` (**Fork Fast preset, initial**) | **`nvfp4`** | **1178.80 tok/s** | 97.7 / 74.9 | 967.2 / 96.9 | 1540.9 / 96.3 | 380.4 / 102.3 | 694.7 / 124.8 | 1512.4 / 92.5 | **97.95 tok/s** |
+| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** | **`nvfp4`** | **1313.55 tok/s** | 95.3 / 80.3 | 1032.1 / 96.2 | **1790.0** / 95.6 | 159.2 / **107.4** | 688.8 / 118.9 | **1743.3** / 105.5 | **100.65 tok/s** |
+| **Fork Fast + Workload-Ranked Profile (`--expert-profile-save`)** | **`nvfp4`** | **1327.92 tok/s** | **134.7 / 88.5** | **1044.2** / 100.5 | **1794.2 / 110.3** | 164.2 / **107.5** | **725.8** / 119.2 | **1747.5 / 112.8** | **106.47 tok/s** |
 
 *(Per-prompt cells show `prefill tok/s / decode tok/s`.)*
 
@@ -29,8 +31,9 @@ Measured on 2026-12-13 after a clean OS reboot using [`bench_ab.py`](bench_ab.py
 
 | Run (`--kv nvfp4`) | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | Needles Recalled |
 |---|---:|---:|---:|---:|---|
-| `bench_fork_long_243k_kvr20k` (`--kv-resident 20480`) | **1494.0** / 70.4 | **1423.0** / 67.0 | **1332.2** / **75.9** | **75.5 tok/s** (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
-| `bench_fork_long_243k_kvr36k` (`--kv-resident 36864`) | 1480.1 / 68.9 | 1409.9 / 79.0 | 1324.0 / 55.7 | 71.1 tok/s (92.18% VRAM hit, 554.5 MiB RAM) | **4 / 4 (`True`)** |
+| `bench_fork_long_243k_kvr20k` (`--kv-resident 20480`) | 1494.0 / 70.4 | 1423.0 / 67.0 | 1332.2 / **75.9** | 75.5 tok/s (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
+| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** (`--kv-resident 20480`) | **1722.4** / 66.7 | **1613.0** / 59.7 | **1501.3** / 69.7 | **78.6 tok/s** | **4 / 4 (`True`)** |
+| `bench_fork_long_243k_kvr36k` (`--kv-resident 36864`) | 1480.1 / 68.9 | 1409.9 / **79.0** | 1324.0 / 55.7 | 71.1 tok/s (92.18% VRAM hit, 554.5 MiB RAM) | **4 / 4 (`True`)** |
 
 ## Files in This Folder
 

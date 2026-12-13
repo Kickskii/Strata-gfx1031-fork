@@ -1003,7 +1003,10 @@ namespace StrataLauncher
 
             var env = new Dictionary<string, object>();
             if (!_cbExperimental.Checked)
+            {
                 env["STRATA_GFX103X_EXPERIMENTAL"] = "0";
+                env["STRATA_NO_WAVE32_PATTN"] = "1";
+            }
             env["STRATA_PREFILL_MMQ"] = _cbPrefillMmq.Checked ? "1" : "0";
             if (_cbDenseI8.Checked)
             {
