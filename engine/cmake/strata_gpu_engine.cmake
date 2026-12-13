@@ -92,6 +92,7 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                           src/kernels/cuda/kv_q8.cu
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
+                          src/kernels/cuda/kv_nvfp4.cu
                           src/kernels/cuda/fused_gr.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
@@ -917,6 +918,13 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
       add_test(NAME hip_prefill_rocblas_gemm COMMAND hip_prefill_rocblas_gemm)
       set_tests_properties(hip_prefill_rocblas_gemm PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
       list(APPEND _strata_hip_tests hip_prefill_rocblas_gemm)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hip/nvfp4_rdna2.cpp")
+      add_executable(hip_nvfp4_rdna2 tests/hip/nvfp4_rdna2.cpp)
+      target_include_directories(hip_nvfp4_rdna2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      target_link_libraries(hip_nvfp4_rdna2 PRIVATE strata_kernels strata_core strata_hip_runtime)
+      add_test(NAME hip_nvfp4_rdna2 COMMAND hip_nvfp4_rdna2)
+      list(APPEND _strata_hip_tests hip_nvfp4_rdna2)
     endif()
     if(_strata_hip_tests)
       set_tests_properties(${_strata_hip_tests} PROPERTIES TIMEOUT 60)

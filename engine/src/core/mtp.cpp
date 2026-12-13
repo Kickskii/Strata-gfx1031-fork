@@ -21,6 +21,7 @@
 #include "strata/kernels/head_screen.hpp"
 #include "strata/kernels/head_dump.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_nvfp4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -546,9 +547,10 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     const bool kv_hybrid_was = qsa_kv_hybrid();
     const bool kv_int8_was = qsa_kv_int8();
     const bool kv_q4_was = qsa_kv_q4();
+    const bool kv_nvfp4_was = qsa_kv_nvfp4();
     qsa_set_kv_hybrid(false);
     if (kv_hybrid_was) qsa_set_kv_int8(true);   // the drafter under --kv k8v4: plain INT8
-    // STRATA_MTP_KV=q4|int8|f16 (opt-in): the draft layer's own K/V format; unset, it follows the main layers' as
+    // STRATA_MTP_KV=q4|nvfp4|int8|f16 (opt-in): the draft layer's own K/V format; unset, it follows the main layers' as
     // before.  Under --kv q4_0 the drafter's rotated 4-bit K/V costs draft acceptance, and only the drafts change, never
     // the verified output: every drafter path reads st_'s own format (the K/V append and attention below, the prompt
     // path's draft-layer batch, the conversation snapshot's format check).  It is one layer of K/V on the drafter's card,
@@ -558,13 +560,15 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     if (const char* kv = std::getenv("STRATA_MTP_KV"); kv != nullptr && *kv != '\0') {
         const std::string want(kv);
         if (want == "q4" || want == "q4_0") mtp_kv = "q4";
+        else if (want == "nvfp4" || want == "fp4") mtp_kv = "nvfp4";
         else if (want == "int8" || want == "q8") mtp_kv = "int8";
         else if (want == "f16" || want == "fp16") mtp_kv = "f16";
-        else std::fprintf(stderr, "strata mtp: STRATA_MTP_KV=%s is not q4, int8 or f16; the draft layer keeps the main "
+        else std::fprintf(stderr, "strata mtp: STRATA_MTP_KV=%s is not q4, nvfp4, int8 or f16; the draft layer keeps the main "
                                   "layers' K/V format\n", kv);
     }
     if (!mtp_kv.empty()) {
         qsa_set_kv_q4(mtp_kv == "q4");
+        qsa_set_kv_nvfp4(mtp_kv == "nvfp4");
         qsa_set_kv_int8(mtp_kv == "int8");
     }
     uint64_t sb = qsa_state_bytes(g, max_cells, false, ring);
@@ -586,11 +590,12 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     }
     qsa_set_kv_int8(kv_int8_was);
     qsa_set_kv_q4(kv_q4_was);
+    qsa_set_kv_nvfp4(kv_nvfp4_was);
     qsa_set_kv_hybrid(kv_hybrid_was);
     if (!mtp_kv.empty())
         std::fprintf(stderr, "strata mtp: draft layer K/V format %s (STRATA_MTP_KV=%s; main layers %s), rotated %d, %s, "
-                             "state %.1f MiB of VRAM\n", st_.kv_q4 ? "q4_0" : (st_.kv_int8 ? "int8" : "f16"), mtp_kv.c_str(),
-                     kv_hybrid_was ? "k8v4" : (kv_q4_was ? "q4_0" : (kv_int8_was ? "int8" : "f16")), st_.kv_rot ? 1 : 0,
+                             "state %.1f MiB of VRAM\n", st_.kv_nvfp4 ? "nvfp4" : st_.kv_q4 ? "q4_0" : (st_.kv_int8 ? "int8" : "f16"), mtp_kv.c_str(),
+                     kv_hybrid_was ? "k8v4" : (kv_nvfp4_was ? "nvfp4" : (kv_q4_was ? "q4_0" : (kv_int8_was ? "int8" : "f16"))), st_.kv_rot ? 1 : 0,
                      st_.kv_mode == 2 ? "a window ring over pinned RAM"
                                       : (st_.kv_mode == 1 ? "streamed over pinned RAM (--kv-resident)" : "fully resident"),
                      (double) sb / 1048576.0);
@@ -1509,6 +1514,8 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
         // stored in the state's own format
         if (!no_batch_kv && st_.kv_q4)
             kv_append_q4_steps(st_.k_q4, st_.v_q4, st_.page_table, step, 4, T, kcur_, vcur_, s, append_cs, &st_.host);
+        else if (!no_batch_kv && st_.kv_nvfp4)
+            kv_append_nvfp4_steps(st_.k_nvfp4, st_.v_nvfp4, st_.page_table, step, 4, T, kcur_, vcur_, s, append_cs, &st_.host);
         else if (!no_batch_kv && st_.kv_int8)
             kv_append_q8_steps(st_.k_q, st_.v_q, st_.k_scale, st_.v_scale, st_.page_table, step, 4, kcur_, vcur_,
                                (int) (NKV * HD), T, s, append_cs, &st_.host);
@@ -1517,6 +1524,9 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
                 if (st_.kv_q4)
                     kv_append_q4_step(st_.k_q4, st_.v_q4, st_.page_table, step + t * 4, kcur_ + t * NKV * HD,
                                       vcur_ + t * NKV * HD, s, append_cs, &st_.host);
+                else if (st_.kv_nvfp4)
+                    kv_append_nvfp4_step(st_.k_nvfp4, st_.v_nvfp4, st_.page_table, step + t * 4, kcur_ + t * NKV * HD,
+                                         vcur_ + t * NKV * HD, s, append_cs, &st_.host);
                 else if (st_.kv_int8)
                     kv_append_q8_step(st_.k_q, st_.v_q, st_.k_scale, st_.v_scale, st_.page_table, step + t * 4,
                                       kcur_ + t * NKV * HD, vcur_ + t * NKV * HD, s, append_cs, &st_.host);
@@ -2595,7 +2605,7 @@ bool MtpDrafter::can_draft_slots(const BatchSlotDraft* items, int n_items) const
         if (sl->head_ != head_ || sl->dhead_ != dhead_ || sl->dhead_type_ != dhead_type_ ||
             sl->dvocab_ != dvocab_ || sl->n_dvocab_ != n_dvocab_) return false;
         if (sl->st_.kv_hybrid || st_.kv_hybrid) return false;
-        if (sl->st_.kv_rot != st_.kv_rot || sl->st_.kv_q4 != st_.kv_q4 || sl->st_.kv_int8 != st_.kv_int8) return false;
+        if (sl->st_.kv_rot != st_.kv_rot || sl->st_.kv_q4 != st_.kv_q4 || sl->st_.kv_nvfp4 != st_.kv_nvfp4 || sl->st_.kv_int8 != st_.kv_int8) return false;
         const int a = it.keep - 1;
         if (sl->st_.max_cells - (it.pos0 + a) < 1) return false;
     }
@@ -2759,6 +2769,9 @@ bool MtpDrafter::record_front_slots(int T, const int32_t* tok_d, const int32_t* 
             if (st.kv_q4)
                 kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step_d + t * 4, kcur_ + (size_t) t * NKV * HD,
                                   vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
+            else if (st.kv_nvfp4)
+                kv_append_nvfp4_step(st.k_nvfp4, st.v_nvfp4, st.page_table, step_d + t * 4, kcur_ + (size_t) t * NKV * HD,
+                                     vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
             else if (st.kv_int8)
                 kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, step_d + t * 4,
                                   kcur_ + (size_t) t * NKV * HD, vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
