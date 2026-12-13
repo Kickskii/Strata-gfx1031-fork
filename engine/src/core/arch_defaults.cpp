@@ -91,7 +91,7 @@ std::vector<std::pair<std::string, std::string>> arch_default_env(const char* gc
             {"STRATA_MMQ_KQ", "1"},                // K-quant experts / dense Q6_K through MMQ (upstream: opt-in since 0.2.0)
             {"STRATA_QUANT_GATHER", "1"},          // the MMQ input's q8_1 rows by gather (upstream: scatter by default, same bytes)
             // decode
-            {"STRATA_SH_STREAM", "1"},             // the shared expert on its own stream
+            {"STRATA_SH_STREAM", windows ? "0" : "1"}, // off by default on Windows (--kv-resident launch safety)
             {"STRATA_QFUSE", "1"},                 // activation q8_1 images written by their producers
             {"STRATA_HC_WIDE", "3"},               // hyper-connection reads one block per row: bitwise; with the next two decode +7%
             {"STRATA_GR_NORM_FAST", "1"},          // same answers

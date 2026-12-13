@@ -1513,7 +1513,7 @@ void ExpertPool::idle_stop() {
     uint32_t claimed = 0;
     for (;;) {
         const uint32_t n = (uint32_t) (h >> 16) & 0xffffu, i = (uint32_t) h & 0xffffu;
-        claimed = std::min(i, n);
+        claimed = (std::min)(i, n);
         if (i >= n || head_.compare_exchange_weak(h, (h & ~uint64_t(0xffffu)) | n, std::memory_order_acq_rel)) break;
     }
     wait_done((int) claimed);
