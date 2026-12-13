@@ -1,11 +1,12 @@
 // src/kernels/expdec_bench.cpp - the VRAM experts of a decode verify window: the default grouped kernels against
 // EXPDEC (STRATA_EXPDEC=1, docs/EXPERTDEC.md), bit for bit and in microseconds, per card, per T, per format pair.
 //
-//     build/expdec_bench [reps = 300] [device = -1 (all)] [groups = 20] [pairs = all] [choices = def,dec,dec:r2,dec:b4,dec:r2:b4] [shape = real]
+//     build/expdec_bench [reps = 300] [device = -1 (all)] [groups = 20] [pairs = all] [choices = def,dec,dec:r2,dec:b4,dec:r2:b4] [shape = real] [geom = q5]
 //
-// The model's routed expert formats at its geometry (n_embd 2560, n_ff 640): gate/up IQ2_XXS (16), IQ2_XS (17), IQ3_XXS
-// (18), IQ3_S (21), IQ2_S (22); down IQ4_NL (20), Q2_0 (42).  `pairs` is a comma list of gu/down type ids ("21/20,16/42")
-// or "all" (the 10 pairs).  `choices` is a comma list of kernel choices:
+// `geom`: q5 = n_embd 2560, n_ff 640 (default pairs: gate/up IQ2_XXS/IQ2_XS/IQ3_XXS/IQ3_S/IQ2_S x down IQ4_NL/Q2_0);
+//         q4lite = n_embd 2048, n_ff 512 (default pairs: Qwen4-35B-A3B / Swift GSQ-RCO-IQ3_S layer pairs including
+//                  IQ3_S/IQ3_S, IQ3_XXS/IQ3_S, IQ3_S/IQ3_XXS, IQ2_XXS/IQ3_S, IQ2_XXS/IQ2_S, IQ2_XS/IQ3_S, IQ2_S/IQ3_S, IQ1_M/IQ3_S).
+// `pairs` is a comma list of gu/down ggml type ids ("21/20,16/42") or "all".  `choices` is a comma list of kernel choices:
 //   def                     the default kernels (STRATA_EXPDEC off); the reference for the bitwise check
 //   dec[:r<n>][:d<n>][:b<n>][:w<n>][:x<n>][:g<n>][:h<n>][:m<n>]
 //                           EXPDEC with r = gate/up rows per lane (1, 2), d = down rows per lane (1, 2, 4), b = the
@@ -48,19 +49,22 @@ namespace K = strata::kernels;
 
 namespace {
 
-constexpr int kEmbd = 2560, kFf = 640, kTop = 10, kMaxT = 4;
+constexpr int kTop = 10, kMaxT = 4;
 constexpr int kMaxEntries = kMaxT * kTop;
 
 struct Pair { int gu, d; };
-const Pair kModelPairs[] = { {16, 20}, {17, 20}, {18, 20}, {21, 20}, {22, 20}, {16, 42}, {17, 42}, {18, 42}, {21, 42}, {22, 42} };
+const Pair kModelPairsQ5[] = { {16, 20}, {17, 20}, {18, 20}, {21, 20}, {22, 20}, {16, 42}, {17, 42}, {18, 42}, {21, 42}, {22, 42} };
+const Pair kModelPairsQ4Lite[] = { {16, 21}, {16, 22}, {17, 21}, {18, 21}, {21, 18}, {21, 21}, {22, 21}, {29, 21} };
 
 const char* type_name(int t) {
     switch (t) {
+        case 8: return "Q8_0"; case 12: return "Q4_K";
         case 16: return "IQ2_XXS"; case 17: return "IQ2_XS"; case 18: return "IQ3_XXS"; case 21: return "IQ3_S";
-        case 22: return "IQ2_S"; case 20: return "IQ4_NL"; case 42: return "Q2_0"; default: return "?";
+        case 22: return "IQ2_S"; case 23: return "IQ4_XS"; case 29: return "IQ1_M";
+        case 20: return "IQ4_NL"; case 42: return "Q2_0"; default: return "?";
     }
 }
-int qk_of(int t) { return t == 20 ? 32 : t == 42 ? 64 : 256; }
+int qk_of(int t) { return (t == 8 || t == 20) ? 32 : t == 42 ? 64 : 256; }
 
 struct Choice {
     std::string name;
@@ -131,8 +135,20 @@ uint16_t sane_half(std::mt19937& rng) {   // a finite fp16 of magnitude ~2^-10 .
     return (uint16_t) (((r >> 31) << 15) | ((5u + (r >> 10) % 5u) << 10) | (r & 0x3ffu));
 }
 
+void write_sane_scales(uint8_t* ptr, int type, size_t n_blocks, size_t block_bytes, std::mt19937& rng) {
+    if (type == 29) return;   // IQ1_M packs 3-bit exponents in scales[]; no fp16 d header
+    for (size_t k = 0; k < n_blocks; ++k) {
+        const uint16_t h = sane_half(rng);
+        std::memcpy(ptr + k * block_bytes, &h, 2);
+        if (type == 12) {
+            const uint16_t hmin = sane_half(rng);
+            std::memcpy(ptr + k * block_bytes + 2, &hmin, 2);
+        }
+    }
+}
+
 // One expert blob [gate rows | up rows | down rows]: random bytes (any qs / qh / signs / scales nibble / grid index /
-// IQ4_NL nibble / Q2_0 pair is a valid code) with a sane fp16 `d` in every block (offset 0 of every format's block).
+// IQ4_NL nibble / Q2_0 pair is a valid code) with a sane fp16 `d` in formats that store one at offset 0.
 void fill_blob(uint8_t* b, const K::NativeExpertLayout& L, std::mt19937& rng) {
     for (size_t i = 0; i + 4 <= L.bytes; i += 4) {
         const uint32_t r = rng();
@@ -140,15 +156,9 @@ void fill_blob(uint8_t* b, const K::NativeExpertLayout& L, std::mt19937& rng) {
     }
     const size_t gu_block = K::iq_row_bytes(L.gu_type, qk_of(L.gu_type)), d_block = K::iq_row_bytes(L.d_type, qk_of(L.d_type));
     const size_t gu_blocks = (size_t) 2 * (size_t) L.n_ff * (size_t) (L.n_embd / qk_of(L.gu_type));
-    for (size_t k = 0; k < gu_blocks; ++k) {
-        const uint16_t h = sane_half(rng);
-        std::memcpy(b + k * gu_block, &h, 2);
-    }
+    write_sane_scales(b, L.gu_type, gu_blocks, gu_block, rng);
     const size_t d_blocks = (size_t) L.n_embd * (size_t) (L.n_ff / qk_of(L.d_type));
-    for (size_t k = 0; k < d_blocks; ++k) {
-        const uint16_t h = sane_half(rng);
-        std::memcpy(b + L.down_off + k * d_block, &h, 2);
-    }
+    write_sane_scales(b + L.down_off, L.d_type, d_blocks, d_block, rng);
 }
 
 struct Window {
@@ -241,13 +251,14 @@ bool run_device(int dev, const K::NativeExpertExpdecParams& dev_params, int reps
     cudaDeviceGetAttribute(&bus_bits, cudaDevAttrGlobalMemoryBusWidth, dev);
     const double peak = 2.0 * (double) mclk_khz * 1e3 * (double) bus_bits / 8.0;   // bytes / s
     std::printf("# device %d peak DRAM bandwidth %.1f GB/s (memory clock %d kHz, bus %d bit)\n", dev, peak / 1e9, mclk_khz, bus_bits);
+    const int embd = (int) L.n_embd, ff = (int) L.n_ff;
     const int gmax = kMaxEntries;
     DevMem mem;
     auto* dpool = (uint8_t*) mem.alloc(pool.size());
     auto* dx = (float*) mem.alloc(xh.size() * sizeof(float));
-    void* dxq = mem.alloc((size_t) kMaxT * kEmbd / 32 * 36);
-    void* dscr = mem.alloc(K::native_expert_scratch_bytes(kMaxEntries, kFf));
-    auto* dout = (float*) mem.alloc((size_t) kMaxEntries * kEmbd * sizeof(float));
+    void* dxq = mem.alloc((size_t) kMaxT * (size_t) embd / 32 * 36);
+    void* dscr = mem.alloc(K::native_expert_scratch_bytes(kMaxEntries, ff));
+    auto* dout = (float*) mem.alloc((size_t) kMaxEntries * (size_t) embd * sizeof(float));
     auto* dptr = (unsigned long long*) mem.alloc(P * (size_t) gmax * sizeof(unsigned long long));
     auto* dstart = (int32_t*) mem.alloc((size_t) (gmax + 1) * sizeof(int32_t));
     auto* dn = (int32_t*) mem.alloc(sizeof(int32_t));
@@ -262,7 +273,7 @@ bool run_device(int dev, const K::NativeExpertExpdecParams& dev_params, int reps
     if (!ck(cudaMemcpy(dpool, pool.data(), pool.size(), cudaMemcpyHostToDevice), "copy pool") ||
         !ck(cudaMemcpy(dx, xh.data(), xh.size() * sizeof(float), cudaMemcpyHostToDevice), "copy x"))
         return false;
-    K::quantize_q8_1_rows(dx, kMaxT, kEmbd, dxq, stream);
+    K::quantize_q8_1_rows(dx, kMaxT, embd, dxq, stream);
     if (!ck(cudaStreamSynchronize(se.s), "quantize")) return false;
 
     std::mt19937 rng(20261012u);
@@ -305,12 +316,12 @@ bool run_device(int dev, const K::NativeExpertExpdecParams& dev_params, int reps
                 out_us = rs[(size_t) rounds / 2];
                 K::native_expert_set_mode(-1, 0);
             };
-            std::vector<float> ref, res((size_t) NE * kEmbd);
+            std::vector<float> ref, res((size_t) NE * (size_t) embd);
             for (size_t vi = 0; vi < choices.size() && ok; ++vi) {
                 const Choice& c = choices[vi];
                 apply_choice(dev_params, c);
                 K::native_expert_set_mode(-1, 0);
-                ok = ck(cudaMemset(dout, 0, (size_t) NE * kEmbd * sizeof(float)), "memset out");
+                ok = ck(cudaMemset(dout, 0, (size_t) NE * (size_t) embd * sizeof(float)), "memset out");
                 call(0);
                 ok = ok && ck(cudaStreamSynchronize(se.s), "run") && ck(cudaGetLastError(), "kernel") &&
                      ck(cudaMemcpy(res.data(), dout, res.size() * sizeof(float), cudaMemcpyDeviceToHost), "copy out");
@@ -382,14 +393,25 @@ int main(int argc, char** argv) {
     const int reps = argc > 1 ? std::max(20, std::atoi(argv[1])) : 300;
     const int only = argc > 2 ? std::atoi(argv[2]) : -1;
     const int groups_req = argc > 3 ? std::min(kMaxEntries, std::max(kTop, std::atoi(argv[3]))) : 20;
+    const std::string geom = argc > 7 ? argv[7] : "q5";
+    int embd = 2560, ff = 640;
+    if (geom == "q4lite" || geom == "q4_lite") {
+        embd = 2048;
+        ff = 512;
+    } else if (geom != "q5") {
+        std::printf("expdec_bench: geom '%s' is not q5 or q4lite\n", geom.c_str());
+        return 1;
+    }
     std::vector<Pair> pairs;
     if (argc > 4 && std::string(argv[4]) != "all") {
         if (!parse_pairs(argv[4], pairs)) {
             std::printf("expdec_bench: pairs '%s' is not a comma list of gu/down ggml type ids\n", argv[4]);
             return 1;
         }
+    } else if (embd == 2048) {
+        pairs.assign(std::begin(kModelPairsQ4Lite), std::end(kModelPairsQ4Lite));
     } else {
-        pairs.assign(std::begin(kModelPairs), std::end(kModelPairs));
+        pairs.assign(std::begin(kModelPairsQ5), std::end(kModelPairsQ5));
     }
     std::vector<Choice> choices;
     for (const std::string& s : split_commas(argc > 5 ? argv[5] : "def,dec,dec:r2,dec:b4,dec:r2:b4")) {
@@ -430,11 +452,11 @@ int main(int argc, char** argv) {
     }
     const K::NativeExpertExpdecParams banner_params = dev_params[(size_t) (only >= 0 ? only : 0)];
     for (const Pair& p : pairs) {
-        if (!K::native_expert_supported(p.gu, p.d, kEmbd, kFf)) {
-            std::printf("expdec_bench: native_expert_supported(%d, %d, %d, %d) is false\n", p.gu, p.d, kEmbd, kFf);
+        if (!K::native_expert_supported(p.gu, p.d, embd, ff)) {
+            std::printf("expdec_bench: native_expert_supported(%d, %d, %d, %d) is false\n", p.gu, p.d, embd, ff);
             return 1;
         }
-        const K::NativeExpertLayout L = K::native_expert_layout(p.gu, p.d, kEmbd, kFf);
+        const K::NativeExpertLayout L = K::native_expert_layout(p.gu, p.d, embd, ff);
         bool gu = false, down = false;
         K::native_expert_expdec_takes(L, gu, down);
         if (!gu || !down) std::printf("# warning: EXPDEC has no %s kernel for pair %d/%d: that phase runs the default\n",
@@ -445,7 +467,7 @@ int main(int argc, char** argv) {
         if (v != nullptr && v[0] != '\0' && v[0] != '0') std::printf("# warning: %s is set, the kernel choice is bypassed\n", name);
     }
     K::iq_set_old_kernels(false);
-    std::printf("# n_embd %d, n_ff %d, %d pair(s), choices:", kEmbd, kFf, (int) pairs.size());
+    std::printf("# n_embd %d, n_ff %d, %d pair(s), choices:", embd, ff, (int) pairs.size());
     for (const Choice& c : choices) {
         if (c.dec) {
             const K::NativeExpertExpdecParams cp = resolve_choice_params(banner_params, c);
@@ -461,7 +483,7 @@ int main(int argc, char** argv) {
     bool ok = true;
     for (const Pair& p : pairs) {
         if (!ok) break;
-        const K::NativeExpertLayout L = K::native_expert_layout(p.gu, p.d, kEmbd, kFf);
+        const K::NativeExpertLayout L = K::native_expert_layout(p.gu, p.d, embd, ff);
         const size_t stride = (L.bytes + 255) / 256 * 256;
         const size_t P = std::max<size_t>((size_t) (96u << 20) / stride + 1, (size_t) 2 * (size_t) kMaxEntries);
         std::printf("# pair %d/%d: gate/up %s, down %s: blob %.2f MB (gu_row %d, d_row %d), pool %.0f MB\n", p.gu, p.d,
@@ -470,7 +492,7 @@ int main(int argc, char** argv) {
         std::mt19937 rng(77u + (unsigned) (p.gu * 131 + p.d));
         std::vector<uint8_t> pool(P * stride, 0);
         for (size_t i = 0; i < P; ++i) fill_blob(pool.data() + i * stride, L, rng);
-        std::vector<float> xh((size_t) kMaxT * kEmbd);
+        std::vector<float> xh((size_t) kMaxT * (size_t) embd);
         std::normal_distribution<float> nd(0.0f, 1.0f);
         for (float& v : xh) v = nd(rng);
         for (int dev = 0; dev < n_dev; ++dev) {

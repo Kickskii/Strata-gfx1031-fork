@@ -232,12 +232,13 @@ namespace StrataLauncher
             topFlow.Controls.Add(_rbFast);
             topFlow.Controls.Add(_rbStrict);
             topFlow.Controls.Add(_rbCustom);
-            topFlow.Controls.Add(MakeButton("Auto-Detect Folder...", 146, delegate { AutoDetectModelFolder(); }));
-            topFlow.Controls.Add(MakeButton("Load Config...", 106, delegate { LoadConfigDialog(); }));
-            topFlow.Controls.Add(MakeButton("Save Config...", 106, delegate { SaveConfigDialog(); }));
-            topFlow.Controls.Add(MakeButton("Unpack comgr", 118, delegate { EnsureComgrUnpackedAsync(); }));
-            topFlow.Controls.Add(MakeButton("Check Device", 108, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }));
-            topFlow.Controls.Add(MakeButton("Run Parity Tests", 124, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }));
+            topFlow.Controls.Add(MakeButton("Auto-Detect...", 108, delegate { AutoDetectModelFolder(); }));
+            topFlow.Controls.Add(MakeButton("Prepare GGUF...", 116, delegate { PrepareRawGgufAsync(); }));
+            topFlow.Controls.Add(MakeButton("Load...", 70, delegate { LoadConfigDialog(); }));
+            topFlow.Controls.Add(MakeButton("Save...", 70, delegate { SaveConfigDialog(); }));
+            topFlow.Controls.Add(MakeButton("Unpack comgr", 116, delegate { EnsureComgrUnpackedAsync(); }));
+            topFlow.Controls.Add(MakeButton("Check Device", 96, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }));
+            topFlow.Controls.Add(MakeButton("Parity Tests", 92, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }));
             topGroup.Controls.Add(topFlow);
 
             // 2. Model & Paths Selector (compact core rows + collapsible Optional Paths)
@@ -664,30 +665,258 @@ namespace StrataLauncher
             _updatingPreset = false;
         }
 
-        private void AutoDetectModelFolder()
+        private static string SanitizeSlug(string name)
         {
-            using (var fbd = new FolderBrowserDialog { Description = "Pick prepared model folder (auto-fills trunk GGUF, profile, PLE, MTP)" })
+            if (string.IsNullOrWhiteSpace(name)) return "model";
+            var sb = new StringBuilder();
+            foreach (char ch in name.Trim())
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '-' || ch == '_') sb.Append(ch);
+                else if (ch == ' ' || ch == '.') sb.Append('-');
+            }
+            string s = sb.ToString().Trim('-');
+            return string.IsNullOrEmpty(s) ? "model" : s;
+        }
+
+        private string DeriveModelName()
+        {
+            string raw = "";
+            if (!string.IsNullOrWhiteSpace(_tbTrunk.Text))
+                raw = Path.GetFileNameWithoutExtension(_tbTrunk.Text.Trim());
+            else if (!string.IsNullOrWhiteSpace(_tbPack.Text))
+                raw = Path.GetFileName(_tbPack.Text.Trim().TrimEnd('\\', '/'));
+            if (string.IsNullOrWhiteSpace(raw)) return "qwen4-35b-a3b";
+            if (raw.StartsWith("trunk40-", StringComparison.OrdinalIgnoreCase))
+                raw = raw.Substring(8);
+            return SanitizeSlug(raw).ToLowerInvariant();
+        }
+
+        private static void WriteUniformProfile(string path, int nLayer, int nExpert)
+        {
+            int count = nLayer * nExpert;
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var bw = new BinaryWriter(fs))
+            {
+                bw.Write(Encoding.ASCII.GetBytes("STRP"));
+                bw.Write((uint)1);
+                bw.Write((uint)nLayer);
+                bw.Write((uint)nExpert);
+                bw.Write((uint)count);
+                bw.Write((uint)count);
+                var table = new int[nLayer * nExpert];
+                int slot = 0;
+                for (int e = 0; e < nExpert; e++)
+                {
+                    for (int l = 0; l < nLayer; l++)
+                    {
+                        bw.Write((ushort)l);
+                        bw.Write((ushort)e);
+                        table[l * nExpert + e] = slot++;
+                    }
+                }
+                for (int i = 0; i < table.Length; i++)
+                    bw.Write(table[i]);
+            }
+        }
+
+        private void PrepareRawGgufAsync()
+        {
+            string py = _tbPythonExe.Text.Trim();
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AlertUser("Select a Python 3.10+ executable (with numpy & terminal\\requirements.txt installed) or click 'Setup .venv' first.", "Python Missing", MessageBoxIcon.Warning);
+                return;
+            }
+            string splitPy = Path.Combine(_repoRoot, "terminal", "tools", "qwen4_split_gguf.py");
+            string packPy = Path.Combine(_repoRoot, "terminal", "tools", "iq_pack.py");
+            string mtpPy = Path.Combine(_repoRoot, "terminal", "tools", "qwen4_mtp_rt.py");
+            if (!File.Exists(splitPy) || !File.Exists(packPy))
+            {
+                AlertUser("Preparation tools missing under terminal\\tools\\.", "Tools Missing", MessageBoxIcon.Error);
+                return;
+            }
+
+            string srcGguf;
+            using (var ofd = new OpenFileDialog
+            {
+                Title = "Select Raw HuggingFace Shard-1 GGUF (e.g. *-00001-of-00002.gguf)",
+                Filter = "GGUF files (*.gguf)|*.gguf|All (*.*)|*.*"
+            })
+            {
+                if (File.Exists(_tbTrunk.Text)) ofd.InitialDirectory = Path.GetDirectoryName(_tbTrunk.Text);
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                srcGguf = ofd.FileName;
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(srcGguf);
+            if (stem.EndsWith("-00001-of-00002", StringComparison.OrdinalIgnoreCase))
+                stem = stem.Substring(0, stem.Length - "-00001-of-00002".Length);
+            string defaultDest = Directory.Exists(@"C:\Strata-local")
+                ? Path.Combine(@"C:\Strata-local", SanitizeSlug(stem))
+                : Path.Combine(Path.GetDirectoryName(srcGguf) ?? _binDir, SanitizeSlug(stem) + "-prepared");
+
+            string destDir;
+            using (var fbd = new FolderBrowserDialog
+            {
+                Description = "Pick output folder for prepared trunk40 GGUF, pack/, and mtp-rt/",
+                SelectedPath = Directory.Exists(defaultDest) ? defaultDest : Path.GetDirectoryName(defaultDest)
+            })
             {
                 if (fbd.ShowDialog(this) != DialogResult.OK) return;
-                _tbPack.Text = _tbPack.Text.Trim();
+                destDir = string.Equals(fbd.SelectedPath, Path.GetDirectoryName(defaultDest), StringComparison.OrdinalIgnoreCase)
+                    ? defaultDest
+                    : fbd.SelectedPath;
+            }
+
+            string slug = SanitizeSlug(stem);
+            string trunkOut = Path.Combine(destDir, "trunk40-" + slug + ".gguf");
+            string packOut = Path.Combine(destDir, "pack");
+            string mtpOut = Path.Combine(destDir, "mtp-rt-blk40");
+            string profOut = Path.Combine(destDir, "expert-profile-40x256.bin");
+
+            AppendLog("[prepare] Checking Python environment (numpy)...");
+            Task.Run(delegate
+            {
+                try
+                {
+                    if (RunCaptured(py, "-c \"import numpy\"", _repoRoot) != 0)
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            AlertUser("Selected Python lacks 'numpy'. Click 'Setup .venv' in Section 2 first, then retry.", "numpy Missing", MessageBoxIcon.Warning);
+                        }));
+                        return;
+                    }
+                    Directory.CreateDirectory(destDir);
+
+                    AppendLog("[prepare] 1/4 Splitting merged tensors & trunk view -> " + trunkOut);
+                    string termDir = Path.Combine(_repoRoot, "terminal");
+                    int rc1 = RunCaptured(py, string.Format("\"{0}\" --gguf \"{1}\" --out \"{2}\"", splitPy, srcGguf, trunkOut), termDir);
+                    if (rc1 != 0 || !File.Exists(trunkOut))
+                    {
+                        AppendLog("[prepare] Failed at qwen4_split_gguf.py");
+                        return;
+                    }
+
+                    AppendLog("[prepare] 2/4 Building runtime pack -> " + packOut);
+                    int rc2 = RunCaptured(py, string.Format("\"{0}\" --gguf \"{1}\" --out \"{2}\" --compat-bf16", packPy, trunkOut, packOut), termDir);
+                    if (rc2 != 0 || !File.Exists(Path.Combine(packOut, "index.txt")))
+                    {
+                        AppendLog("[prepare] Failed at iq_pack.py");
+                        return;
+                    }
+
+                    bool mtpOk = false;
+                    if (File.Exists(mtpPy))
+                    {
+                        AppendLog("[prepare] 3/4 Extracting MTP blk.40 runtime -> " + mtpOut);
+                        int rc3 = RunCaptured(py, string.Format("\"{0}\" --gguf \"{1}\" --out \"{2}\" --experts native", mtpPy, srcGguf, mtpOut), termDir);
+                        mtpOk = (rc3 == 0 && File.Exists(Path.Combine(mtpOut, "experts.bin")));
+                        if (mtpOk && !File.Exists(Path.Combine(mtpOut, ".strata-prepared.json")))
+                            WriteJsonUtf8NoBom(Path.Combine(mtpOut, ".strata-prepared.json"), new Dictionary<string, object> { { "tool", "qwen4_mtp_rt" }, { "version", 1 } });
+                        if (!mtpOk) AppendLog("[prepare] Note: No in-file MTP block prepared (MTP will stay off unless supplied separately).");
+                    }
+
+                    AppendLog("[prepare] 4/4 Writing 40x256 expert profile -> " + profOut);
+                    WriteUniformProfile(profOut, 40, 256);
+
+                    BeginInvoke(new Action(delegate
+                    {
+                        _tbPack.Text = packOut;
+                        _tbTrunk.Text = trunkOut;
+                        _cbUseDenseSameAsTrunk.Checked = true;
+                        _tbProfile.Text = profOut;
+                        _tbTokenizer.Text = "";
+                        if (mtpOk)
+                        {
+                            _tbMtp.Text = mtpOut;
+                            _cbEnableMtp.Checked = true;
+                        }
+                        else
+                        {
+                            _tbMtp.Text = "";
+                            _cbEnableMtp.Checked = false;
+                        }
+                        SaveState();
+                        AppendLog("[prepare] DONE! Prepared files are filled in. Ensure PLE GGUF (--ple-gguf) points to your Qwen4 ngram-BF16 shard, then click Start Server.");
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[prepare] Error: " + ex.Message);
+                }
+            });
+        }
+
+        private void AutoDetectModelFolder()
+        {
+            using (var fbd = new FolderBrowserDialog { Description = "Pick prepared model folder (auto-fills pack, trunk GGUF, profile, PLE, MTP)" })
+            {
+                if (fbd.ShowDialog(this) != DialogResult.OK) return;
                 string dir = fbd.SelectedPath;
+
+                // Detect pack folder (directory containing dense.bin + index.txt, not named *mtp*)
+                string foundPack = null;
+                var allDirs = new List<string> { dir };
+                try { allDirs.AddRange(Directory.GetDirectories(dir, "*", SearchOption.AllDirectories)); } catch { }
+                foreach (var d in allDirs)
+                {
+                    string dl = Path.GetFileName(d).ToLowerInvariant();
+                    if (dl.Contains("mtp")) continue;
+                    if (File.Exists(Path.Combine(d, "dense.bin")) && File.Exists(Path.Combine(d, "index.txt")))
+                    {
+                        foundPack = d;
+                        break;
+                    }
+                }
+                if (!string.IsNullOrEmpty(foundPack)) _tbPack.Text = foundPack;
+
+                // Detect GGUF files (prefer prepared trunk40 over raw split shards)
                 var ggufs = Directory.GetFiles(dir, "*.gguf", SearchOption.AllDirectories);
+                string bestTrunk = null;
                 foreach (var g in ggufs)
                 {
                     string name = Path.GetFileName(g).ToLowerInvariant();
-                    if (name.Contains("ngram") && string.IsNullOrWhiteSpace(_tbPle.Text)) _tbPle.Text = g;
-                    else if (name.Contains("mmproj") && string.IsNullOrWhiteSpace(_tbMmproj.Text)) _tbMmproj.Text = g;
-                    else if (name.Contains("trunk") || (!name.Contains("ngram") && !name.Contains("mmproj"))) _tbTrunk.Text = g;
+                    if (name.Contains("ngram") || name.Contains("ple"))
+                        _tbPle.Text = g;
+                    else if (name.Contains("mmproj"))
+                        _tbMmproj.Text = g;
+                    else if (name.Contains("trunk"))
+                        bestTrunk = g;
+                    else if (bestTrunk == null)
+                        bestTrunk = g;
                 }
+                if (!string.IsNullOrEmpty(bestTrunk)) _tbTrunk.Text = bestTrunk;
+
                 var profs = Directory.GetFiles(dir, "*expert-profile*.bin", SearchOption.AllDirectories);
                 if (profs.Length > 0) _tbProfile.Text = profs[0];
+
+                string foundMtp = null;
                 foreach (var d in Directory.GetDirectories(dir, "*mtp*", SearchOption.AllDirectories))
                 {
-                    _tbMtp.Text = d;
-                    break;
+                    if (File.Exists(Path.Combine(d, "experts.bin")) && File.Exists(Path.Combine(d, "dense.bin")))
+                    {
+                        foundMtp = d;
+                        break;
+                    }
+                    if (foundMtp == null) foundMtp = d;
                 }
+                if (!string.IsNullOrEmpty(foundMtp))
+                {
+                    _tbMtp.Text = foundMtp;
+                    _cbEnableMtp.Checked = true;
+                }
+
+                // Clear redundant custom tokenizer override when <pack>\tokenizer exists
+                if (!string.IsNullOrEmpty(foundPack) && Directory.Exists(Path.Combine(foundPack, "tokenizer")))
+                    _tbTokenizer.Text = "";
+
                 SaveState();
-                AppendLog("[auto-detect] Scanned " + dir);
+                AppendLog(string.Format("[auto-detect] Scanned {0} (pack={1}, gguf={2}, mtp={3})",
+                    dir,
+                    string.IsNullOrEmpty(foundPack) ? "(none)" : Path.GetFileName(foundPack),
+                    string.IsNullOrEmpty(bestTrunk) ? "(none)" : Path.GetFileName(bestTrunk),
+                    string.IsNullOrEmpty(foundMtp) ? "(none)" : Path.GetFileName(foundMtp)));
             }
         }
 
@@ -830,7 +1059,7 @@ namespace StrataLauncher
                 { "host", _tbHost.Text.Trim() },
                 { "lib_dirs", new[] { _binDir, Path.Combine(_binDir, "rocm", "bin") } },
                 { "log", Path.Combine(logDir, "strata_launcher.log") },
-                { "model_name", "qwen4-35b-a3b-gsq-rco-iq3_xxs" },
+                { "model_name", DeriveModelName() },
                 { "open_browser", _cbOpenBrowser.Checked },
                 { "port", (int)_nudPort.Value },
                 { "thinking", string.Equals(_cmbEffort.Text, "off", StringComparison.OrdinalIgnoreCase) ? "off" : "on" }
@@ -994,9 +1223,15 @@ namespace StrataLauncher
                 AlertUser("Select a Python 3.10+ executable (with terminal\\requirements.txt installed) or click 'Setup .venv'.", "Python Missing", MessageBoxIcon.Warning);
                 return;
             }
-            if (string.IsNullOrWhiteSpace(_tbTrunk.Text) || !File.Exists(_tbTrunk.Text.Trim()))
+            string trunkFile = _tbTrunk.Text.Trim();
+            if (string.IsNullOrWhiteSpace(trunkFile) || !File.Exists(trunkFile))
             {
                 AlertUser("Select a valid native Trunk GGUF model file first.", "Model Missing", MessageBoxIcon.Warning);
+                return;
+            }
+            if (Path.GetFileName(trunkFile).ToLowerInvariant().Contains("-00001-of-") && string.IsNullOrWhiteSpace(_tbPack.Text))
+            {
+                AlertUser("You selected an unprepared HuggingFace split shard (*-00001-of-*.gguf) without a Pack Folder.\n\nClick 'Prepare GGUF...' in Section 1 first to generate trunk40 GGUF, pack/, mtp-rt-blk40/, and expert-profile.", "Raw Shard Needs Preparation", MessageBoxIcon.Warning);
                 return;
             }
 
@@ -1268,10 +1503,12 @@ namespace StrataLauncher
                     }
                     if (!ready) throw new Exception("Timed out waiting for /health");
 
+                    string reqModel = "qwen4-35b-a3b";
+                    if (d0 != null && d0.ContainsKey("model_name")) reqModel = Convert.ToString(d0["model_name"]);
                     using (var wc = new WebClient())
                     {
                         wc.Headers[HttpRequestHeader.ContentType] = "application/json";
-                        string req = "{\"model\":\"qwen4-35b-a3b-gsq-rco-iq3_xxs\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: LAUNCHER_TEST_OK\"}],\"max_tokens\":24,\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}}";
+                        string req = string.Format("{{\"model\":\"{0}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Reply with exactly: LAUNCHER_TEST_OK\"}}],\"max_tokens\":24,\"temperature\":0,\"chat_template_kwargs\":{{\"enable_thinking\":false}}}}", reqModel.Replace("\"", ""));
                         string resp = wc.UploadString(string.Format("http://{0}:{1}/v1/chat/completions", host, port), req);
                         AppendLog("[test-config] CHAT_OK: " + resp.Substring(0, Math.Min(300, resp.Length)));
                     }

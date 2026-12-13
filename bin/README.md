@@ -13,7 +13,8 @@ Just double-click **`StrataLauncher.exe`**! Full walkthrough: **[`docs/LAUNCHER_
 - **Persistent Settings:** Automatically saves every field, toggle, and optional path to `bin\launcher_state.json` so reopening the launcher keeps your exact configuration
 - **One-click Presets:** `Fast (RDNA2 Hybrid)` vs `Strict (Exact)` vs `Custom`
 - **KV & Kernel Toggles:** `--kv nvfp4|q4_0|k8v4|int8|fp16`, `--max-context 262144`, `--kv-resident 20480|36864|0`, `STRATA_GFX103X_EXPERIMENTAL`, `STRATA_PREFILL_MMQ`, `STRATA_DENSE_I8*`, `STRATA_EXPDEC*`, `STRATA_SH_STREAM`, `STRATA_ARENA_PIN_GIB`, `STRATA_RAM_KEEP_GIB`, `--deterministic`
-- **Server Controls & Tools:** One-click `Setup .venv` (for `terminal/serve/server.py` dependencies), auto-unpacks `amd_comgr.dll.zip` if needed, `Check Device` (`strata-device.exe`), `Run Parity Tests`, `Start Server` (`http://127.0.0.1:8179/` + OpenAI `/v1`), `Stop Server`, and live log console.
+- **One-Click Prep & Auto-Detect:** **`Prepare GGUF...`** splits/packs raw HuggingFace `*-00001-of-00002.gguf` shards into `trunk40`, `pack/`, `mtp-rt-blk40/`, and `expert-profile-40x256.bin`, and **`Auto-Detect...`** fills prepared model folders cleanly
+- **Server Controls & Tools:** One-click `Setup .venv` (for `terminal/serve/server.py` dependencies), auto-unpacks `amd_comgr.dll.zip` if needed, `Check Device` (`strata-device.exe`), `Parity Tests`, `Start Server` (`http://127.0.0.1:8179/` + OpenAI `/v1`), `Stop Server`, and live log console.
 
 > **First-Time `amd_comgr.dll` Note:** Because `amd_comgr.dll` (`118.37 MiB`) exceeds GitHub's `100 MiB` per-file limit, it is compressed as [`amd_comgr.dll.zip`](amd_comgr.dll.zip) (`42.25 MiB`). **`StrataLauncher.exe`**, **`launch_fork.bat`**, and **`tests/run_tests.bat`** extract it automatically when missing, or run [`unpack_comgr.bat`](unpack_comgr.bat) once manually.
 

@@ -1,78 +1,124 @@
-# Windows Launcher & Setup Guide (`bin\StrataLauncher.exe`)
+# Windows Launcher & Setup Guide (`bin\StrataLauncher.exe`) — Plain-English Walkthrough
 
-**`bin\StrataLauncher.exe`** is a standalone Windows desktop GUI launcher (`~45 KB`, built on built-in Windows .NET Framework 4.x) for starting, configuring, and verifying **`Kickskii/Strata-gfx1031-fork`** without touching any CLI flags or external app bundles.
+Never used Strata before? This guide explains **what every button, folder, and file actually is in plain English**, where each file comes from, and exactly what to put in every box to get **256K-context MoE inference** running on an **AMD RDNA2 GPU (`gfx1031`, e.g., RX 6800M / RX 6700 XT)** on Windows.
 
 > [!WARNING]
-> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited scripts fetch upstream builds and skip this fork's `gfx1031` binaries and `--kv nvfp4` / `EXPDEC` configuration. Always run directly from the [`bin/`](../bin/) folder using [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe) (or [`bin\launch_fork.bat`](../bin/launch_fork.bat) for CLI).
-
-> **Architecture note:** `bin\strata.exe` speaks line-oriented JSON-RPC over stdin/stdout (`--serve`). The HTTP server (`/v1/chat/completions`, `/v1/messages`, `/health`) and browser Web Chat UI are provided by [`terminal/serve/server.py`](../terminal/serve/server.py), which **`StrataLauncher.exe`** starts and supervises automatically.
+> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and ignore this fork's `gfx1031` binaries, `EXPDEC`, and `--kv nvfp4`. Always launch directly from [`bin/`](../bin/) via [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe) (or [`bin\launch_fork.bat`](../bin/launch_fork.bat) for CLI).
 
 ---
 
-## 1. First-Time Setup (Step by Step)
+## TL;DR — How to Go from Zero to Chatting in 5 Steps
 
-1. **Extract `amd_comgr.dll` (automatic or manual):**
-   Because `amd_comgr.dll` (`118.37 MiB`) exceeds GitHub's `100 MiB` blob limit, it ships compressed inside [`bin/amd_comgr.dll.zip`](../bin/amd_comgr.dll.zip) (`42.25 MiB`).
-   - Clicking **`Start Server`**, **`Check Device`**, **`Run Parity Tests`**, or **`Unpack comgr`** inside `StrataLauncher.exe` unpacks it to `bin\amd_comgr.dll` and `bin\rocm\bin\amd_comgr.dll` automatically.
-   - Or double-click `bin\unpack_comgr.bat` manually.
-2. **Ensure Python 3.10+ & Server Packages are installed:**
-   - Install **Python 3.10–3.12 (64-bit)** if not already installed (make sure "Add python.exe to PATH" is checked).
-   - Open `bin\StrataLauncher.exe`. It automatically checks for an existing `terminal\python\python.exe`, `terminal\.venv\Scripts\python.exe`, or `python.exe` on `PATH`.
-   - If you have not installed Strata's Python dependencies ([`terminal/requirements.txt`](../terminal/requirements.txt)) yet, click **`Setup .venv`** in Section 2 (`Server Python`). This creates `terminal\.venv\` and runs `pip install -r terminal\requirements.txt` automatically.
-3. **Check GPU & Port Parity (`optional, recommended`):**
-   - Click **`Check Device`** to run `bin\strata-device.exe` and confirm your RDNA2 GPU (`gfx1031`), WDDM VRAM budget, and HIP runtime load cleanly.
-   - Click **`Run Parity Tests`** to verify `--kv nvfp4`, KV streaming parity, and `EXPDEC` kernels on your hardware.
+1. **Double-click [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe).**
+2. **Make sure Python is ready (one-time):** You need **Python 3.10–3.12 (64-bit)** installed on Windows. Inside Section 2 (`Server Python`), click **`Setup .venv`** once so Strata creates `terminal\.venv\` with its tiny web-server dependencies.
+3. **Prepare a HuggingFace Qwen4 model once (if raw):**
+   - If you downloaded a raw HuggingFace shard like `*-00001-of-00002.gguf`, click **`Prepare GGUF...`** in the top toolbar, pick that shard-1 `.gguf` file and an output folder (e.g. `C:\Strata-local\my-model`), and wait ~1–2 minutes.
+   - If your model folder is already prepared, click **`Auto-Detect...`** and select that folder.
+4. **Point `PLE GGUF (--ple-gguf)`** at your **shard-2 ngram table** (e.g., `*-00002-of-00002.gguf` or `Qwen4-35B-A3B-ngram-BF16.gguf`).
+5. **Click the green `Start Server` button.** Once the status text turns green (**`READY http://127.0.0.1:8179/v1`**), click **`Open Chat UI`** to open the built-in browser chat, or paste the `/v1` URL into Open WebUI / Cursor / Continue / any OpenAI client.
+
+> **Everything saves automatically:** Every path, toggle, and setting is remembered inside `bin\launcher_state.json`, so closing and reopening `StrataLauncher.exe` restores your exact setup.
 
 ---
 
-## 2. Selecting Your Model Files
+## Why Does a HuggingFace GGUF Need Preparation? (Read This Once!)
 
-Section 2 (**`2. Model Files · Server Python`**) shows the essential inputs by default so the interface stays uncluttered:
+If you are coming from `llama.cpp` or `LM Studio`, you might wonder why you can't always just drop one `.gguf` into a box and press Start. For **`Qwen4-35B-A3B` (`qwen4exp`)**, published HuggingFace GGUFs are packaged for `llama.cpp` in a 2-part layout:
+- **Merged dense layers** inside the GGUF (for example, `attn_qkv_gate` instead of separate `attn_qkv` + `attn_gate`).
+- **A built-in drafter block (`blk.40`)** glued onto the end of shard 1 instead of stored as its own runtime folder.
+- **Shard 2 (`-00002-of-00002.gguf` or `ngram-BF16.gguf`)**: a ~40 GB lookup table (`per_layer_token_embd.weight`) stored as a separate GGUF file so Strata can stream it off your NVMe SSD instead of eating 40 GB of RAM.
 
-| Field | What to Select | Notes |
+Clicking **`Prepare GGUF...`** takes your raw shard-1 GGUF and creates a clean ready-to-run folder containing:
+- **`trunk40-*.gguf`** — the 40 main model layers cleanly un-merged (zero re-quantization; lossless byte slicing)
+- **`pack\`** — the unpacked small floats + tensor index + chat tokenizer
+- **`mtp-rt-blk40\`** — the extracted fast speculative drafter (`blk.40`)
+- **`expert-profile-40x256.bin`** — an expert cache ordering file
+
+Once prepared once, you never need to run **`Prepare GGUF...`** again for that model. Next time just click **`Auto-Detect...`** on the prepared folder.
+
+---
+
+## Section 1 — `1. Mode Preset · Quick Actions`
+
+### Preset Radio Buttons
+- **`Fast (RDNA2 Hybrid)`** *(Recommended Default)* — Turns on RDNA2 speedups: fused **`EXPDEC`** MoE decode kernels, **`PREFILL_MMQ`** fast prompt ingestion, **`DENSE_I8`**, **`--kv nvfp4`** 4-bit KV compression, and proven safe flags. Best overall prefill and decode speed.
+- **`Strict (Exact)`** — Disables experimental kernel switches (`GFX103X_EXPERIMENTAL=0`, `PREFILL_MMQ=0`, `DENSE_I8=0`) and keeps only exact arithmetic kernels (`EXPDEC=1`, `EXPDEC_DOWN=1`, `--kv nvfp4`). Pick this if you ever want a conservative reference baseline or suspect an experimental kernel.
+- **`Custom`** — Turns on automatically whenever you flip any checkbox or number below by hand.
+
+### Toolbar Buttons
+- **`Auto-Detect...`** — Pick an **already prepared** model folder. Scans subfolders and fills in **`Pack Folder`**, **`Model GGUF`**, **`Expert Profile`**, **`MTP Draft Dir`** (plus `PLE` / `mmproj` if present in that folder).
+- **`Prepare GGUF...`** — Pick a **raw HuggingFace shard-1 `.gguf`** (e.g. `*-00001-of-00002.gguf`) and a destination folder. Splits merged tensors (`qwen4_split_gguf.py`), builds `pack\` (`iq_pack.py --compat-bf16`), extracts `mtp-rt-blk40\` (`qwen4_mtp_rt.py`), writes `expert-profile-40x256.bin`, and fills in all the fields for you.
+- **`Load...` / `Save...`** — Import or export a standalone `.json` config file (also works headless via `bin\launch_fork.bat my_config.json 8179`).
+- **`Unpack comgr`** — GitHub blocks raw files over `100 MiB` (and disables Git LFS uploads on public forks), so `amd_comgr.dll` (`118.37 MiB`) ships compressed in [`bin/amd_comgr.dll.zip`](../bin/amd_comgr.dll.zip). **`Start Server`**, **`Check Device`**, and **`Parity Tests`** unpack it automatically on first run — this button just lets you unpack it manually if desired.
+- **`Check Device`** — Runs `bin\strata-device.exe` to confirm your RDNA2 GPU (`gfx1031`), free WDDM VRAM budget, and ROCm DLLs are detected properly.
+- **`Parity Tests`** — Runs [`bin/tests/run_tests.bat`](../bin/tests/run_tests.bat) to verify bit-exact **`--kv nvfp4`**, RAM/VRAM KV streaming parity, and **`EXPDEC`** MoE kernels (both `q5` and `q4_lite` `2048x512` `IQ3_S` / `IQ3_XXS` expert format pairs) directly on your GPU.
+
+---
+
+## Section 2 — `2. Model Files · Server Python`
+
+### Core Fields (Always Visible)
+
+| Field | Plain-English Explanation ("What even is this?") | What to Put Here / Options |
 |---|---|---|
-| **Pack Folder (`--pack`)** | Your prepared Strata pack directory (e.g. `packs\qwen4-35b-a3b-gsq-rco-iq3_xxs`) | Optional if using raw `--native` GGUF, recommended if you have a full Strata pack (also auto-supplies `pack\tokenizer`). |
-| **Model GGUF (`--native`)** | Main trunk GGUF (e.g. `trunk40-GSQ-RCO-IQ3_XXS.gguf`) | Keep **`Also --native-dense-gguf`** checked for unified single-trunk GGUFs. |
-| **PLE GGUF (`--ple-gguf`)** | N-gram PLE shard (e.g. `Qwen4-35B-A3B-ngram-BF16.gguf`) | Required for `Qwen4-35B-A3B` unless testing **`--no-ple`**. Leave PLE IO on **`direct`** (unbuffered SSD streaming) on 32 GiB RAM machines. |
-| **Server Python (`.exe`)** | `terminal\.venv\Scripts\python.exe` (or Python 3.10+ with `terminal\requirements.txt`) | Click **`Setup .venv`** once if packages are missing. |
+| **`Pack Folder (--pack)`** | A small helper folder built when preparing a GGUF. Think of it as the model's **"instruction manual + table of contents + dictionary"**: it holds small non-quantized weights (`dense.bin`), a map of where every MoE expert lives inside your GGUF (`native_experts.txt`, `index.txt`), and the `tokenizer\` folder. | Select the **`pack`** folder generated by **`Prepare GGUF...`** (e.g. `C:\Strata-local\my-model\pack`). If you run **`Auto-Detect...`** on a prepared folder, this fills automatically. *(Optional only for self-contained single-GGUF models where you manually provide `Tokenizer Dir` instead.)* |
+| **`Model GGUF (--native)`** | The **actual compressed brain/weights** of the 40 main model layers (your quantized MoE experts, attention weights, embeddings). | Select your **prepared** `trunk40-*.gguf` file (made by **`Prepare GGUF...`**). Do **not** point directly at an unprepared `*-00001-of-00002.gguf` shard without a `pack` folder — **`Also --native-dense-gguf`** should stay **checked** so attention/dense weights load straight out of this same file. |
+| **`PLE GGUF (--ple-gguf)`** | **PLE ("Per-Layer Embedding")** is Qwen4's giant lookup table of 3-token phrases (~160 million rows, stored in shard 2: `*-00002-of-00002.gguf` or `Qwen4-35B-A3B-ngram-BF16.gguf`). Because it is ~40 GB, Strata leaves it on disk and streams only the rows needed for your prompt.<br>• **`direct`** *(Recommended)*: Reads straight from your SSD without cluttering system RAM (critical on 32 GiB laptops).<br>• **`mmap` / `ram`**: Uses OS file cache or preloads into system RAM (only if you have 64–128+ GiB RAM).<br>• **`--no-ple`**: Turns off PLE completely (for debugging only; hurts answer quality!). | Browse to your **shard 2 / `ngram` `.gguf`** file (e.g. `Qwen4-35B-A3B-ngram-BF16.gguf` or `*-00002-of-00002.gguf` — note that all quants in the same Qwen4-35B-A3B GSQ-RCO/Unsloth family with the same PLE metadata can share one `ngram-BF16.gguf` shard). Leave dropdown on **`direct`**. |
+| **`Server Python (.exe)`** | `bin\strata.exe` is pure C++/HIP and only speaks low-level JSON lines on stdin/stdout (`--serve`). **`terminal\serve\server.py`** wraps `strata.exe` to give you the `/v1/chat/completions` OpenAI API, `/v1/messages`, SSE streaming, tool-call parsing, and browser Chat UI. | Needs **Python 3.10–3.12 (64-bit)** with [`terminal/requirements.txt`](../terminal/requirements.txt) installed. Click **`Setup .venv`** once to auto-create `terminal\.venv\Scripts\python.exe`, or point to an existing Python environment that has `numpy`, `jinja2`, etc. |
 
-### Quick Auto-Fill (`Auto-Detect Folder...`)
-Click **`Auto-Detect Folder...`** in the top toolbar and pick the folder containing your model files. `StrataLauncher.exe` scans subfolders and automatically fills Trunk GGUF, PLE Ngram GGUF, Expert Profile (`*expert-profile*.bin`), MTP directory (`*mtp*`), and Vision `mmproj`.
+### Optional Paths (`Show Optional Paths (Profile / MTP / Tokenizer / Vision)`)
 
-### Optional Paths (`Show Optional Paths`)
-Click **`Show Optional Paths (Profile / MTP / Tokenizer / Vision)`** to inspect or edit advanced paths:
-- **Expert Profile (`--expert-profile`):** Optional `.bin` profile (`expert-profile-40x256.bin`) to pre-warm GPU expert cache slots in routing-rank order instead of cold admission.
-- **MTP Draft Dir (`--mtp`):** Optional draft head directory (`mtp-rt-blk40`) with `--spec` (`3`) and `--spec-min-p` (`0.5`). Unchecking **`MTP`** disables drafting without erasing your saved path.
-- **Tokenizer Dir:** Defaults to `<pack>\tokenizer` when left empty.
-- **Vision `mmproj` GGUF & Vision Executable:** Optional external vision tower (`--vision`) if running multimodal requests.
+Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher remembers your paths even when hidden):
 
----
-
-## 3. Presets, 256K KV Settings & Kernel Toggles
-
-### One-Click Presets
-- **`Fast (RDNA2 Hybrid)`** *(Default)*: Enables `GFX103X` experimental kernels, `STRATA_PREFILL_MMQ=1`, `STRATA_DENSE_I8=1` (`_UPMIX=1`, `_F32O=1`), `STRATA_EXPDEC=1` (`DOWN=0`, `R=2`, `MINB=2`), proven flags (`ROUTE_WIN`, `HC_Q8`, `TSUM`, `CVEC_FUSE`), and `STRATA_SH_STREAM=0` on Windows.
-- **`Strict (Exact)`**: Sets `STRATA_GFX103X_EXPERIMENTAL=0` and `STRATA_DENSE_I8=0`, keeping proven exact switches + `STRATA_EXPDEC=1` + `STRATA_EXPDEC_DOWN=1`.
-
-### 256K KV & Host Pinning Knobs (RX 6800M 12 GiB / 32 GiB RAM)
-- **`KV (--kv)`**: **`nvfp4`** *(default, unrotated E2M1 + UE4M3FN group-16, fastest 4-bit KV on RDNA2)* · `q4_0` · `k8v4` · `int8` · `fp16` · `fp8`.
-- **`Max Ctx`**: **`262144`** (`256K`).
-- **`KV VRAM Cells`**: **`20480`** *(recommended on 12 GiB WDDM GPUs: leaves max VRAM slots for the GPU expert cache; excess KV streams seamlessly from ~1.41 GiB pinned system RAM)*.
-- **`Arena Pin (GiB)` / `RAM Keep (GiB)`**: `11` / `4` keeps non-resident experts pinned in RAM while preserving headroom for Windows (`31.4 GiB` host RAM).
+| Field | Plain-English Explanation ("What even is it & do I need it?") | Where a User Uses It / What to Put |
+|---|---|---|
+| **`Expert Profile (--expert-profile)`** | Qwen4 has 256 "experts" per layer, and your 12 GiB RX 6800M can hold roughly 5,800–6,800 of the 10,240 experts in VRAM at once (the rest stream over PCIe from pinned RAM). Think of **`expert-profile-40x256.bin`** as a **VIP seating list** telling Strata which experts to load into VRAM immediately at boot so your very first prompt isn't slowed down by cold cache misses. | Select `expert-profile-40x256.bin` (auto-created by **`Prepare GGUF...`** and auto-filled by **`Auto-Detect...`**). Optional: if left blank, the GPU cache learns lazily as you chat instead of pre-warming. |
+| **`MTP Draft Dir (--mtp)`** | **What is a "drafter"?** Normally an LLM reads the whole 35B model for *1 token* at a time. **MTP (Multi-Token Prediction)** is a tiny sidecar helper layer (`blk.40`, ~450 MB) that **guesses the next `spec` tokens ahead** (like autocomplete), and the main model checks all of them in one fast GPU pass! Good guesses are accepted for free — typically boosting decode speed by **+25–40 tok/s** with **zero quality loss** (mathematically verified tokens only).<br>• **`spec` (`3`)**: How many draft tokens ahead to verify per step.<br>• **`min-p` (`0.5`)**: Minimum draft confidence threshold. | Point to your **`mtp-rt-blk40`** folder (created by **`Prepare GGUF...`**). **Keep `MTP` checked (`spec: 3`, `min-p: 0.5`)** for daily chat and coding! Uncheck **`MTP`** only if you want an extra ~450 MiB of VRAM reserved for troubleshooting or if your model has no MTP layer (`--spec 2` lookup drafting still works without it). |
+| **`Tokenizer Dir`** | Converts human text into token numbers and stores `chat_template.jinja` (`<think>` formatting, tool calls). | **Usually leave blank!** When **`Pack Folder`** is set, Strata automatically uses `<pack>\tokenizer`. Only fill this manually if launching without a `pack/` folder. |
+| **`Vision mmproj GGUF`** | **`mmproj`** stands for **Multimodal Projector** — the separate vision encoder GGUF (e.g. `mmproj-Qwen4-35B-A3B-Vision.gguf`) that acts as the AI's "eyes" so it can read screenshots, photos, and diagrams. | **Leave blank** and keep **`Enable --vision` unchecked** if you only need text/code (this fork's `bin/` ships the text HIP engine only; see `Vision Executable` below). |
+| **`Vision Executable`** | The separate helper `.exe` (`strata-vision.exe`) that runs the `mmproj` image encoder before feeding image tokens to `strata.exe`. | Optional — only needed if you have `strata-vision.exe` and check **`Enable --vision`**. Otherwise leave blank. |
 
 ---
 
-## 4. Persistent Settings, Config Files & CLI Launch
+## Section 3 — `3. 256K KV Cache · RDNA2 Kernel Toggles · Server Endpoint`
 
-- **Automatic Persistence (`bin\launcher_state.json`):** Every field — including model paths, unchecked optional paths, window expansion state, toggles, and host/port — is saved automatically to `bin\launcher_state.json` (ignored by git) whenever changed and on exit, so reopening `StrataLauncher.exe` restores your exact setup.
-- **Save / Load Config JSON:** Use **`Save Config...`** / **`Load Config...`** to export shareable JSON configs (compatible with `bin\launch_fork.bat <config.json> [port]` and `terminal/serve/server.py --config`).
-- **Start / Connect:** Click **`Start Server`**. Once the status indicator turns green (`READY http://127.0.0.1:8179/v1`), click **`Open Chat UI`** for the browser interface or **`Copy /v1 URL`** to connect any OpenAI-compatible client.
+### Memory, Context & Endpoint Settings
+- **`KV (--kv)` -> `nvfp4`** *(Default)* — Compresses conversation memory (K/V cache) using 4-bit **`nvfp4`** (E2M1 + UE4M3FN group-16 scales), cutting 256K memory down to **~1.41 GiB** with bit-accurate RDNA2 parity (`hip_nvfp4_rdna2`). Alternatives: `q4_0`, `k8v4`, `int8`, `fp16` (`fp8` is CUDA-only).
+- **`Max Ctx` -> `262144`** — Total context window (`256K` tokens) allocated upfront in pinned system RAM so long chats and codebases fit comfortably.
+- **`KV VRAM Cells` -> `20480`** — Keeps the newest 20K KV tokens directly in ultra-fast GPU VRAM while older conversation context spills cleanly into pinned system RAM (`~1.41 GiB`) instead of choking VRAM needed by MoE experts. Setting `0` keeps all KV in RAM; `36864` keeps more KV in VRAM at the expense of fewer cached experts.
+- **`Prefill` -> `4096`** — Prompt chunk size (`4K` tokens per batch) during long-prompt reading.
+- **`VRAM Res MiB` -> `256`** — VRAM safety buffer left free for Windows DWM / your display so your desktop doesn't stutter or crash under WDDM.
+- **`Conv Cache` -> `0`** — RAM conversation-prefix cache in MiB (`0` saves RAM on 32 GiB systems; set e.g. `1024–4096` if switching rapidly between parallel threads).
+- **`Thinking` -> `high` / `medium` / `low` / `off`** — Default reasoning level for `/v1/chat/completions` requests that don't specify `reasoning_effort`. Pick **`off`** if you want instant direct answers without `<think>` blocks.
+- **`Arena Pin (GiB)` -> `11` & `RAM Keep (GiB)` -> `4`** — Locks up to `11 GiB` of non-VRAM routed experts in pinned RAM (`VirtualLock`) so Windows never swaps them to SSD, while stopping immediately if free RAM drops below `4 GiB`. *(Optional Windows speed tip: granting **"Lock pages in memory"** in `secpol.msc` lets Windows use 2 MiB large pages instead of 4 KB pages.)*
+- **`EXPDEC R` (`2`) / `MINB` (`2`)** — Work-per-lane and minimum occupancy tuning for the `EXPDEC` MoE decode kernel (`R=2, MINB=2` is fastest on RX 6800M; `Strict` uses `R=1, MINB=4`).
+- **`Host` / `Port` (`127.0.0.1` / `8179`) & `Open Browser Ready`** — Address for the Web Chat UI (`http://127.0.0.1:8179/`) and OpenAI endpoint (`http://127.0.0.1:8179/v1`).
+
+### Kernel & Safety Checkboxes
+- **`Experimental RDNA2 (GFX103X)`** — Enables RDNA2 experimental kernels (MMVQ / norm / RoPE / prefetch switches).
+- **`PREFILL_MMQ (MMQ Prefill)`** — Uses batched MMQ matrix-multiply kernels during prompt prefill (~1.5K tok/s peak vs ~760 tok/s).
+- **`DENSE_I8 (+UPMIX / F32O)`** — Quantizes dense attention/FFN weights to INT8 (`__builtin_amdgcn_sdot4`) for higher RDNA2 throughput (`OFF` in `Strict`).
+- **`Proven Flags (ROUTE/HC_Q8/TSUM)`** — Turns on verified lossless kernel optimizations (`STRATA_ROUTE_WIN`, `STRATA_HC_Q8`, `STRATA_TSUM`, `STRATA_CVEC_FUSE`).
+- **`EXPDEC (Gate/Up Kernel)`** — Turns on fused 2048x512 MoE decode gate/up kernels (huge decode boost on RDNA2).
+- **`EXPDEC_DOWN (Strict Only)`** — Uses EXPDEC's down-projection kernel instead of default down kernels (checked in `Strict`, unchecked in `Fast` — on RX 6800M, keeping `EXPDEC_DOWN` unchecked in `Fast` measured ~3–5 tok/s faster on `IQ3_XXS` and `Swift-IQ3_S`).
+- **`SH_STREAM=0 (Win Safe)`** — Disables secondary async shared-expert HIP stream (`STRATA_SH_STREAM=0`), preventing WDDM synchronization stalls/crashes on Windows. **Leave checked on Windows.**
+- **`--deterministic`** — Uses reproducible kernel reduction order at a slight speed cost (helpful when debugging).
 
 ---
 
-## 5. Troubleshooting
+## Section 4 — `4. Server Control · Live Console Output`
 
-- **`Python Missing` or `No module named 'jinja2'`:** Click **`Setup .venv`** in Section 2 to install [`terminal/requirements.txt`](../terminal/requirements.txt) into `terminal\.venv`.
-- **`virtualalloc error 1314` / large pages refused:** Optional Windows optimization — grant **"Lock pages in memory"** (`secpol.msc` -> `Local Policies -> User Rights Assignment`) to your user account and reboot so the host expert arena can use 2 MiB large pages instead of 4 KB pages.
-- **Slow prefill across runs on laptops:** Ensure laptop is plugged in on Turbo/Performance power mode; if Windows WDDM VRAM paging becomes fragmented after many consecutive engine restarts, reboot cleanly.
-- **Different RDNA2 GPU (`gfx1030` / `gfx1032`):** The shipped `bin\strata.exe` targets `gfx1031`. Rebuild with `set STRATA_HIP_ARCHS=gfx1030;gfx1031` — see [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows).
+- **`Start Server`** — Unpacks `amd_comgr.dll.zip` if missing, saves `bin\active_launch_config.json`, starts `server.py` + `bin\strata.exe`, and streams live startup telemetry (VRAM slots, cache warm-up, KV memory, and per-turn `tok/s`). Wait until status turns green: **`READY http://127.0.0.1:8179/v1`**.
+- **`Stop Server`** — Cleanly shuts down both Python and `strata.exe` (also happens automatically if you close the launcher window).
+- **`Open Chat UI`** — Opens `http://127.0.0.1:8179/` in your browser.
+- **`Copy /v1 URL`** — Copies `http://127.0.0.1:8179/v1` to your clipboard (use any placeholder API key like `sk-local` in external OpenAI clients).
+
+---
+
+## Quick Troubleshooting
+
+- **`Python Missing` or `No module named 'jinja2' / 'numpy'`:** Click **`Setup .venv`** in Section 2 (make sure Python 3.10–3.12 64-bit is installed first), or browse to an existing Python `.exe` that already has [`terminal/requirements.txt`](../terminal/requirements.txt) installed.
+- **`Raw Shard Needs Preparation`:** You browsed directly to a HuggingFace `*-00001-of-00002.gguf` file without a `pack` folder. Click **`Prepare GGUF...`** in Section 1 once to convert it.
+- **`virtualalloc error 1314` in the log:** Totally harmless fallback notice (`using 4 KB pages`). To enable 2 MiB large pages, add your user account to **Local Policies -> User Rights Assignment -> Lock pages in memory** in `secpol.msc` and reboot.
+- **Port `8179` already in use:** Change **`Port:`** in Section 3 (e.g. `8180`) or stop any existing background `strata.exe` / Python server first.
+- **Different GPU (`gfx1030` RX 6800/6900 XT or `gfx1032` RX 6600):** Shipped binaries in `bin\` target **`gfx1031`**. Rebuild from source with `set STRATA_HIP_ARCHS=gfx1030;gfx1031` — see [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows).

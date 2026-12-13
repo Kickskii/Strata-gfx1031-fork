@@ -311,6 +311,15 @@ def _build_mtp_rt_from_reader(r, out_dir: Path, experts_fmt: str = "iq4_nl") -> 
         f"blob_bytes {blob_bytes}\n",
         encoding="utf-8",
     )
+    try:
+        import json as _json
+        import time as _time
+        (out_dir / ".strata-prepared.json").write_text(
+            _json.dumps({"tool": "qwen4_mtp_rt", "version": 1, "at": _time.strftime("%Y-%m-%dT%H:%M:%S")}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
     return {
         "trunk": trunk,

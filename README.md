@@ -45,7 +45,7 @@ Everything you need to run is inside **[`bin/`](bin/)** (`strata.exe`, `strata-d
 
 1. Clone this repository (or download and extract it) and double-click **[`bin\StrataLauncher.exe`](bin/StrataLauncher.exe)**.
 2. **Select a preset:** `Fast (RDNA2 Hybrid Default)` for maximum throughput or `Strict (No Experimental / Exact)`, plus any individual KV / kernel / host-pinning toggles.
-3. **Select your model files:** Click **`Auto-Detect Folder...`** (or `Browse...` per field) to populate `--pack`, Trunk GGUF (`--native` / `--native-dense-gguf`), `--ple-gguf`, optional `--expert-profile`, and optional `--mtp` draft folder.
+3. **Prepare or auto-fill your model files:** Click **`Prepare GGUF...`** if starting from a raw HuggingFace `*-00001-of-00002.gguf` shard, or click **`Auto-Detect...`** on an already-prepared folder to populate `--pack`, Trunk GGUF (`--native` / `--native-dense-gguf`), `--expert-profile`, and `--mtp` draft folder (then set `--ple-gguf` to your `ngram` shard-2 file).
 4. **First-time Python setup for the HTTP / Web Chat Server:**
    `strata.exe --serve` talks over stdio while [`terminal/serve/server.py`](terminal/serve/server.py) serves the Web UI and `/v1/chat/completions`. If `terminal\.venv` is not set up yet (you only need Python 3.10+ installed on Windows), click **`Setup .venv`** inside `StrataLauncher.exe`.
 5. Click **`Start Server`** (`amd_comgr.dll.zip` is extracted automatically the first time). When status turns **`READY http://127.0.0.1:8179/v1`**, click **`Open Chat UI`** or connect any OpenAI-compatible client to `http://127.0.0.1:8179/v1`.

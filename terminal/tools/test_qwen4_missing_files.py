@@ -118,6 +118,16 @@ class DraftLayer(unittest.TestCase):
             self.assertNotIn("--mtp", out)
             self.assertNotIn("draft layer is not complete", said)
 
+    def test_custom_gguf_model_name_keeps_mtp_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = Gguf(Path(d))
+            g.cfg["model_name"] = "swift-qwen4-35b-a3b-gsq-rco-iq3_s"
+            g.cfg["backend"] = "hip"
+            out, said = run(g.cfg, g.args)
+            self.assertIn("--mtp", out)
+            self.assertEqual(out[out.index("--mtp") + 1], str(g.rt))
+            self.assertNotIn("draft layer is not complete", said)
+
     def test_the_helper_by_kind(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
