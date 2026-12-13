@@ -54,6 +54,7 @@ if not defined PY (
 if not exist "%BIN%\logs" mkdir "%BIN%\logs"
 set "STRATA_NO_PRESET=1"
 set "PYTHONUTF8=1"
+if not defined STRATA_ROCBLAS_TUNING if exist "%BIN%\gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt" set "STRATA_ROCBLAS_TUNING=%BIN%"
 
 echo Launching Strata via %CFG% at http://127.0.0.1:%PORT%/ (API: /v1)
 %PY% "%SERVER_PY%" --engine strata --config "%CFG%" --host 127.0.0.1 --port %PORT% --offline --no-api-key

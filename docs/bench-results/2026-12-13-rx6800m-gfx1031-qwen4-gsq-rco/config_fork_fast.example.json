@@ -32,7 +32,8 @@
     "STRATA_CVEC_FUSE": "1",
     "STRATA_RAM_KEEP_GIB": "4",
     "STRATA_ARENA_PIN_GIB": "11",
-    "STRATA_ROUTE_TAIL_SKIP": "0"
+    "STRATA_ROUTE_TAIL_SKIP": "0",
+    "STRATA_ROCBLAS_TUNING": "bin"
   },
   "exe": "bin/strata.exe",
   "lib_dirs": [

@@ -1032,6 +1032,8 @@ namespace StrataLauncher
             env["STRATA_RAM_KEEP_GIB"] = ((int)_nudRamKeep.Value).ToString();
             env["STRATA_ARENA_PIN_GIB"] = ((int)_nudArenaPin.Value).ToString();
             env["STRATA_ROUTE_TAIL_SKIP"] = "0";
+            if (_cbExperimental.Checked && Directory.GetFiles(_binDir, "*rocblas*.txt").Length > 0)
+                env["STRATA_ROCBLAS_TUNING"] = _binDir;
 
             string tokDir = _tbTokenizer.Text.Trim();
             if (string.IsNullOrEmpty(tokDir) && !string.IsNullOrWhiteSpace(_tbPack.Text))
