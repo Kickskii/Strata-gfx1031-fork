@@ -398,9 +398,9 @@ namespace StrataLauncher
             _nudExpdecDR = MakeNum(1, 8, 4, 42);
             _nudExpdecMinB = MakeNum(1, 16, 2, 42);
             _nudParallel = MakeNum(1, 8, 1, 40);
-            _tbHost = new TextBox { Text = "127.0.0.1", Width = 96, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 6, 0) };
-            _nudPort = MakeNum(1024, 65535, 8179, 64);
-            _cbOpenBrowser = MakeCheck("Open Browser Ready", false);
+            _tbHost = new TextBox { Text = "127.0.0.1", Width = 84, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 4, 0) };
+            _nudPort = MakeNum(1024, 65535, 8179, 58);
+            _cbOpenBrowser = MakeCheck("Open Browser", false);
             AddLabeled(rowB, "Arena Pin (GiB):", _nudArenaPin);
             AddLabeled(rowB, "RAM Keep (GiB):", _nudRamKeep);
             AddLabeled(rowB, "EXPDEC R:", _nudExpdecR);
