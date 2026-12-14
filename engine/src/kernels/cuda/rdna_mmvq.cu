@@ -379,7 +379,8 @@ bool arch_is_gfx103x() {
     if (ok[dev] == 0) {
         cudaDeviceProp p{};
         ok[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
-                   (gfx_arch_is(p.gcnArchName, "gfx1030") || gfx_arch_is(p.gcnArchName, "gfx1031"))) ? 2 : 1;
+                   (gfx_arch_is(p.gcnArchName, "gfx1030") || gfx_arch_is(p.gcnArchName, "gfx1031") ||
+                    gfx_arch_is(p.gcnArchName, "gfx1032"))) ? 2 : 1;
     }
     return ok[dev] == 2;
 }

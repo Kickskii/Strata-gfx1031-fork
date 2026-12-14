@@ -4,7 +4,9 @@
  "platform": "windows-x64",
  "version": "0.1.75.2",
  "archs": [
-  "gfx1031"
+  "gfx1030",
+  "gfx1031",
+  "gfx1032"
  ],
  "rocm": "10.2.0a20260930",
  "hipblaslt_version": 100500,

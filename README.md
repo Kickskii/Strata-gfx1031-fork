@@ -17,12 +17,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license" align="center"></a>
 </p>
 
-Standalone RDNA2 (`gfx1031` / `gfx1030` / `gfx1032`) fork of Strata tuned for **Windows 11 (`WDDM`), 12 GiB RX 6000 GPUs (tested on RX 6800M), and 256K (`262144`) context with system-RAM 4-bit KV streaming**.
+Standalone RDNA2 (`gfx1030` / `gfx1031` / `gfx1032`) fork of Strata tuned for **Windows 11 (`WDDM`), AMD Radeon RX 6000 GPUs (prebuilt for `RX 6800 / 6800 XT / 6900 XT`, `RX 6700 XT / 6750 XT / 6800M`, and `RX 6600 / 6650 XT`; tested on `RX 6800M` `gfx1031`), and 256K (`262144`) context with system-RAM 4-bit KV streaming**.
 
 > [!WARNING]
-> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and do **not** run this fork's `gfx1031` engine, `EXPDEC`, `--kv nvfp4`, or RDNA2 settings.
+> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and do **not** run this fork's multi-arch RDNA2 engine, `EXPDEC`, `--kv nvfp4`, or RDNA2 settings.
 >
-> **Launch directly from [`bin/`](bin/) using [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe)** (or [`bin/launch_fork.bat`](bin/launch_fork.bat) for CLI). Do not manually open `amd_comgr.dll.zip` or run `strata.exe` standalone — `StrataLauncher.exe` unpacks `amd_comgr.dll.zip` and configures everything automatically.
+> **Launch directly from [`bin/`](bin/) using [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe)** (or [`bin/launch_fork.bat`](bin/launch_fork.bat) for CLI). Do not manually open `amd_comgr.dll.zip` / `strata.exe.zip` or run `strata.exe` standalone — `StrataLauncher.exe` unpacks compressed runtime binaries, auto-installs missing Python packages, and configures everything automatically.
 
 This fork builds directly on [`jstamagal/Strata-gfx1030`](https://github.com/jstamagal/Strata-gfx1030)'s RDNA2 kernel work and integrates **`EXPDEC 2048x512`** and **`--kv nvfp4`** from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata), alongside Windows `GSQ-RCO` fixes, prebuilt Windows HIP binaries in [`bin/`](bin/), and the native GUI launcher **`bin/StrataLauncher.exe`**. It is maintained independently for Windows/RDNA2 experiments and is not intended to be merged upstream into `Strata-gfx1030`.
 
@@ -41,18 +41,17 @@ This fork builds directly on [`jstamagal/Strata-gfx1030`](https://github.com/jst
 
 ## How to Run
 
-Everything you need to run is inside **[`bin/`](bin/)** (`strata.exe`, `strata-device.exe`, ROCm `10.2.0a20260930` / hipBLASLt `1.5.0` DLLs, `gfx1031` Tensile libraries, parity tests, and `StrataLauncher.exe`). **Just use `bin\StrataLauncher.exe`:**
+Everything you need to run is inside **[`bin/`](bin/)** (multi-arch `gfx1030;gfx1031;gfx1032` `strata.exe`, `strata-device.exe`, ROCm `10.2.0a20260930` / hipBLASLt `1.5.0` DLLs, `gfx1030/gfx1031/gfx1032` `.kpack` + Tensile libraries, parity tests, and `StrataLauncher.exe`). **Just use `bin\StrataLauncher.exe`:**
 
-1. Clone this repository (or download and extract it) and double-click **[`bin\StrataLauncher.exe`](bin/StrataLauncher.exe)**.
+1. Clone this repository (or download the ready-to-run archive from **[Releases](https://github.com/Kickskii/Strata-gfx1031-fork/releases)**) and double-click **[`bin\StrataLauncher.exe`](bin/StrataLauncher.exe)**.
 2. **Select a preset:** `Fast (RDNA2 Hybrid Default)` for maximum throughput or `Strict (No Experimental / Exact)`, plus any individual KV / kernel / host-pinning toggles.
 3. **Prepare or auto-fill your model files:** Click **`Prepare GGUF...`** if starting from a raw HuggingFace `*-00001-of-00002.gguf` shard, or click **`Auto-Detect...`** on an already-prepared folder to populate `--pack`, Trunk GGUF (`--native` / `--native-dense-gguf`), `--expert-profile`, and `--mtp` draft folder (then set `--ple-gguf` to your `ngram` shard-2 file).
-4. **First-time Python setup for the HTTP / Web Chat Server:**
-   `strata.exe --serve` talks over stdio while [`terminal/serve/server.py`](terminal/serve/server.py) serves the Web UI and `/v1/chat/completions`. If `terminal\.venv` is not set up yet (you only need Python 3.10+ installed on Windows), click **`Setup .venv`** inside `StrataLauncher.exe`.
-5. Click **`Start Server`** (`amd_comgr.dll.zip` is extracted automatically the first time). When status turns **`READY http://127.0.0.1:8179/v1`**, click **`Open Chat UI`** or connect any OpenAI-compatible client to `http://127.0.0.1:8179/v1`.
+4. **Automatic Python dependency check:** `strata.exe --serve` talks over stdio while [`terminal/serve/server.py`](terminal/serve/server.py) serves the Web UI and `/v1/chat/completions`. As long as Python 3.10+ is installed on Windows, **`StrataLauncher.exe` automatically checks and installs any missing `terminal\requirements.txt` packages** (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`) when clicking **`Start Server`** or **`Prepare GGUF...`** (falling back cleanly to `terminal\.venv` if system Python isn't writable), or you can click **`Setup .venv`** upfront.
+5. Click **`Start Server`** (`amd_comgr.dll.zip` and `strata.exe.zip` are extracted automatically on first run if cloned from Git). When status turns **`READY http://127.0.0.1:8179/v1`**, click **`Open Chat UI`** or connect any OpenAI-compatible client to `http://127.0.0.1:8179/v1`.
 
 *(CLI alternative once Python is configured: `bin\launch_fork.bat my_config.json 8179`. Hardware parity tests: `bin\tests\run_tests.bat`. Full walkthrough: **[docs/LAUNCHER_GUIDE.md](docs/LAUNCHER_GUIDE.md)**.)*
 
-> **Note on `amd_comgr.dll` (`118.37 MiB`):** Because raw files over `100 MiB` cannot be pushed to GitHub and GitHub blocks Git LFS uploads on public forks, `amd_comgr.dll` is stored compressed once as [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`). `StrataLauncher.exe`, `launch_fork.bat`, `tests\run_tests.bat`, and [`bin/unpack_comgr.bat`](bin/unpack_comgr.bat) extract it automatically on first run.
+> **Note on compressed binaries in Git:** Because GitHub rejects files over `100 MiB`, Git-checked-in [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`), [`bin/strata.exe.zip`](bin/strata.exe.zip) (`48.26 MiB`), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](bin/tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped and extracted automatically by `StrataLauncher.exe`, `launch_fork.bat`, `tests\run_tests.bat`, and [`bin/unpack_comgr.bat`](bin/unpack_comgr.bat). The **[GitHub Release](https://github.com/Kickskii/Strata-gfx1031-fork/releases)** zip contains all binaries already unpacked and ready to run.
 
 ---
 
@@ -121,16 +120,14 @@ Full file-by-file breakdown & all environment toggles: **[`docs/GFX1031_FORK.md`
 
 ## Building from Source
 
-Requires Visual Studio 2022 Build Tools (`Desktop development with C++`), `CMake >= 3.24`, `Ninja`, `Git`, and `Python >= 3.10` (`build_windows.bat` automatically fetches AMD TheRock ROCm `10.2.0a20260930` wheels into `.rocm-win`):
+Requires Visual Studio 2022 Build Tools (`Desktop development with C++`), `CMake >= 3.24`, `Ninja`, `Git`, and `Python >= 3.10` (`build_windows.bat` defaults to `gfx1030;gfx1031;gfx1032` and fetches AMD TheRock ROCm `10.2.0a20260930` wheels automatically into `.rocm-win`):
 
 ```bat
-set STRATA_HIP_ARCHS=gfx1031
-:: Or target both RX 6800/6900 XT (gfx1030) and RX 6800M/6700 XT (gfx1031):
-:: set STRATA_HIP_ARCHS=gfx1030;gfx1031
+:: Defaults to STRATA_HIP_ARCHS=gfx1030;gfx1031;gfx1032 (override for single-arch build)
 set STRATA_NO_VISION=1
 set STRATA_NO_SPLIT=1
 set STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=q4_lite -DSTRATA_PREFILL_MMQ=ON
-terminal\tools\hip\build_windows.bat tests
+terminal\tools\hip\build_windows.bat
 ```
 
 To rebuild `bin\StrataLauncher.exe`: run `tools\win_launcher\build_launcher.bat`.

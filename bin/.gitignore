@@ -1,5 +1,7 @@
 amd_comgr.dll
 rocm/bin/amd_comgr.dll
+strata.exe
+tests/hip_prefill_rocblas_gemm.exe
 active_launch_config.json
 launcher_state.json
 logs/

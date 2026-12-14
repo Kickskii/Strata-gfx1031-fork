@@ -5,9 +5,8 @@ set "HERE=%~dp0"
 if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
 set "DIST=%HERE%\.."
 
-if not exist "%DIST%\amd_comgr.dll" (
-    call "%DIST%\unpack_comgr.bat" || exit /b 1
-)
+if not exist "%DIST%\amd_comgr.dll" call "%DIST%\unpack_comgr.bat" || exit /b 1
+if not exist "%DIST%\strata.exe" call "%DIST%\unpack_comgr.bat" || exit /b 1
 
 if not exist "%DIST%\amdhip64_7.dll" (
     echo [ERROR] Prebuilt HIP runtime not found at "%DIST%"

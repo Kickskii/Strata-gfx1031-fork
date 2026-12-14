@@ -148,7 +148,7 @@ namespace StrataLauncher
             _repoRoot = ResolveRepoRoot(_binDir);
             _stateFile = Path.Combine(_binDir, "launcher_state.json");
 
-            Text = "Strata RDNA2 Launcher (gfx1031 Hybrid Fork)";
+            Text = "Strata RDNA2 Launcher (gfx103x Hybrid Fork)";
             Size = new Size(1180, 820);
             MinimumSize = new Size(1060, 720);
             StartPosition = FormStartPosition.CenterScreen;
@@ -796,16 +796,17 @@ namespace StrataLauncher
             string mtpOut = Path.Combine(destDir, "mtp-rt-blk40");
             string profOut = Path.Combine(destDir, "expert-profile-40x256.bin");
 
-            AppendLog("[prepare] Checking Python environment (numpy)...");
+            AppendLog("[prepare] Checking Python environment...");
             Task.Run(delegate
             {
                 try
                 {
-                    if (RunCaptured(py, "-c \"import numpy\"", _repoRoot) != 0)
+                    string depErr;
+                    if (!EnsurePythonDependenciesSync(ref py, false, out depErr))
                     {
                         BeginInvoke(new Action(delegate
                         {
-                            AlertUser("Selected Python lacks 'numpy'. Click 'Setup .venv' in Section 2 first, then retry.", "numpy Missing", MessageBoxIcon.Warning);
+                            AlertUser(depErr + "\n\nClick 'Setup .venv' in Section 2 or select a working Python 3.10+.", "Python Dependency Setup Failed", MessageBoxIcon.Warning);
                         }));
                         return;
                     }
@@ -1126,14 +1127,15 @@ namespace StrataLauncher
         {
             string dll = Path.Combine(_binDir, "amd_comgr.dll");
             string dllRocm = Path.Combine(_binDir, "rocm", "bin", "amd_comgr.dll");
-            if (File.Exists(dll) && File.Exists(dllRocm)) return true;
+            string exe = Path.Combine(_binDir, "strata.exe");
+            if (File.Exists(dll) && File.Exists(dllRocm) && File.Exists(exe)) return true;
             string bat = Path.Combine(_binDir, "unpack_comgr.bat");
             if (!File.Exists(bat))
             {
-                AppendLog("[error] Neither amd_comgr.dll nor unpack_comgr.bat exists in " + _binDir);
+                AppendLog("[error] Runtime files missing (amd_comgr.dll / strata.exe) and unpack_comgr.bat not found in " + _binDir);
                 return false;
             }
-            AppendLog("[unpack] Extracting amd_comgr.dll.zip...");
+            AppendLog("[unpack] Extracting compressed runtime binaries (amd_comgr.dll.zip / strata.exe.zip)...");
             var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"")
             {
                 WorkingDirectory = _binDir,
@@ -1145,7 +1147,7 @@ namespace StrataLauncher
             string outStr = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             p.WaitForExit();
             if (!string.IsNullOrWhiteSpace(outStr)) AppendLog(outStr.TrimEnd());
-            return p.ExitCode == 0 && File.Exists(dll);
+            return p.ExitCode == 0 && File.Exists(dll) && File.Exists(exe);
         }
 
         private void EnsureComgrUnpackedAsync()
@@ -1158,12 +1160,15 @@ namespace StrataLauncher
             string py = _tbPythonExe.Text.Trim();
             if (string.IsNullOrEmpty(py) || !File.Exists(py))
             {
+                AutoDetectPython();
+                py = _tbPythonExe.Text.Trim();
+            }
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
                 MessageBox.Show(this, "Pick an existing Python 3.10+ executable first in 'Server Python (.exe)'.", "Python Missing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            string termDir = Path.Combine(_repoRoot, "terminal");
-            string req = Path.Combine(termDir, "requirements.txt");
-            string venvDir = Path.Combine(termDir, ".venv");
+            string req = Path.Combine(_repoRoot, "terminal", "requirements.txt");
             if (!File.Exists(req))
             {
                 MessageBox.Show(this, "Could not find terminal\\requirements.txt at:\n" + req, "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1171,19 +1176,18 @@ namespace StrataLauncher
             }
             Task.Run(delegate
             {
-                AppendLog("[venv] Creating/updating " + venvDir + " ...");
-                string cmd = string.Format("if not exist \"{0}\\Scripts\\python.exe\" \"{1}\" -m venv \"{0}\" && \"{0}\\Scripts\\python.exe\" -m pip install -r \"{2}\"",
-                    venvDir, py, req);
-                int rc = RunCaptured("cmd.exe", "/c \"" + cmd + "\"", termDir);
-                if (rc == 0)
+                SetStatus("Setting up terminal\\.venv...", Color.Gold);
+                string vpy;
+                if (EnsureRepoVenvSync(py, out vpy))
                 {
-                    string vpy = Path.Combine(venvDir, "Scripts", "python.exe");
-                    BeginInvoke(new Action(delegate { _tbPythonExe.Text = vpy; }));
+                    SetPythonExeThreadSafe(vpy);
                     AppendLog("[venv] Ready: " + vpy);
+                    SetStatus("Idle", MutedText);
                 }
                 else
                 {
-                    AppendLog("[venv] Failed with exit code " + rc);
+                    AppendLog("[venv] Failed to configure terminal\\.venv.");
+                    SetStatus("Setup .venv failed", AccentRed);
                 }
             });
         }
@@ -1362,26 +1366,189 @@ namespace StrataLauncher
 
         private int RunCaptured(string file, string args, string workDir)
         {
+            string unused;
+            return RunProcessCore(file, args, workDir, true, out unused);
+        }
+
+        private int RunQuiet(string file, string args, string workDir, out string output)
+        {
+            return RunProcessCore(file, args, workDir, false, out output);
+        }
+
+        private int RunProcessCore(string file, string args, string workDir, bool logLive, out string combinedOutput)
+        {
+            var sb = new StringBuilder();
+            object sbLock = new object();
             var psi = new ProcessStartInfo(file, args)
             {
-                WorkingDirectory = workDir,
+                WorkingDirectory = Directory.Exists(workDir) ? workDir : _binDir,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
             psi.EnvironmentVariables["PATH"] = _binDir + ";" + Path.Combine(_binDir, "rocm", "bin") + ";" + Environment.GetEnvironmentVariable("PATH");
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
             using (var p = new Process { StartInfo = psi })
             {
-                p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
-                p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+                p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data == null) return;
+                    lock (sbLock) sb.AppendLine(e.Data);
+                    if (logLive) AppendLog(e.Data);
+                };
+                p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data == null) return;
+                    lock (sbLock) sb.AppendLine(e.Data);
+                    if (logLive) AppendLog(e.Data);
+                };
                 p.Start();
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 p.WaitForExit();
-                AppendLog("[exit] " + Path.GetFileName(file) + " -> " + p.ExitCode);
+                lock (sbLock) combinedOutput = sb.ToString();
+                if (logLive) AppendLog("[exit] " + Path.GetFileName(file) + " -> " + p.ExitCode);
                 return p.ExitCode;
             }
+        }
+
+        private void SetPythonExeThreadSafe(string pyPath)
+        {
+            if (IsDisposed) return;
+            Action apply = delegate
+            {
+                _tbPythonExe.Text = pyPath;
+                if (string.IsNullOrEmpty(_testConfig) && !_smokeUi) SaveState();
+            };
+            if (InvokeRequired) Invoke(apply);
+            else apply();
+        }
+
+        private bool IsRepoVenvPython(string py)
+        {
+            string expected = Path.Combine(_repoRoot, "terminal", ".venv", "Scripts", "python.exe");
+            return string.Equals(Path.GetFullPath(py), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool CheckMissingPythonPackages(string py, bool fullRuntime, out List<string> missing, out string errorOut)
+        {
+            missing = new List<string>();
+            errorOut = "";
+            string checks = fullRuntime
+                ? "[('jinja2','jinja2'),('numpy','numpy'),('yaml','pyyaml'),('regex','regex'),('PIL','pillow'),('psutil','psutil'),('zstandard','zstandard'),('requests','requests'),('tqdm','tqdm'),('colorama','colorama')]"
+                : "[('numpy','numpy')]";
+            string script = "import sys; req=" + checks + "; miss=[]; "
+                + "exec('for m,p in req:\\n try:__import__(m)\\n except Exception:miss.append(p)'); "
+                + "print('MISSING:'+' '.join(miss)) if miss else None; sys.exit(2 if miss else 0)";
+            string termDir = Path.Combine(_repoRoot, "terminal");
+            string workDir = Directory.Exists(termDir) ? termDir : _repoRoot;
+            string outStr;
+            int rc = RunQuiet(py, "-c \"" + script + "\"", workDir, out outStr);
+            if (rc == 0) return true;
+            foreach (string rawLine in outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("MISSING:", StringComparison.Ordinal))
+                {
+                    string rest = line.Substring("MISSING:".Length).Trim();
+                    foreach (string pkg in rest.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                        if (!missing.Contains(pkg)) missing.Add(pkg);
+                }
+            }
+            if (missing.Count == 0)
+                errorOut = string.Format("Python import check failed (exit {0}): {1}", rc, outStr.Trim());
+            return false;
+        }
+
+        private bool PipInstallPackages(string py, IEnumerable<string> packages, bool tryRequirementsFirst, string workDir)
+        {
+            string pipCheckOut;
+            if (RunQuiet(py, "-m pip --version", workDir, out pipCheckOut) != 0)
+            {
+                AppendLog("[deps] Bootstrapping pip via ensurepip...");
+                RunCaptured(py, "-m ensurepip --upgrade", workDir);
+            }
+            if (tryRequirementsFirst)
+            {
+                string req = Path.Combine(_repoRoot, "terminal", "requirements.txt");
+                if (File.Exists(req))
+                {
+                    AppendLog("[deps] Installing packages from terminal\\requirements.txt...");
+                    if (RunCaptured(py, string.Format("-m pip install --disable-pip-version-check --progress-bar off --no-input -r \"{0}\"", req), workDir) == 0)
+                        return true;
+                    AppendLog("[deps] Pinned requirements install failed; falling back to unpinned missing packages...");
+                }
+            }
+            var pkgList = new List<string>(packages);
+            if (pkgList.Count == 0) return true;
+            string pkgArgs = string.Join(" ", pkgList);
+            AppendLog("[deps] Running: pip install " + pkgArgs);
+            return RunCaptured(py, "-m pip install --disable-pip-version-check --progress-bar off --no-input " + pkgArgs, workDir) == 0;
+        }
+
+        private bool EnsureRepoVenvSync(string basePy, out string venvPy)
+        {
+            string termDir = Path.Combine(_repoRoot, "terminal");
+            string venvDir = Path.Combine(termDir, ".venv");
+            venvPy = Path.Combine(venvDir, "Scripts", "python.exe");
+            if (!File.Exists(venvPy))
+            {
+                AppendLog("[venv] Creating " + venvDir + " ...");
+                if (RunCaptured(basePy, string.Format("-m venv \"{0}\"", venvDir), termDir) != 0 || !File.Exists(venvPy))
+                    return false;
+            }
+            var allRuntime = new[] { "jinja2", "numpy", "pyyaml", "regex", "pillow", "psutil", "zstandard", "requests", "tqdm", "colorama" };
+            return PipInstallPackages(venvPy, allRuntime, true, termDir);
+        }
+
+        private bool EnsurePythonDependenciesSync(ref string py, bool fullRuntime, out string failReason)
+        {
+            failReason = "";
+            List<string> missing;
+            string checkErr;
+            if (CheckMissingPythonPackages(py, fullRuntime, out missing, out checkErr))
+                return true;
+
+            if (missing.Count == 0)
+            {
+                failReason = checkErr;
+                return false;
+            }
+
+            string missSummary = string.Join(", ", missing);
+            AppendLog("[deps] Missing Python packages detected (" + missSummary + "). Installing automatically...");
+            SetStatus("Installing Python packages (" + missSummary + ")...", Color.Gold);
+
+            string termDir = Path.Combine(_repoRoot, "terminal");
+            string workDir = Directory.Exists(termDir) ? termDir : _repoRoot;
+            bool isRepoVenv = IsRepoVenvPython(py);
+
+            bool installed = PipInstallPackages(py, missing, isRepoVenv, workDir);
+            if (installed && CheckMissingPythonPackages(py, fullRuntime, out missing, out checkErr))
+            {
+                AppendLog("[deps] All required Python dependencies verified.");
+                return true;
+            }
+
+            if (!isRepoVenv && Directory.Exists(termDir))
+            {
+                AppendLog("[deps] Direct install into selected Python failed or stayed incomplete; falling back to repo terminal\\.venv...");
+                SetStatus("Creating terminal\\.venv and installing dependencies...", Color.Gold);
+                string vpy;
+                if (EnsureRepoVenvSync(py, out vpy) && CheckMissingPythonPackages(vpy, fullRuntime, out missing, out checkErr))
+                {
+                    py = vpy;
+                    SetPythonExeThreadSafe(vpy);
+                    AppendLog("[deps] Switched Server Python to " + vpy + " with all dependencies installed.");
+                    return true;
+                }
+            }
+
+            failReason = missing.Count > 0
+                ? "Auto-install could not install required Python packages (" + string.Join(", ", missing) + "). Check internet access or run Setup .venv manually."
+                : (!string.IsNullOrEmpty(checkErr) ? checkErr : "Python dependency verification failed after install.");
+            return false;
         }
 
         private void AlertUser(string text, string caption, MessageBoxIcon icon)
@@ -1404,7 +1571,12 @@ namespace StrataLauncher
             }
             if (string.IsNullOrEmpty(py) || !File.Exists(py))
             {
-                AlertUser("Select a Python 3.10+ executable (with terminal\\requirements.txt installed) or click 'Setup .venv'.", "Python Missing", MessageBoxIcon.Warning);
+                AutoDetectPython();
+                py = _tbPythonExe.Text.Trim();
+            }
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AlertUser("Select a Python 3.10+ executable first (missing dependencies will be installed automatically on launch).", "Python Missing", MessageBoxIcon.Warning);
                 return;
             }
             string trunkFile = _tbTrunk.Text.Trim();
@@ -1444,17 +1616,19 @@ namespace StrataLauncher
                     return;
                 }
 
-                if (RunCaptured(py, "-c \"import jinja2\"", Path.Combine(_repoRoot, "terminal")) != 0)
+                string depErr;
+                if (!EnsurePythonDependenciesSync(ref py, true, out depErr))
                 {
                     BeginInvoke(new Action(delegate
                     {
                         _btnStart.Enabled = true;
                         _btnStop.Enabled = false;
-                        SetStatus("Python missing jinja2 — click Setup .venv", AccentRed);
-                        AlertUser("Selected Python lacks 'jinja2' (needed by terminal\\serve\\server.py).\n\nClick 'Setup .venv' in Section 2 once, or browse to a Python environment with terminal\\requirements.txt installed.", "Python Packages Missing", MessageBoxIcon.Warning);
+                        SetStatus("Python package install failed", AccentRed);
+                        AlertUser(depErr, "Python Packages Missing", MessageBoxIcon.Warning);
                     }));
                     return;
                 }
+                SetStatus("Starting engine (loading weights)...", Color.Gold);
 
                 string cliArgs = string.Format("\"{0}\" --engine strata --config \"{1}\" --host {2} --port {3} --offline --no-api-key",
                     serverPy, cfgPath, host, port);
@@ -1933,6 +2107,12 @@ namespace StrataLauncher
 
         private void SetStatus(string text, Color color)
         {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action<string, Color>(SetStatus), text, color); } catch { }
+                return;
+            }
             _lblStatus.Text = text;
             _lblStatus.ForeColor = color;
         }

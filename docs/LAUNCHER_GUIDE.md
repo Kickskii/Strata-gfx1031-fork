@@ -1,16 +1,16 @@
 # Windows Launcher & Setup Guide (`bin\StrataLauncher.exe`) — Plain-English Walkthrough
 
-Never used Strata before? This guide explains **what every button, folder, and file actually is in plain English**, where each file comes from, and exactly what to put in every box to get **256K-context MoE inference** running on an **AMD RDNA2 GPU (`gfx1031`, e.g., RX 6800M / RX 6700 XT)** on Windows.
+Never used Strata before? This guide explains **what every button, folder, and file actually is in plain English**, where each file comes from, and exactly what to put in every box to get **256K-context MoE inference** running on an **AMD RDNA2 GPU (`gfx1030 / gfx1031 / gfx1032`, e.g., RX 6800M / RX 6700 XT / RX 6800 / RX 6900 XT / RX 6600)** on Windows.
 
 > [!WARNING]
-> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and ignore this fork's `gfx1031` binaries, `EXPDEC`, and `--kv nvfp4`. Always launch directly from [`bin/`](../bin/) via [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe) (or [`bin\launch_fork.bat`](../bin/launch_fork.bat) for CLI).
+> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and ignore this fork's multi-arch RDNA2 binaries, `EXPDEC`, and `--kv nvfp4`. Always launch directly from [`bin/`](../bin/) via [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe) (or [`bin\launch_fork.bat`](../bin/launch_fork.bat) for CLI).
 
 ---
 
 ## TL;DR — How to Go from Zero to Chatting in 5 Steps
 
 1. **Double-click [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe).**
-2. **Make sure Python is ready (one-time):** You need **Python 3.10–3.12 (64-bit)** installed on Windows. Inside Section 2 (`Server Python`), click **`Setup .venv`** once so Strata creates `terminal\.venv\` with its tiny web-server dependencies.
+2. **Have Python 3.10–3.12 (64-bit) installed on Windows:** On **`Start Server`** (or **`Prepare GGUF...`**), `StrataLauncher.exe` **automatically checks and installs any missing Python packages** (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`), falling back to creating `terminal\.venv\` automatically if your system Python is read-only. You can also click **`Setup .venv`** in Section 2 beforehand if preferred.
 3. **Prepare a HuggingFace Qwen4 model once (if raw):**
    - If you downloaded a raw HuggingFace shard like `*-00001-of-00002.gguf`, click **`Prepare GGUF...`** in the top toolbar, pick that shard-1 `.gguf` file and an output folder (e.g. `C:\Strata-local\my-model`), and wait ~1–2 minutes.
    - If your model folder is already prepared, click **`Auto-Detect...`** and select that folder.
@@ -49,8 +49,8 @@ Once prepared once, you never need to run **`Prepare GGUF...`** again for that m
 - **`Auto-Detect...`** — Pick an **already prepared** model folder. Scans subfolders and fills in **`Pack Folder`**, **`Model GGUF`**, **`Expert Profile`**, **`MTP Draft Dir`** (plus `PLE` / `mmproj` if present in that folder).
 - **`Prepare GGUF...`** — Pick a **raw HuggingFace shard-1 `.gguf`** (e.g. `*-00001-of-00002.gguf`) and a destination folder. Splits merged tensors (`qwen4_split_gguf.py`), builds `pack\` (`iq_pack.py --compat-bf16`), extracts `mtp-rt-blk40\` (`qwen4_mtp_rt.py`), writes `expert-profile-40x256.bin`, and fills in all the fields for you.
 - **`Load...` / `Save...`** — Import or export a standalone `.json` config file (also works headless via `bin\launch_fork.bat my_config.json 8179`).
-- **`Unpack comgr`** — GitHub blocks raw files over `100 MiB` (and disables Git LFS uploads on public forks), so `amd_comgr.dll` (`118.37 MiB`) ships compressed in [`bin/amd_comgr.dll.zip`](../bin/amd_comgr.dll.zip). **`Start Server`**, **`Check Device`**, and **`Parity Tests`** unpack it automatically on first run — this button just lets you unpack it manually if desired.
-- **`Check Device`** — Runs `bin\strata-device.exe` to confirm your RDNA2 GPU (`gfx1031`), free WDDM VRAM budget, and ROCm DLLs are detected properly.
+- **`Unpack comgr`** — GitHub blocks raw files over `100 MiB`, so `amd_comgr.dll` (`118.37 MiB`), `strata.exe` (`164.68 MiB`), and `hip_prefill_rocblas_gemm.exe` (`116.71 MiB`) ship compressed in [`bin/amd_comgr.dll.zip`](../bin/amd_comgr.dll.zip), [`bin/strata.exe.zip`](../bin/strata.exe.zip), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](../bin/tests/hip_prefill_rocblas_gemm.exe.zip) when cloned from Git. **`Start Server`**, **`Check Device`**, and **`Parity Tests`** unpack them automatically on first run — this button lets you unpack manually if desired. (If you downloaded the GitHub Release archive, everything is already unpacked.)
+- **`Check Device`** — Runs `bin\strata-device.exe` to confirm your RDNA2 GPU (`gfx1030 / gfx1031 / gfx1032`), free WDDM VRAM budget, and ROCm DLLs are detected properly.
 - **`Parity Tests`** — Runs [`bin/tests/run_tests.bat`](../bin/tests/run_tests.bat) to verify bit-exact **`--kv nvfp4`**, RAM/VRAM KV streaming parity, and **`EXPDEC`** MoE kernels (both `q5` and `q4_lite` `2048x512` `IQ3_S` / `IQ3_XXS` expert format pairs) directly on your GPU.
 
 ---
@@ -120,8 +120,8 @@ Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher rememb
 
 ## Quick Troubleshooting
 
-- **`Python Missing` or `No module named 'jinja2' / 'numpy'`:** Click **`Setup .venv`** in Section 2 (make sure Python 3.10–3.12 64-bit is installed first), or browse to an existing Python `.exe` that already has [`terminal/requirements.txt`](../terminal/requirements.txt) installed.
+- **`Python Missing` or missing package (`jinja2` / `regex` / `numpy`):** Make sure Python 3.10–3.12 (64-bit) is installed on Windows. `StrataLauncher.exe` now auto-installs missing packages when you click **`Start Server`** or **`Prepare GGUF...`** (or falls back to creating `terminal\.venv`); if you are offline, click **`Setup .venv`** once connected or browse to an existing Python environment that already has [`terminal/requirements.txt`](../terminal/requirements.txt).
 - **`Raw Shard Needs Preparation`:** You browsed directly to a HuggingFace `*-00001-of-00002.gguf` file without a `pack` folder. Click **`Prepare GGUF...`** in Section 1 once to convert it.
 - **`VirtualAlloc error 1314` / `using 4 KB pages` in the log:** Click **`Large Pages (Admin)`** in Section 4 (or run [`bin/enable_large_pages.bat`](../bin/enable_large_pages.bat)), then **sign out and sign back in** (or reboot) once to activate 2 MiB Large Pages in your Windows token.
 - **Port `8179` already in use:** Change **`Port:`** in Section 3 (e.g. `8180`) or stop any existing background `strata.exe` / Python server first.
-- **Different GPU (`gfx1030` RX 6800/6900 XT or `gfx1032` RX 6600):** Shipped binaries in `bin\` target **`gfx1031`**. Rebuild from source with `set STRATA_HIP_ARCHS=gfx1030;gfx1031` — see [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows).
+- **Different GPU (`gfx1030` RX 6800/6900 XT or `gfx1032` RX 6600):** Shipped binaries in `bin\` already target **`gfx1030;gfx1031;gfx1032`** out of the box. Note that `bin\gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt` tunes `gfx1031`, while `gfx1030`/`gfx1032` automatically fall back to ROCm's built-in Tensile libraries. See [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows) to rebuild from source if desired.

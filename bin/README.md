@@ -1,9 +1,9 @@
-# `bin/` — Windows x64 HIP Runtime & GUI Launcher (`gfx1031`)
+# `bin/` — Windows x64 HIP Runtime & GUI Launcher (`gfx1030` / `gfx1031` / `gfx1032`)
 
-Self-contained Windows x64 HIP runtime compiled from `Kickskii/Strata-gfx1031-fork` (`STRATA_GEOMETRY=q4_lite`, `STRATA_PREFILL_MMQ=ON`, `STRATA_HIP_ARCHITECTURES=gfx1031`, AMD TheRock ROCm `10.2.0a20260930`, hipBLASLt `1.5.0`).
+Self-contained Windows x64 HIP runtime compiled from `Kickskii/Strata-gfx1031-fork` (`STRATA_GEOMETRY=q4_lite`, `STRATA_PREFILL_MMQ=ON`, `STRATA_HIP_ARCHITECTURES=gfx1030;gfx1031;gfx1032`, AMD TheRock ROCm `10.2.0a20260930`, hipBLASLt `1.5.0`).
 
 > [!WARNING]
-> **Always launch via [`StrataLauncher.exe`](StrataLauncher.exe)** (or [`launch_fork.bat`](launch_fork.bat)). Do **not** use the repository root's `START-HERE.bat` / `UPDATE.bat` / `setup.sh` scripts (they fetch upstream stock builds), and do not double-click `strata.exe` or `amd_comgr.dll.zip` directly.
+> **Always launch via [`StrataLauncher.exe`](StrataLauncher.exe)** (or [`launch_fork.bat`](launch_fork.bat)). Do **not** use the repository root's `START-HERE.bat` / `UPDATE.bat` / `setup.sh` scripts (they fetch upstream stock builds), and do not double-click `strata.exe`, `strata.exe.zip`, or `amd_comgr.dll.zip` directly.
 
 ## Easiest Way to Run: `StrataLauncher.exe`
 
@@ -14,9 +14,9 @@ Just double-click **`StrataLauncher.exe`**! Full walkthrough: **[`docs/LAUNCHER_
 - **One-click Presets:** `Fast (RDNA2 Hybrid)` vs `Strict (Exact)` vs `Custom`
 - **KV & Kernel Toggles:** `--kv nvfp4|q4_0|k8v4|int8|fp16`, `--max-context 262144`, `--kv-resident 20480|36864|0`, `STRATA_GFX103X_EXPERIMENTAL`, `STRATA_PREFILL_MMQ`, `STRATA_DENSE_I8*`, `STRATA_EXPDEC*`, `STRATA_SH_STREAM`, `STRATA_ARENA_PIN_GIB`, `STRATA_RAM_KEEP_GIB`, `--deterministic`
 - **One-Click Prep & Auto-Detect:** **`Prepare GGUF...`** splits/packs raw HuggingFace `*-00001-of-00002.gguf` shards into `trunk40`, `pack/`, `mtp-rt-blk40/`, and `expert-profile-40x256.bin`, and **`Auto-Detect...`** fills prepared model folders cleanly
-- **Server Controls & Tools:** One-click `Setup .venv` (for `terminal/serve/server.py` dependencies), auto-unpacks `amd_comgr.dll.zip` if needed, `Check Device` (`strata-device.exe`), `Parity Tests`, `Start Server` (`http://127.0.0.1:8179/` + OpenAI `/v1`), `Stop Server`, and live log console.
+- **Auto Python Dependencies & Unpack:** Automatically checks and installs missing `terminal/requirements.txt` packages (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`) on `Start Server` / `Prepare GGUF...` (falling back to `terminal\.venv` if needed), auto-unpacks `amd_comgr.dll.zip` & `strata.exe.zip` if needed, `Check Device` (`strata-device.exe`), `Parity Tests`, `Start Server` (`http://127.0.0.1:8179/` + OpenAI `/v1`), `Stop Server`, and live log console.
 
-> **First-Time `amd_comgr.dll` Note:** Because `amd_comgr.dll` (`118.37 MiB`) exceeds GitHub's `100 MiB` per-file limit, it is compressed as [`amd_comgr.dll.zip`](amd_comgr.dll.zip) (`42.25 MiB`). **`StrataLauncher.exe`**, **`launch_fork.bat`**, and **`tests/run_tests.bat`** extract it automatically when missing, or run [`unpack_comgr.bat`](unpack_comgr.bat) once manually.
+> **First-Time Git Clone Note:** Because GitHub blocks raw files over `100 MiB`, [`amd_comgr.dll.zip`](amd_comgr.dll.zip) (`42.25 MiB`), [`strata.exe.zip`](strata.exe.zip) (`48.26 MiB`), and [`tests/hip_prefill_rocblas_gemm.exe.zip`](tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped in Git and extracted automatically by **`StrataLauncher.exe`**, **`launch_fork.bat`**, and **`tests/run_tests.bat`** (or run [`unpack_comgr.bat`](unpack_comgr.bat) once manually).
 
 ## CLI Launch Alternative
 
@@ -33,6 +33,6 @@ cd bin\tests
 run_tests.bat
 ```
 
-## GPU Target Note
+## Multi-Arch RDNA2 Support
 
-Built specifically for `gfx1031` (`RX 6800M` / `RX 6700 XT` / `6750 XT`). For `gfx1030` (`RX 6800` / `6800 XT` / `6900 XT`) or `gfx1032`, rebuild from source with `set STRATA_HIP_ARCHS=gfx1030;gfx1031` — see [`docs/GFX1031_FORK.md`](../docs/GFX1031_FORK.md).
+Prebuilt binaries in `bin\` target **all three desktop/mobile RDNA2 architectures** (`gfx1030` RX 6800 / 6800 XT / 6900 XT, `gfx1031` RX 6700 XT / 6750 XT / 6800M, and `gfx1032` RX 6600 / 6650 XT). Verified live on `gfx1031` (`RX 6800M`); `gfx1030` and `gfx1032` are included and await desktop community feedback. Rebuild instructions live in [`docs/GFX1031_FORK.md`](../docs/GFX1031_FORK.md).

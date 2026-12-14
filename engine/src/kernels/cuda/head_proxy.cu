@@ -322,7 +322,8 @@ bool head_proxy_enabled(int type,int n_in,int device) {
     if(device<0&&cudaGetDevice(&device)!=cudaSuccess){(void)cudaGetLastError();return false;}
     cudaDeviceProp p{};
     if(cudaGetDeviceProperties(&p,device)!=cudaSuccess){(void)cudaGetLastError();return false;}
-    return (std::strncmp(p.gcnArchName,"gfx1030",7)==0||std::strncmp(p.gcnArchName,"gfx1031",7)==0) &&
+    return (std::strncmp(p.gcnArchName,"gfx1030",7)==0||std::strncmp(p.gcnArchName,"gfx1031",7)==0||
+            std::strncmp(p.gcnArchName,"gfx1032",7)==0) &&
            (p.gcnArchName[7]=='\0'||p.gcnArchName[7]==':');
 #else
     (void)device;return false;

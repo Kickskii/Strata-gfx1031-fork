@@ -377,7 +377,8 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         cudaDeviceProp prop{};
         fuse_ = cudaGetDeviceProperties(&prop, device_) == cudaSuccess &&
                 (strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1030") ||
-                 strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1031"));
+                 strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1031") ||
+                 strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1032"));
     }
 #endif
     g_ = &g;

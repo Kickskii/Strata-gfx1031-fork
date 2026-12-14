@@ -1324,7 +1324,8 @@ bool multi_block_head_ops() {
         arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
                      (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
                       strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1030") ||
-                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1031"))) ? 1 : 2;
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1031") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1032"))) ? 1 : 2;
     }
     return arch[dev] == 1;
 #else
@@ -1351,7 +1352,8 @@ bool argmax_rows_wanted() {
         arch[dev] = (cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
                      (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
                       strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1030") ||
-                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1031"))) ? 1 : 2;
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1031") ||
+                      strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1032"))) ? 1 : 2;
     }
     return arch[dev] == 1 && multi_block_head_ops();
 #else

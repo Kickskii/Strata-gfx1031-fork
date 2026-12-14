@@ -93,6 +93,11 @@ Carries the 59 default RDNA2 (`gfx103x`) switches, `STRATA_PREFILL_MMQ` (RDNA2 m
 ### F. `--kv-resident 20480` vs `36864` on a 12 GiB WDDM Card
 On `RX 6800M` (`11,474 MiB` WDDM budget), reserving extra VRAM for resident KV cells (`--kv-resident 36864` vs `20480`) steals VRAM from the GPU expert cache (`6207` slots -> `6119` slots, **`-88` resident experts**). Even though KV VRAM hit rate at 243K rose from `89.1%` to `92.18%`, decoding slowed from **`72.2` -> `68.67 tok/s`** average (`75.5 -> 71.1 tok/s` at 243K). **`--kv-resident 20480` is optimal on 12 GiB cards.**
 
+### G. Multi-Arch RDNA2 Build (`gfx1030;gfx1031;gfx1032`) & Launcher Auto-Deps
+- **Kernel & target expansion (`gfx1032` alongside `gfx1030` / `gfx1031`):** Added `__gfx1032__` / `"gfx1032"` support across [`fused_gr.cu`](../engine/src/kernels/cuda/fused_gr.cu), [`head_proxy.cu`](../engine/src/kernels/cuda/head_proxy.cu), [`iq_kernels.cu`](../engine/src/kernels/cuda/iq_kernels.cu), [`native_mmvq.cu`](../engine/src/kernels/cuda/native_mmvq.cu), [`rdna_mmvq.cu`](../engine/src/kernels/cuda/rdna_mmvq.cu), [`verify_kernels.cu`](../engine/src/kernels/cuda/verify_kernels.cu), and [`mtp.cpp`](../engine/src/core/mtp.cpp), packaged with all three `.kpack` + Tensile libraries (`gfx1030`, `gfx1031`, `gfx1032`) and verified on RX 6800M (`1330.33 tok/s` avg uncached prefill, `105.32 tok/s` avg decode, `ALL_HYBRID_TESTS_PASSED=1`).
+- **Automatic Python dependency check/install:** `StrataLauncher.exe` now checks all `terminal\requirements.txt` packages (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`) on `Start Server` / `Prepare GGUF...` and auto-installs missing ones (falling back to `terminal\.venv` if the selected Python isn't writable).
+- **Compressed >100 MiB binaries in Git:** Multi-arch `strata.exe` (`164.68 MiB`), `amd_comgr.dll` (`118.37 MiB`), and `tests/hip_prefill_rocblas_gemm.exe` (`116.71 MiB`) ship as `.zip` archives in Git (`48.26 / 42.25 / 34.59 MiB`) and extract automatically via `StrataLauncher.exe`, `launch_fork.bat`, `tests\run_tests.bat`, and `unpack_comgr.bat` (the GitHub Release archive contains them pre-unpacked).
+
 ---
 
 ## 3. Recommended Presets (`Fast / Experimental` vs `Strict`)
@@ -115,12 +120,12 @@ Example configs and the A/B runner live in [`bench-results/2026-12-13-rx6800m-gf
 ## 4. How to Run (`bin\`) & Rebuilding on Windows
 
 ### Recommended: GUI Launcher (`bin\StrataLauncher.exe`)
-[`bin/`](../bin/) contains the compiled Windows HIP runtime (`strata.exe`, `strata-device.exe`, `amdhip64_7.dll`, compressed `amd_comgr.dll.zip`, `rocm/bin/*`, parity tests, and [`StrataLauncher.exe`](../bin/StrataLauncher.exe)). Full setup walkthrough: **[`LAUNCHER_GUIDE.md`](LAUNCHER_GUIDE.md)**. **Double-click `bin\StrataLauncher.exe` to configure and launch:**
+[`bin/`](../bin/) contains the compiled multi-arch Windows HIP runtime (`strata.exe`, `strata-device.exe`, `amdhip64_7.dll`, compressed `amd_comgr.dll.zip` + `strata.exe.zip` in Git, `rocm/bin/*` + `gfx1030/1031/1032` `.kpack`s, parity tests, and [`StrataLauncher.exe`](../bin/StrataLauncher.exe)). Full setup walkthrough: **[`LAUNCHER_GUIDE.md`](LAUNCHER_GUIDE.md)**. **Double-click `bin\StrataLauncher.exe` to configure and launch:**
 
 1. Pick **`Fast (RDNA2 Hybrid Default)`** or **`Strict (No Experimental / Exact)`** (or adjust any KV / kernel toggle individually).
 2. Click **`Auto-Detect Folder...`** or **`Browse...`** to pick `--pack`, Trunk GGUF (`--native` / `--native-dense-gguf`), `--ple-gguf`, optional `--expert-profile`, and optional `--mtp`.
-3. Click **`Setup .venv`** once if you have not yet installed [`terminal/requirements.txt`](../terminal/requirements.txt) packages for `terminal/serve/server.py`.
-4. Click **`Start Server`** (`amd_comgr.dll.zip` is extracted automatically if missing), then click **`Open Chat UI`** when ready at `http://127.0.0.1:8179/v1`.
+3. `StrataLauncher.exe` automatically checks and installs any missing [`terminal/requirements.txt`](../terminal/requirements.txt) packages when starting (or click **`Setup .venv`** upfront).
+4. Click **`Start Server`** (`amd_comgr.dll.zip` and `strata.exe.zip` extract automatically on first run if missing), then click **`Open Chat UI`** when ready at `http://127.0.0.1:8179/v1`.
 
 CLI alternative (with a saved JSON config):
 ```bat
@@ -138,16 +143,15 @@ To rebuild `bin\StrataLauncher.exe`:
 tools\win_launcher\build_launcher.bat
 ```
 
-### Building from Source (`gfx1031` or `gfx1030;gfx1031`)
-Requires Visual Studio 2022 Build Tools (`Desktop development with C++`), `CMake >= 3.24`, `Ninja`, `Git`, and `Python >= 3.10` (`build_windows.bat` downloads AMD's TheRock ROCm `10.2.0a20260930` wheels automatically into `.rocm-win`):
+### Building from Source (`gfx1030;gfx1031;gfx1032`)
+Requires Visual Studio 2022 Build Tools (`Desktop development with C++`), `CMake >= 3.24`, `Ninja`, `Git`, and `Python >= 3.10` (`build_windows.bat` defaults to `gfx1030;gfx1031;gfx1032` and downloads AMD's TheRock ROCm `10.2.0a20260930` wheels automatically into `.rocm-win`):
 
 ```bat
-set STRATA_HIP_ARCHS=gfx1031
-:: Or include desktop RDNA2 GPUs (RX 6800 / 6900 XT): set STRATA_HIP_ARCHS=gfx1030;gfx1031
+:: Defaults to STRATA_HIP_ARCHS=gfx1030;gfx1031;gfx1032 (override for single-arch build)
 set STRATA_NO_VISION=1
 set STRATA_NO_SPLIT=1
 set STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=q4_lite -DSTRATA_PREFILL_MMQ=ON
-terminal\tools\hip\build_windows.bat tests
+terminal\tools\hip\build_windows.bat
 ```
 
 ### Windows 2 MiB Large Pages (`SeLockMemoryPrivilege`)

@@ -1032,7 +1032,7 @@ template<int TY> inline constexpr bool kStageIqGrid = (TY == 16 || TY == 17 || T
 __device__ __forceinline__ void iq_sync_lds() {
 #if defined(__gfx1200__) || defined(__gfx1201__)
     asm volatile("s_wait_dscnt 0x0\n\ts_barrier_signal -1\n\ts_barrier_wait -1" ::: "memory");
-#elif defined(__gfx1030__) || defined(__gfx1031__)
+#elif defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__)
     asm volatile("s_waitcnt lgkmcnt(0)\n\ts_barrier" ::: "memory");
 #else
     __syncthreads();   // every other target keeps the full barrier (the other HIP targets were not run for this change)
@@ -1220,7 +1220,7 @@ template<> struct Split<21> {   // IQ3_S
         const block_iq3_s* __restrict__ bq3 = (const block_iq3_s*) vbq + kbx;
         const uint32_t* grid = STAGE_GRID ? s_grid : iq3s_grid;
         W r;
-#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
         uint64_t qs64;
         uint32_t sg4;
         __builtin_memcpy(&qs64, bq3->qs + 4 * iqs, 8);
@@ -2942,7 +2942,7 @@ __device__ __forceinline__ void ed_gu_rows(const uint8_t* const* wr, const int4*
         }
 }
 
-#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
 template<int TG, int R, int XB = ED_XB>
 __device__ __forceinline__ void ed_gu_rows_dyn(const uint8_t* const* wr, const int4* __restrict__ s_u,
                                                const float* __restrict__ s_ds, const uint32_t* __restrict__ s_grid, int t,
@@ -3047,7 +3047,7 @@ __global__ void __launch_bounds__(256, MINB) expdec_gu_kernel(
 #pragma unroll
                             for (int r = 0; r < R; ++r) dst[(size_t) (e + c) * n_ff + r0 + r] = s[r][c];
                 };
-#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
                 if (n == 1) {
                     run(std::integral_constant<int, 1>{});
                 } else {
@@ -3324,7 +3324,7 @@ __device__ __forceinline__ void ed_down16_rows(const uint8_t* const* wr, const i
 }
 
 template<int TD, int R>
-#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
 __global__ void __launch_bounds__(256, 3) expdec_down16_kernel(
 #elif defined(__HIPCC__)
 __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB * 2) expdec_down16_kernel(
@@ -3353,7 +3353,7 @@ __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB) expdec_down16_kernel(
             if (g > (int) blockIdx.y || e > e0) iq_sync_lds();
             for (int c = 0; c < n; ++c) ed_stage_entry<16, true>(s_u, s_ds, c, hq + (size_t) (e + c) * 16, tid);
             iq_sync_lds();
-#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
             if constexpr (TD != 12) {
                 using F = Fmt<TD>;
                 using S = Split<TD>;
@@ -5101,7 +5101,9 @@ bool expdec_gu_swiglu(const NativeExpertLayout& L, int64_t gy, int64_t cap_group
         if (cudaGetDevice(&dev) != cudaSuccess) return false;
         cudaDeviceProp prop{};
         if (cudaGetDeviceProperties(&prop, dev) != cudaSuccess) return false;
-        return strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1030") || strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1031");
+        return strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1030") ||
+               strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1031") ||
+               strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx1032");
     }();
     if (!is_103x || !gsw_on || !expdec_mode() || g_old_kernels || !expdec_gu_ok(L) || L.n_ff % 32 != 0) return false;
     expdec_note(L, true, true, s, gy, cap_groups);

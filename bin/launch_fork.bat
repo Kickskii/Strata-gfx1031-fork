@@ -23,9 +23,8 @@ if not exist "%CFG%" (
     exit /b 1
 )
 
-if not exist "%BIN%\amd_comgr.dll" (
-    call "%BIN%\unpack_comgr.bat" || exit /b 1
-)
+if not exist "%BIN%\amd_comgr.dll" call "%BIN%\unpack_comgr.bat" || exit /b 1
+if not exist "%BIN%\strata.exe" call "%BIN%\unpack_comgr.bat" || exit /b 1
 
 set "SERVER_PY=%REPO%\terminal\serve\server.py"
 if not exist "%SERVER_PY%" (
