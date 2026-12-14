@@ -160,6 +160,7 @@ namespace StrataLauncher
             ApplyPresetFast();
             AutoDetectPython();
             LoadState();
+            AutoFillVisionExe(false);
             if (expandOpt) SetOptionalExpanded(true);
             HookAutoPersist();
             RefreshLargePagesStatusAsync();
@@ -328,7 +329,12 @@ namespace StrataLauncher
             _optionalGrid.Controls.Add(_cbVision, 3, orow - 1);
 
             _tbVisionExe = AddPathRow(_optionalGrid, orow++, "Vision Executable:", false, "Executable (*.exe)|*.exe|All (*.*)|*.*");
-            _optionalGrid.Controls.Add(new Label { Text = "Optional if vision off", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, orow - 1);
+            _tbMmproj.TextChanged += delegate
+            {
+                if (!_updatingPreset && !string.IsNullOrWhiteSpace(_tbMmproj.Text))
+                    AutoFillVisionExe(true);
+            };
+            _optionalGrid.Controls.Add(new Label { Text = "Auto-filled from bin\\ if mmproj set", ForeColor = MutedText, AutoSize = true, Anchor = AnchorStyles.Left }, 3, orow - 1);
 
             // Reverse add order for Dock=Top stacking inside Panel
             modelWrap.Controls.Add(_optionalGrid);
@@ -903,7 +909,10 @@ namespace StrataLauncher
                     if (name.Contains("ngram") || name.Contains("ple"))
                         _tbPle.Text = g;
                     else if (name.Contains("mmproj"))
+                    {
                         _tbMmproj.Text = g;
+                        AutoFillVisionExe(true);
+                    }
                     else if (name.Contains("trunk"))
                         bestTrunk = g;
                     else if (bestTrunk == null)
@@ -941,6 +950,27 @@ namespace StrataLauncher
                     string.IsNullOrEmpty(bestTrunk) ? "(none)" : Path.GetFileName(bestTrunk),
                     string.IsNullOrEmpty(foundMtp) ? "(none)" : Path.GetFileName(foundMtp)));
             }
+        }
+
+        private string FindBundledVisionExe()
+        {
+            string cpu = Path.Combine(_binDir, "strata-vision.exe");
+            string hip = Path.Combine(_binDir, "strata-vision-hip.exe");
+            if (File.Exists(cpu)) return cpu;
+            if (File.Exists(hip)) return hip;
+            return null;
+        }
+
+        private void AutoFillVisionExe(bool enableCheckbox)
+        {
+            if (string.IsNullOrWhiteSpace(_tbMmproj.Text)) return;
+            if (string.IsNullOrWhiteSpace(_tbVisionExe.Text) || !File.Exists(_tbVisionExe.Text.Trim()))
+            {
+                string bundled = FindBundledVisionExe();
+                if (!string.IsNullOrEmpty(bundled)) _tbVisionExe.Text = bundled;
+            }
+            if (enableCheckbox && File.Exists(_tbMmproj.Text.Trim()))
+                _cbVision.Checked = true;
         }
 
         private void AutoDetectPython()
@@ -1110,10 +1140,14 @@ namespace StrataLauncher
             }
             if (_cbVision.Checked && !string.IsNullOrWhiteSpace(_tbMmproj.Text))
             {
+                string visExe = _tbVisionExe.Text.Trim();
+                if (string.IsNullOrEmpty(visExe) || !File.Exists(visExe))
+                    visExe = FindBundledVisionExe() ?? visExe;
+                bool useGpu = visExe.IndexOf("-hip", StringComparison.OrdinalIgnoreCase) >= 0;
                 cfg["vision"] = new Dictionary<string, object>
                 {
-                    { "exe", _tbVisionExe.Text.Trim() },
-                    { "gpu", false },
+                    { "exe", visExe },
+                    { "gpu", useGpu },
                     { "max_tokens", 1024 },
                     { "mmproj", _tbMmproj.Text.Trim() },
                     { "model", _tbTrunk.Text.Trim() },

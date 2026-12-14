@@ -10,7 +10,14 @@
  ],
  "rocm": "10.2.0a20260930",
  "hipblaslt_version": 100500,
- "vision": "none",
+ "vision": "gpu",
+ "vision_cpu": "strata-vision.exe",
+ "vision_gpu": "strata-vision-hip.exe",
+ "vision_archs": [
+  "gfx1030",
+  "gfx1031",
+  "gfx1032"
+ ],
  "lib_dirs": [
   "rocm/bin"
  ]
