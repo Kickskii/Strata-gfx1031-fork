@@ -41,8 +41,8 @@ Once prepared once, you never need to run **`Prepare GGUF...`** again for that m
 ## Section 1 — `1. Mode Preset · Quick Actions`
 
 ### Preset Radio Buttons
-- **`Fast (RDNA2 Hybrid)`** *(Recommended Default)* — Turns on RDNA2 speedups: fused **`EXPDEC`** MoE decode kernels, **`PREFILL_MMQ`** fast prompt ingestion, **`DENSE_I8`**, **`--kv nvfp4`** 4-bit KV compression, and proven safe flags. Best overall prefill and decode speed.
-- **`Strict (Exact)`** — Disables experimental kernel switches (`GFX103X_EXPERIMENTAL=0`, `PREFILL_MMQ=0`, `DENSE_I8=0`) and keeps only exact arithmetic kernels (`EXPDEC=1`, `EXPDEC_DOWN=1`, `--kv nvfp4`). Pick this if you ever want a conservative reference baseline or suspect an experimental kernel.
+- **`Fast (RDNA2 Hybrid)`** *(Recommended Default)* — Turns on verified RDNA2 speedups: fused **`EXPDEC`** (`R=2`) + **`EXPDEC_DOWN`** (`DR=4`) MoE decode kernels, **`PREFILL_MMQ`**, **`DENSE_I8`**, calibrated `gfx1031` rocBLAS tuning, **`--kv nvfp4`** 4-bit KV compression, **`MTP 2-bit Draft Proxy`** (`38 MiB` draft head; speculative verification still enforces exact output tokens), and proven safe non-lossy flags (`STRATA_ROUTE_TAIL_SKIP=0`, no head screening).
+- **`Strict (Exact)`** — Disables experimental kernel switches (`GFX103X_EXPERIMENTAL=0`, `PREFILL_MMQ=0`, `DENSE_I8=0`, `MTP_HEAD_PROXY=0`) and keeps only exact arithmetic kernels (`EXPDEC=1`, `EXPDEC_DOWN=1` with `R=1, DR=4`, `--kv nvfp4`). Pick this if you ever want a conservative reference baseline or suspect an experimental kernel.
 - **`Custom`** — Turns on automatically whenever you flip any checkbox or number below by hand.
 
 ### Toolbar Buttons
@@ -90,8 +90,8 @@ Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher rememb
 - **`VRAM Res MiB` -> `256`** — VRAM safety buffer left free for Windows DWM / your display so your desktop doesn't stutter or crash under WDDM.
 - **`Conv Cache` -> `0`** — RAM conversation-prefix cache in MiB (`0` saves RAM on 32 GiB systems; set e.g. `1024–4096` if switching rapidly between parallel threads).
 - **`Thinking` -> `high` / `medium` / `low` / `off`** — Default reasoning level for `/v1/chat/completions` requests that don't specify `reasoning_effort`. Pick **`off`** if you want instant direct answers without `<think>` blocks.
-- **`Arena Pin (GiB)` -> `11` & `RAM Keep (GiB)` -> `4`** — Locks up to `11 GiB` of non-VRAM routed experts in pinned RAM (`VirtualLock`) so Windows never swaps them to SSD, while stopping immediately if free RAM drops below `4 GiB`. *(Optional Windows speed tip: granting **"Lock pages in memory"** in `secpol.msc` lets Windows use 2 MiB large pages instead of 4 KB pages.)*
-- **`EXPDEC R` (`2`) / `MINB` (`2`)** — Work-per-lane and minimum occupancy tuning for the `EXPDEC` MoE decode kernel (`R=2, MINB=2` is fastest on RX 6800M; `Strict` uses `R=1, MINB=4`).
+- **`Arena Pin (GiB)` -> `11` & `RAM Keep (GiB)` -> `4`** — Locks up to `11 GiB` of non-VRAM routed experts in pinned RAM (`VirtualLock`) so Windows never swaps them to SSD, while stopping immediately if free RAM drops below `4 GiB`. *(Click **`Large Pages (Admin)`** in Section 4 once + sign out/in to back this arena with 2 MiB large pages instead of 4 KB pages!)*
+- **`EXPDEC R` (`2`) / `DR` (`4`) / `MINB` (`2`)** — Work-per-lane and minimum occupancy tuning for `EXPDEC` gate/up (`R=2`), down (`DR=4`), and minimum wave blocks (`MINB=2`) on RX 6800M (`Strict` uses `R=1, DR=4, MINB=4`).
 - **`Host` / `Port` (`127.0.0.1` / `8179`) & `Open Browser Ready`** — Address for the Web Chat UI (`http://127.0.0.1:8179/`) and OpenAI endpoint (`http://127.0.0.1:8179/v1`).
 
 ### Kernel & Safety Checkboxes
@@ -99,8 +99,9 @@ Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher rememb
 - **`PREFILL_MMQ (MMQ Prefill)`** — Uses batched MMQ matrix-multiply kernels during prompt prefill (~1.5K tok/s peak vs ~760 tok/s).
 - **`DENSE_I8 (+UPMIX / F32O)`** — Quantizes dense attention/FFN weights to INT8 (`__builtin_amdgcn_sdot4`) for higher RDNA2 throughput (`OFF` in `Strict`).
 - **`Proven Flags (ROUTE/HC_Q8/TSUM)`** — Turns on verified lossless kernel optimizations (`STRATA_ROUTE_WIN`, `STRATA_HC_Q8`, `STRATA_TSUM`, `STRATA_CVEC_FUSE`).
-- **`EXPDEC (Gate/Up Kernel)`** — Turns on fused 2048x512 MoE decode gate/up kernels (huge decode boost on RDNA2).
-- **`EXPDEC_DOWN (Strict Only)`** — Uses EXPDEC's down-projection kernel instead of default down kernels (checked in `Strict`, unchecked in `Fast` — on RX 6800M, keeping `EXPDEC_DOWN` unchecked in `Fast` measured ~3–5 tok/s faster on `IQ3_XXS` and `Swift-IQ3_S`).
+- **`EXPDEC (Gate/Up)`** — Turns on fused `2048x512` MoE decode gate/up kernels (major decode boost on RDNA2).
+- **`EXPDEC_DOWN (MoE Down)`** — Uses the optimized `expdec_down16_kernel` (`DR=4`) for sparse MoE down-projection in **both** `Fast` and `Strict` presets (~2–3x faster down-projection on `IQ3_XXS`).
+- **`MTP 2-bit Draft Proxy`** — Uses a compact ~38 MiB 2-bit draft head (`gfx1031` / `n_in=2048` & `2560`) to speed speculative proposal (~`106 tok/s` avg decode). Because MTP verifies every candidate token against the exact verifier head, accepted output remains exact; uncheck (`STRATA_MTP_HEAD_PROXY=0`) if you prefer the exact `99.5 MiB` draft head (`~105 tok/s`).
 - **`SH_STREAM=0 (Win Safe)`** — Disables secondary async shared-expert HIP stream (`STRATA_SH_STREAM=0`), preventing WDDM synchronization stalls/crashes on Windows. **Leave checked on Windows.**
 - **`--deterministic`** — Uses reproducible kernel reduction order at a slight speed cost (helpful when debugging).
 
@@ -113,12 +114,14 @@ Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher rememb
 - **`Open Chat UI`** — Opens `http://127.0.0.1:8179/` in your browser.
 - **`Copy /v1 URL`** — Copies `http://127.0.0.1:8179/v1` to your clipboard (use any placeholder API key like `sk-local` in external OpenAI clients).
 
+- **`Large Pages (Admin)` & Badge** — Displays whether Windows **2 MiB Large Pages** (`SeLockMemoryPrivilege`) is active (`Large Pages: 2 MiB Active`) or waiting (`4 KB (Grant + Sign Out)`). Click **`Large Pages (Admin)`** once and sign out/in to enable it via UAC ([`bin/enable_large_pages.bat`](../bin/enable_large_pages.bat)).
+
 ---
 
 ## Quick Troubleshooting
 
 - **`Python Missing` or `No module named 'jinja2' / 'numpy'`:** Click **`Setup .venv`** in Section 2 (make sure Python 3.10–3.12 64-bit is installed first), or browse to an existing Python `.exe` that already has [`terminal/requirements.txt`](../terminal/requirements.txt) installed.
 - **`Raw Shard Needs Preparation`:** You browsed directly to a HuggingFace `*-00001-of-00002.gguf` file without a `pack` folder. Click **`Prepare GGUF...`** in Section 1 once to convert it.
-- **`virtualalloc error 1314` in the log:** Totally harmless fallback notice (`using 4 KB pages`). To enable 2 MiB large pages, add your user account to **Local Policies -> User Rights Assignment -> Lock pages in memory** in `secpol.msc` and reboot.
+- **`VirtualAlloc error 1314` / `using 4 KB pages` in the log:** Click **`Large Pages (Admin)`** in Section 4 (or run [`bin/enable_large_pages.bat`](../bin/enable_large_pages.bat)), then **sign out and sign back in** (or reboot) once to activate 2 MiB Large Pages in your Windows token.
 - **Port `8179` already in use:** Change **`Port:`** in Section 3 (e.g. `8180`) or stop any existing background `strata.exe` / Python server first.
 - **Different GPU (`gfx1030` RX 6800/6900 XT or `gfx1032` RX 6600):** Shipped binaries in `bin\` target **`gfx1031`**. Rebuild from source with `set STRATA_HIP_ARCHS=gfx1030;gfx1031` — see [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows).

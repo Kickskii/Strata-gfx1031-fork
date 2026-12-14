@@ -99,7 +99,9 @@ namespace StrataLauncher
         private CheckBox _cbDenseI8;
         private CheckBox _cbExpdec;
         private CheckBox _cbExpdecDown;
+        private CheckBox _cbMtpHeadProxy;
         private NumericUpDown _nudExpdecR;
+        private NumericUpDown _nudExpdecDR;
         private NumericUpDown _nudExpdecMinB;
         private CheckBox _cbProvenSafe;
         private CheckBox _cbShStreamOff;
@@ -362,14 +364,16 @@ namespace StrataLauncher
             var rowB = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
             _nudArenaPin = MakeNum(0, 64, 11, 46);
             _nudRamKeep = MakeNum(0, 64, 4, 46);
-            _nudExpdecR = MakeNum(1, 8, 2, 44);
-            _nudExpdecMinB = MakeNum(1, 16, 2, 44);
+            _nudExpdecR = MakeNum(1, 8, 2, 42);
+            _nudExpdecDR = MakeNum(1, 8, 4, 42);
+            _nudExpdecMinB = MakeNum(1, 16, 2, 42);
             _tbHost = new TextBox { Text = "127.0.0.1", Width = 96, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 6, 0) };
             _nudPort = MakeNum(1024, 65535, 8179, 64);
             _cbOpenBrowser = MakeCheck("Open Browser Ready", false);
             AddLabeled(rowB, "Arena Pin (GiB):", _nudArenaPin);
             AddLabeled(rowB, "RAM Keep (GiB):", _nudRamKeep);
             AddLabeled(rowB, "EXPDEC R:", _nudExpdecR);
+            AddLabeled(rowB, "DR:", _nudExpdecDR);
             AddLabeled(rowB, "MINB:", _nudExpdecMinB);
             AddLabeled(rowB, "Host:", _tbHost);
             AddLabeled(rowB, "Port:", _nudPort);
@@ -377,23 +381,23 @@ namespace StrataLauncher
             tg.Controls.Add(rowB, 0, 1);
 
             var rowC = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
-            var rowD = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+            var rowD = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, ColumnCount = 5, RowCount = 1, Margin = new Padding(0) };
             for (int c = 0; c < 4; c++)
-            {
                 rowC.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
-                rowD.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
-            }
+            for (int c = 0; c < 5; c++)
+                rowD.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
 
             _cbExperimental = MakeCheck("Experimental RDNA2 (GFX103X)", true);
             _cbPrefillMmq = MakeCheck("PREFILL_MMQ (MMQ Prefill)", true);
             _cbDenseI8 = MakeCheck("DENSE_I8 (+UPMIX / F32O)", true);
             _cbProvenSafe = MakeCheck("Proven Flags (ROUTE/HC_Q8/TSUM)", true);
-            _cbExpdec = MakeCheck("EXPDEC (Gate/Up Kernel)", true);
-            _cbExpdecDown = MakeCheck("EXPDEC_DOWN (Strict Only)", false);
+            _cbExpdec = MakeCheck("EXPDEC (Gate/Up)", true);
+            _cbExpdecDown = MakeCheck("EXPDEC_DOWN (MoE Down)", true);
+            _cbMtpHeadProxy = MakeCheck("MTP 2-bit Draft Proxy", true);
             _cbShStreamOff = MakeCheck("SH_STREAM=0 (Win Safe)", true);
             _cbDeterministic = MakeCheck("--deterministic", false);
 
-            foreach (var cb in new[] { _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbShStreamOff, _cbDeterministic })
+            foreach (var cb in new[] { _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbMtpHeadProxy, _cbShStreamOff, _cbDeterministic })
                 cb.CheckedChanged += delegate { if (!_updatingPreset) _rbCustom.Checked = true; };
 
             rowC.Controls.Add(_cbExperimental, 0, 0);
@@ -402,8 +406,9 @@ namespace StrataLauncher
             rowC.Controls.Add(_cbProvenSafe, 3, 0);
             rowD.Controls.Add(_cbExpdec, 0, 0);
             rowD.Controls.Add(_cbExpdecDown, 1, 0);
-            rowD.Controls.Add(_cbShStreamOff, 2, 0);
-            rowD.Controls.Add(_cbDeterministic, 3, 0);
+            rowD.Controls.Add(_cbMtpHeadProxy, 2, 0);
+            rowD.Controls.Add(_cbShStreamOff, 3, 0);
+            rowD.Controls.Add(_cbDeterministic, 4, 0);
             tg.Controls.Add(rowC, 0, 2);
             tg.Controls.Add(rowD, 0, 3);
 
@@ -437,7 +442,7 @@ namespace StrataLauncher
                 AppendLog("[info] Copied " + u);
             });
             var btnClear = MakeButton("Clear Log", 90, delegate { _logBox.Clear(); });
-            _btnLargePages = MakeButton("Large Pages (Admin)", 136, delegate { EnableLargePagesAsync(); });
+            _btnLargePages = MakeButton("Large Pages (Admin)", 154, delegate { EnableLargePagesAsync(); });
             _lblLargePages = new Label
             {
                 Text = "Large Pages: checking...",
@@ -646,7 +651,9 @@ namespace StrataLauncher
             _cbDenseI8.Checked = true;
             _cbExpdec.Checked = true;
             _cbExpdecDown.Checked = true;
+            _cbMtpHeadProxy.Checked = true;
             _nudExpdecR.Value = 2;
+            _nudExpdecDR.Value = 4;
             _nudExpdecMinB.Value = 2;
             _cbProvenSafe.Checked = true;
             _cbShStreamOff.Checked = true;
@@ -668,7 +675,9 @@ namespace StrataLauncher
             _cbDenseI8.Checked = false;
             _cbExpdec.Checked = true;
             _cbExpdecDown.Checked = true;
+            _cbMtpHeadProxy.Checked = false;
             _nudExpdecR.Value = 1;
+            _nudExpdecDR.Value = 4;
             _nudExpdecMinB.Value = 4;
             _cbProvenSafe.Checked = true;
             _cbShStreamOff.Checked = true;
@@ -1034,7 +1043,10 @@ namespace StrataLauncher
             env["STRATA_EXPDEC"] = _cbExpdec.Checked ? "1" : "0";
             env["STRATA_EXPDEC_DOWN"] = _cbExpdecDown.Checked ? "1" : "0";
             env["STRATA_EXPDEC_R"] = ((int)_nudExpdecR.Value).ToString();
+            env["STRATA_EXPDEC_DR"] = ((int)_nudExpdecDR.Value).ToString();
             env["STRATA_EXPDEC_MINB"] = ((int)_nudExpdecMinB.Value).ToString();
+            if (!_cbMtpHeadProxy.Checked)
+                env["STRATA_MTP_HEAD_PROXY"] = "0";
 
             if (_cbProvenSafe.Checked)
             {
@@ -1432,6 +1444,18 @@ namespace StrataLauncher
                     return;
                 }
 
+                if (RunCaptured(py, "-c \"import jinja2\"", Path.Combine(_repoRoot, "terminal")) != 0)
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        _btnStart.Enabled = true;
+                        _btnStop.Enabled = false;
+                        SetStatus("Python missing jinja2 — click Setup .venv", AccentRed);
+                        AlertUser("Selected Python lacks 'jinja2' (needed by terminal\\serve\\server.py).\n\nClick 'Setup .venv' in Section 2 once, or browse to a Python environment with terminal\\requirements.txt installed.", "Python Packages Missing", MessageBoxIcon.Warning);
+                    }));
+                    return;
+                }
+
                 string cliArgs = string.Format("\"{0}\" --engine strata --config \"{1}\" --host {2} --port {3} --offline --no-api-key",
                     serverPy, cfgPath, host, port);
                 var psi = new ProcessStartInfo(py, cliArgs)
@@ -1614,9 +1638,11 @@ namespace StrataLauncher
                     _cbDenseI8.Checked = env.Contains("STRATA_DENSE_I8") && Convert.ToString(env["STRATA_DENSE_I8"]) == "1";
                     _cbExpdec.Checked = !env.Contains("STRATA_EXPDEC") || Convert.ToString(env["STRATA_EXPDEC"]) == "1";
                     _cbExpdecDown.Checked = env.Contains("STRATA_EXPDEC_DOWN") && Convert.ToString(env["STRATA_EXPDEC_DOWN"]) == "1";
+                    _cbMtpHeadProxy.Checked = !env.Contains("STRATA_MTP_HEAD_PROXY") || Convert.ToString(env["STRATA_MTP_HEAD_PROXY"]) != "0";
                     _cbProvenSafe.Checked = !env.Contains("STRATA_ROUTE_WIN") || Convert.ToString(env["STRATA_ROUTE_WIN"]) == "1";
                     _cbShStreamOff.Checked = !env.Contains("STRATA_SH_STREAM") || Convert.ToString(env["STRATA_SH_STREAM"]) == "0";
                     if (env.Contains("STRATA_EXPDEC_R")) SetNumClamped(_nudExpdecR, Convert.ToInt32(env["STRATA_EXPDEC_R"]));
+                    if (env.Contains("STRATA_EXPDEC_DR")) SetNumClamped(_nudExpdecDR, Convert.ToInt32(env["STRATA_EXPDEC_DR"]));
                     if (env.Contains("STRATA_EXPDEC_MINB")) SetNumClamped(_nudExpdecMinB, Convert.ToInt32(env["STRATA_EXPDEC_MINB"]));
                     if (env.Contains("STRATA_ARENA_PIN_GIB")) SetNumClamped(_nudArenaPin, Convert.ToInt32(env["STRATA_ARENA_PIN_GIB"]));
                     if (env.Contains("STRATA_RAM_KEEP_GIB")) SetNumClamped(_nudRamKeep, Convert.ToInt32(env["STRATA_RAM_KEEP_GIB"]));
@@ -1708,14 +1734,14 @@ namespace StrataLauncher
             EventHandler onChange = delegate { if (!_isLoadingState && !_updatingPreset) SaveState(); };
             foreach (var tb in new[] { _tbPack, _tbTrunk, _tbPle, _tbProfile, _tbMtp, _tbSpecMinP, _tbTokenizer, _tbMmproj, _tbVisionExe, _tbPythonExe, _tbHost })
                 tb.TextChanged += onChange;
-            foreach (var cb in new[] { _cbUseDenseSameAsTrunk, _cbNoPle, _cbEnableMtp, _cbVision, _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbShStreamOff, _cbDeterministic, _cbOpenBrowser })
+            foreach (var cb in new[] { _cbUseDenseSameAsTrunk, _cbNoPle, _cbEnableMtp, _cbVision, _cbExperimental, _cbPrefillMmq, _cbDenseI8, _cbProvenSafe, _cbExpdec, _cbExpdecDown, _cbMtpHeadProxy, _cbShStreamOff, _cbDeterministic, _cbOpenBrowser })
                 cb.CheckedChanged += onChange;
             foreach (var cmb in new[] { _cmbPleIo, _cmbKv, _cmbMaxCtx, _cmbKvRes, _cmbEffort })
             {
                 cmb.SelectedIndexChanged += onChange;
                 cmb.TextChanged += onChange;
             }
-            foreach (var nud in new[] { _nudSpec, _nudPrefill, _nudVramRes, _nudConvCache, _nudArenaPin, _nudRamKeep, _nudExpdecR, _nudExpdecMinB, _nudPort })
+            foreach (var nud in new[] { _nudSpec, _nudPrefill, _nudVramRes, _nudConvCache, _nudArenaPin, _nudRamKeep, _nudExpdecR, _nudExpdecDR, _nudExpdecMinB, _nudPort })
                 nud.ValueChanged += onChange;
             _rbFast.CheckedChanged += onChange;
             _rbStrict.CheckedChanged += onChange;
@@ -1754,6 +1780,7 @@ namespace StrataLauncher
                 { "arena_pin", (int)_nudArenaPin.Value },
                 { "ram_keep", (int)_nudRamKeep.Value },
                 { "expdec_r", (int)_nudExpdecR.Value },
+                { "expdec_dr", (int)_nudExpdecDR.Value },
                 { "expdec_minb", (int)_nudExpdecMinB.Value },
                 { "host", _tbHost.Text.Trim() },
                 { "port", (int)_nudPort.Value },
@@ -1764,6 +1791,7 @@ namespace StrataLauncher
                 { "proven_safe", _cbProvenSafe.Checked },
                 { "expdec", _cbExpdec.Checked },
                 { "expdec_down", _cbExpdecDown.Checked },
+                { "mtp_head_proxy", _cbMtpHeadProxy.Checked },
                 { "sh_stream_off", _cbShStreamOff.Checked },
                 { "deterministic", _cbDeterministic.Checked }
             };
@@ -1801,6 +1829,7 @@ namespace StrataLauncher
                 if (f.Contains("arena_pin")) SetNumClamped(_nudArenaPin, Convert.ToInt32(f["arena_pin"]));
                 if (f.Contains("ram_keep")) SetNumClamped(_nudRamKeep, Convert.ToInt32(f["ram_keep"]));
                 if (f.Contains("expdec_r")) SetNumClamped(_nudExpdecR, Convert.ToInt32(f["expdec_r"]));
+                if (f.Contains("expdec_dr")) SetNumClamped(_nudExpdecDR, Convert.ToInt32(f["expdec_dr"]));
                 if (f.Contains("expdec_minb")) SetNumClamped(_nudExpdecMinB, Convert.ToInt32(f["expdec_minb"]));
                 if (f.Contains("host")) _tbHost.Text = Convert.ToString(f["host"]);
                 if (f.Contains("port")) SetNumClamped(_nudPort, Convert.ToInt32(f["port"]));
@@ -1811,12 +1840,13 @@ namespace StrataLauncher
                 if (f.Contains("proven_safe")) _cbProvenSafe.Checked = Convert.ToBoolean(f["proven_safe"]);
                 if (f.Contains("expdec")) _cbExpdec.Checked = Convert.ToBoolean(f["expdec"]);
                 if (f.Contains("expdec_down")) _cbExpdecDown.Checked = Convert.ToBoolean(f["expdec_down"]);
+                if (f.Contains("mtp_head_proxy")) _cbMtpHeadProxy.Checked = Convert.ToBoolean(f["mtp_head_proxy"]);
                 if (f.Contains("sh_stream_off")) _cbShStreamOff.Checked = Convert.ToBoolean(f["sh_stream_off"]);
                 if (f.Contains("deterministic")) _cbDeterministic.Checked = Convert.ToBoolean(f["deterministic"]);
                 string preset = f.Contains("preset") ? Convert.ToString(f["preset"]) : "fast";
-                _rbFast.Checked = (preset == "fast");
-                _rbStrict.Checked = (preset == "strict");
-                _rbCustom.Checked = (preset != "fast" && preset != "strict");
+                if (preset == "fast") ApplyPresetFast();
+                else if (preset == "strict") ApplyPresetStrict();
+                else _rbCustom.Checked = true;
                 if (f.Contains("show_optional")) SetOptionalExpanded(Convert.ToBoolean(f["show_optional"]));
             }
             finally

@@ -84,19 +84,22 @@ All benchmarks in this repository were measured directly on the following laptop
 | **`Strata-gfx1031-fork` (`Strict`)** | **`nvfp4`** | **1088.17 tok/s** | 865.1 | 1427.6 | 1384.4 | **97.42 tok/s** | 100.5 | 118.6 | 104.0 |
 | **`Strata-gfx1031-fork` (`nvfp4` base)** | **`nvfp4`** | **1102.50 tok/s** | 936.2 | 1423.6 | 1377.8 | **102.67 tok/s** | 105.9 | 122.5 | **112.6** |
 | **`Strata-gfx1031-fork` (`MMQ+I8+nvfp4`)** | **`nvfp4`** | **1182.72 tok/s** | 964.4 | **1544.6** | **1517.2** | **101.13 tok/s** | 100.4 | **126.0** | 108.7 |
-| **`Strata-gfx1031-fork` (`Fast` preset)** | **`nvfp4`** | **1178.80 tok/s** | **967.2** | **1540.9** | **1512.4** | **97.95 tok/s** | **102.3** | **124.8** | 92.5 |
+| **`Strata-gfx1031-fork` (`Fast` initial)** | **`nvfp4`** | 1178.80 tok/s | 967.2 | 1540.9 | 1512.4 | 97.95 tok/s | 102.3 | 124.8 | 92.5 |
+| **`Strata-gfx1031-fork` (`Fast` + `EXPDEC_DOWN`, `MTP_HEAD_PROXY=0`, Large Pages)** | **`nvfp4`** | **1347.50 tok/s** | 1053.5 | **1809.5** | **1798.8** | **104.98 tok/s** | **108.8** | **125.6** | 112.0 |
+| **`Strata-gfx1031-fork` (`Fast` Default: `EXPDEC_DOWN` + 2-bit MTP Proxy + Large Pages)** | **`nvfp4`** | **1345.17 tok/s** | **1081.1** | 1798.2 | 1780.6 | **106.05 tok/s** | 108.3 | 120.7 | **117.8** |
 
-- **Up to `+89.6%` (`1.90x`) faster average uncached prefill** vs upstream `Strata main` (`623.67 -> 1182.72 tok/s`, peaking at **`1544.6 tok/s`**) and **`+65.6%`** even under non-experimental `Strict` mode.
-- **Up to `+21.2%` faster average decode** (`84.68 -> 102.67 tok/s`), **`+31.1%`** faster 24K RAM-KV decode (`85.9 -> 112.6 tok/s`), and **`126.0 tok/s`** peak thinking decode.
+- **Up to `+116.1%` (`2.16x`) faster average uncached prefill** vs upstream `Strata main` (`623.67 -> 1347.50 tok/s`, peaking at **`1809.5 tok/s`** at 11.8K tokens and **`1798.8 tok/s`** at 24.1K) and **`+74.5%`** even under non-experimental `Strict` mode.
+- **Up to `+25.2%` faster average decode** (`84.68 -> 106.05 tok/s` in the default `Fast` preset; `104.98 tok/s` with `MTP_HEAD_PROXY=0`), **`+37.1%`** faster 24K RAM-KV decode (`85.9 -> 117.8 tok/s`), and **`126.0 tok/s`** peak thinking decode.
+- **Exact verified output:** `STRATA_ROUTE_TAIL_SKIP=0` (no skipped tail experts), no verifier head screening, and uniform expert profile; MTP speculative decoding verifies every candidate draft token against the exact full verifier head.
 
 ### 243K Context & System-RAM KV Needle-in-a-Haystack (`--kv nvfp4 --kv-resident 20480`)
 
-| Context Tier | Read / Reused Tokens | Prefill | Decode | KV VRAM Hit / RAM Read | Exact Needle Recall |
+| Context Tier | Read / Reused Tokens | Prefill (`Fast` Default) | Decode (`Fast` Default) | KV VRAM Hit / RAM Read | Exact Needle Recall |
 |---|---:|---:|---:|---:|---|
-| `long_64k` | 61,500 / 0 | **1494.0 tok/s** | 70.4 tok/s | 84.29% / 61.7 MiB | `True` (`VERIFICATION-TAG-OMEGA-4917`) |
-| `long_128k` | 127,113 / 0 | **1423.0 tok/s** | 67.0 tok/s | 81.5% / 80.4 MiB | `True` (`VERIFICATION-TAG-SIGMA-8324`) |
-| `long_243k` | 242,832 / 0 | **1332.2 tok/s** | **75.9 tok/s** | 78.86% / 91.8 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
-| `long_243k_decode` | 63 / 242,844 | — | **75.5 tok/s** | 89.1% / 761.8 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
+| `long_64k` | 61,500 / 0 | **1742.8 tok/s** | 69.3 tok/s | 84.66% / 60.3 MiB | `True` (`VERIFICATION-TAG-OMEGA-4917`) |
+| `long_128k` | 127,113 / 0 | **1650.0 tok/s** | 66.9 tok/s | 81.73% / 79.4 MiB | `True` (`VERIFICATION-TAG-SIGMA-8324`) |
+| `long_243k` | 242,832 / 0 | **1506.3 tok/s** | 65.9 tok/s | 78.90% / 96.0 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
+| `long_243k_decode` | 63 / 242,844 | — | **77.5 tok/s** | 88.71% / 770.5 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
 
 Raw JSON captures, `bench_ab.py`, and sanitized example configs: [`docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/`](docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/).
 
@@ -107,8 +110,8 @@ Raw JSON captures, `bench_ab.py`, and sanitized example configs: [`docs/bench-re
 1. **Ported `--kv nvfp4` from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata) (`fdb619f`, `2cb002e`):** Unrotated E2M1 + UE4M3FN group-16 RDNA2 KV compression (`144 B/head`, `576 B/cell`), skipping `fwht256_inplace_cuda`, plus `STRATA_MTP_KV=nvfp4` speculative draft support and `qsa_prompt_attn_rdna2` guard. Verified `0 / 4096` quantizer row diffs and `0 / 40960` gather diffs vs CPU reference.
 2. **Ported `EXPDEC 2048x512` from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata) (`fdb619f`):** Fused RDNA2 sparse MoE decode kernels (`Split<23>::apply_u`, `S27<12>::apply_u`, `EdGrid`, `expdec_gu_kernel`, `expdec_down16_kernel`) in [`iq_kernels.cu`](engine/src/kernels/cuda/iq_kernels.cu). Verified `0` differing outputs via `expdec_bench.exe`.
 3. **Windows + `GSQ-RCO-IQ3_XXS` Fixes (`c90232d`):** Expanded `STRATA_D_FMTS` (`16, 17, 22, 29`) for mixed `GSQ-RCO` down-quants, defaulted `STRATA_SH_STREAM=0` on Windows for `--kv-resident` WDDM safety, parenthesized `(std::min)` in `pool.cpp` against Windows SDK `min` macro collisions, and quoted ROCm flags in [`build_windows.bat`](terminal/tools/hip/build_windows.bat).
-4. **Native GUI Launcher (`bin/StrataLauncher.exe`):** Added [`tools/win_launcher/StrataLauncher.cs`](tools/win_launcher/StrataLauncher.cs) for one-click presets (`Fast` / `Strict`), model file pickers & auto-detect, all KV/kernel toggles, `.venv` setup helper, and live server logs.
-5. **12 GiB WDDM Tuning:** Empirically confirmed `--kv-resident 20480` outperforms `36864` (`72.2` vs `68.67 tok/s` avg across 64K–243K) by preserving `6,207` vs `6,119` VRAM expert cache slots.
+4. **Native GUI Launcher (`bin/StrataLauncher.exe`) & 2 MiB Large Pages Helper (`641a9ff`):** Added [`tools/win_launcher/StrataLauncher.cs`](tools/win_launcher/StrataLauncher.cs) for one-click presets (`Fast` / `Strict`), model preparation (`Prepare GGUF...`) & auto-detect, all KV/kernel toggles, `.venv` setup helper, live logs, and a one-click **`Large Pages (Admin)`** helper ([`bin/enable_large_pages.bat`](bin/enable_large_pages.bat) / [`bin/enable_large_pages.ps1`](bin/enable_large_pages.ps1)) that grants `SeLockMemoryPrivilege` without needing `lanmanserver`.
+5. **RDNA2 Wave32 Prompt Attention, DPP Reductions, 80-Row rocBLAS, `EXPDEC_DOWN`, & 2-bit MTP Draft Proxy (`440861b`..`641a9ff`):** Added Wave32 NVFP4 FDOT2 prompt attention (`qsa_prompt_attn_w32.cu`), DPP warp reductions in `native_mmvq.cu`, 80-row calibrated `gfx1031` rocBLAS tuning (`bin/gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`), refactored `expdec_down16_kernel` (`EXPDEC_DOWN=1`, `DR=4`), parameterized the 2-bit MTP draft head proxy for `n_in=2048` + `gfx1031`, and empirically confirmed `--kv-resident 20480` outperforms `36864` on 12 GiB cards.
 
 Full file-by-file breakdown & all environment toggles: **[`docs/GFX1031_FORK.md`](docs/GFX1031_FORK.md)**.
 

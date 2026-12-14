@@ -23,8 +23,10 @@ Measured on 2026-12-13 after a clean OS reboot using [`bench_ab.py`](bench_ab.py
 | `bench_fork_mmq_i8_nvfp4` (**Fork MMQ+I8**) | **`nvfp4`** | **1182.72 tok/s** | 100.6 / 73.9 | 964.4 / 102.5 | **1544.6** / 95.3 | 162.1 / 100.4 | 704.7 / **126.0** | **1517.2** / 108.7 | **101.13 tok/s** |
 | `bench_fork_fast` (**Fork Fast preset, initial**) | **`nvfp4`** | **1178.80 tok/s** | 97.7 / 74.9 | 967.2 / 96.9 | 1540.9 / 96.3 | 380.4 / 102.3 | 694.7 / 124.8 | 1512.4 / 92.5 | **97.95 tok/s** |
 | **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** | **`nvfp4`** | **1313.55 tok/s** | 95.3 / 80.3 | 1032.1 / 96.2 | 1790.0 / 95.6 | 159.2 / **107.4** | 688.8 / 118.9 | 1743.3 / 105.5 | **100.65 tok/s** |
-| **Fork Fast + `EXPDEC_DOWN` (`R=4`, `MTP_HEAD_PROXY=0`, uniform profile)** | **`nvfp4`** | **1333.50 tok/s** | **100.3 / 81.5** | **1045.1** / 97.6 | **1799.8** / 101.8 | 163.6 / 101.3 | **703.9 / 125.5** | **1785.2 / 110.0** | **102.95 tok/s** |
-| **Fork Fast + `EXPDEC_DOWN` + 2-bit MTP Head Proxy (`38 MiB`, uniform)** | **`nvfp4`** | **1316.50 tok/s** | **104.1** / 77.0 | 991.1 / **98.4** | 1798.6 / **104.1** | **170.1** / 103.1 | 701.8 / 123.7 | 1774.5 / **110.0** | **102.72 tok/s** |
+| **Fork Fast + `EXPDEC_DOWN` (`R=2, DR=4`, `MTP_HEAD_PROXY=0`, 4 KB pages)** | **`nvfp4`** | **1333.50 tok/s** | **100.3** / 81.5 | 1045.1 / 97.6 | 1799.8 / 101.8 | 163.6 / 101.3 | 703.9 / 125.5 | 1785.2 / 110.0 | **102.95 tok/s** |
+| **Fork Fast + `EXPDEC_DOWN` + 2-bit MTP Head Proxy (`38 MiB`, 4 KB pages)** | **`nvfp4`** | **1316.50 tok/s** | **104.1** / 77.0 | 991.1 / 98.4 | 1798.6 / **104.1** | **170.1** / 103.1 | 701.8 / 123.7 | 1774.5 / 110.0 | **102.72 tok/s** |
+| **Fork Fast + 2 MiB Large Pages + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`)** | **`nvfp4`** | **1347.50 tok/s** | 100.2 / **82.3** | 1053.5 / **104.1** | **1809.5** / 97.1 | **401.7 / 108.8** | **728.2 / 125.6** | **1798.8** / 112.0 | **104.98 tok/s** |
+| **Fork Fast Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** | **`nvfp4`** | **1345.17 tok/s** | 97.9 / 82.1 | **1081.1** / 103.3 | 1798.2 / **104.1** | 164.5 / 108.3 | 720.8 / 120.7 | 1780.6 / **117.8** | **106.05 tok/s** |
 
 *(Per-prompt cells show `prefill tok/s / decode tok/s`.)*
 
@@ -32,8 +34,9 @@ Measured on 2026-12-13 after a clean OS reboot using [`bench_ab.py`](bench_ab.py
 
 | Run (`--kv nvfp4`) | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | Needles Recalled |
 |---|---:|---:|---:|---:|---|
-| `bench_fork_long_243k_kvr20k` (`--kv-resident 20480`) | 1494.0 / 70.4 | 1423.0 / 67.0 | 1332.2 / **75.9** | 75.5 tok/s (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
-| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** (`--kv-resident 20480`) | **1722.4** / 66.7 | **1613.0** / 59.7 | **1501.3** / 69.7 | **78.6 tok/s** | **4 / 4 (`True`)** |
+| `bench_fork_long_243k_kvr20k` (`--kv-resident 20480`) | 1494.0 / **70.4** | 1423.0 / **67.0** | 1332.2 / **75.9** | 75.5 tok/s (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
+| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** (`--kv-resident 20480`) | 1722.4 / 66.7 | 1613.0 / 59.7 | 1501.3 / 69.7 | **78.6 tok/s** | **4 / 4 (`True`)** |
+| **Fork Fast Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** (`--kv-resident 20480`) | **1742.8** / 69.3 | **1650.0** / 66.9 | **1506.3** / 65.9 | 77.5 tok/s (88.71% VRAM hit, 770.5 MiB RAM) | **4 / 4 (`True`)** |
 | `bench_fork_long_243k_kvr36k` (`--kv-resident 36864`) | 1480.1 / 68.9 | 1409.9 / **79.0** | 1324.0 / 55.7 | 71.1 tok/s (92.18% VRAM hit, 554.5 MiB RAM) | **4 / 4 (`True`)** |
 
 ## Files in This Folder
