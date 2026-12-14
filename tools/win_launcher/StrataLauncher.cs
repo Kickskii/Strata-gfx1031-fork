@@ -118,11 +118,20 @@ namespace StrataLauncher
         private Button _btnOpenUi;
         private Button _btnLargePages;
         private Button _btnBenchmark;
+        private Button _btnTuneRocblas;
         private Label _lblLargePages;
+        private Label _lblRocblasTuning;
         private Label _lblStatus;
         private RichTextBox _logBox;
         private volatile bool _benchmarkRunning;
+        private volatile bool _tuneRocblasRunning;
         private volatile bool _serverLaunchActive;
+        private bool _dismissedMissingTuningPrompt;
+        private string _rocblasArch = "";
+        private string _rocblasMp = "";
+        private string _rocblasVersionTag = "";
+        private string _rocblasCachePath = "";
+        private string _rocblasTableStatus = "checking";
 
         private Panel _modelSpacer;
         private TableLayoutPanel _optionalGrid;
@@ -152,8 +161,8 @@ namespace StrataLauncher
             _stateFile = Path.Combine(_binDir, "launcher_state.json");
 
             Text = "Strata RDNA2 Launcher (gfx103x Hybrid Fork)";
-            Size = new Size(1180, 820);
-            MinimumSize = new Size(1060, 720);
+            Size = new Size(1180, 855);
+            MinimumSize = new Size(1060, 745);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = BgDark;
             ForeColor = TextLight;
@@ -167,6 +176,7 @@ namespace StrataLauncher
             if (expandOpt) SetOptionalExpanded(true);
             HookAutoPersist();
             RefreshLargePagesStatusAsync();
+            RefreshRocblasTuningStatusAsync(true);
 
             FormClosing += delegate
             {
@@ -441,8 +451,9 @@ namespace StrataLauncher
                 BackColor = PanelDark,
                 Padding = new Padding(8, 6, 8, 8)
             };
-            var logLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-            logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            var logLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             logLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             var ctrlFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false };
@@ -460,26 +471,43 @@ namespace StrataLauncher
                 AppendLog("[info] Copied " + u);
             });
             var btnClear = MakeButton("Clear Log", 90, delegate { _logBox.Clear(); });
-            _btnLargePages = MakeButton("Large Pages (Admin)", 154, delegate { EnableLargePagesAsync(); });
-            _lblLargePages = new Label
-            {
-                Text = "Large Pages: checking...",
-                AutoSize = true,
-                ForeColor = MutedText,
-                Font = new Font("Segoe UI", 8.8f),
-                Margin = new Padding(8, 8, 6, 4)
-            };
             _lblStatus = new Label
             {
                 Text = "Idle (Port 8179 stopped)",
                 AutoSize = true,
                 ForeColor = MutedText,
                 Font = new Font("Segoe UI Semibold", 9.5f),
-                Margin = new Padding(12, 7, 4, 4)
+                Margin = new Padding(14, 7, 4, 4)
             };
+            ctrlFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnOpenUi, btnCopyUrl, btnClear, _lblStatus });
 
-            ctrlFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnOpenUi, btnCopyUrl, btnClear, _btnLargePages, _lblLargePages, _lblStatus });
+            var diagFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false };
+            _btnLargePages = MakeButton("Large Pages (Admin)", 154, delegate { EnableLargePagesAsync(); });
+            _btnLargePages.Height = 27;
+            _btnLargePages.Margin = new Padding(3, 2, 4, 2);
+            _lblLargePages = new Label
+            {
+                Text = "Large Pages: checking...",
+                AutoSize = true,
+                ForeColor = MutedText,
+                Font = new Font("Segoe UI", 8.8f),
+                Margin = new Padding(4, 6, 14, 2)
+            };
+            _btnTuneRocblas = MakeButton("Tune rocBLAS", 116, delegate { RunTuneRocblasAsync(); });
+            _btnTuneRocblas.Height = 27;
+            _btnTuneRocblas.Margin = new Padding(3, 2, 4, 2);
+            _lblRocblasTuning = new Label
+            {
+                Text = "rocBLAS Tuning: checking...",
+                AutoSize = true,
+                ForeColor = MutedText,
+                Font = new Font("Segoe UI", 8.8f),
+                Margin = new Padding(4, 6, 4, 2)
+            };
+            diagFlow.Controls.AddRange(new Control[] { _btnLargePages, _lblLargePages, _btnTuneRocblas, _lblRocblasTuning });
+
             logLayout.Controls.Add(ctrlFlow, 0, 0);
+            logLayout.Controls.Add(diagFlow, 0, 1);
 
             _logBox = new RichTextBox
             {
@@ -491,7 +519,7 @@ namespace StrataLauncher
                 BorderStyle = BorderStyle.FixedSingle,
                 WordWrap = false
             };
-            logLayout.Controls.Add(_logBox, 0, 1);
+            logLayout.Controls.Add(_logBox, 0, 2);
             logGroup.Controls.Add(logLayout);
 
             // Reverse order so Dock=Top stacks top-down and Dock=Fill claims remaining space!
@@ -1108,7 +1136,7 @@ namespace StrataLauncher
             env["STRATA_RAM_KEEP_GIB"] = ((int)_nudRamKeep.Value).ToString();
             env["STRATA_ARENA_PIN_GIB"] = ((int)_nudArenaPin.Value).ToString();
             env["STRATA_ROUTE_TAIL_SKIP"] = "0";
-            if (_cbExperimental.Checked && Directory.GetFiles(_binDir, "*rocblas*.txt").Length > 0)
+            if (_cbExperimental.Checked)
                 env["STRATA_ROCBLAS_TUNING"] = _binDir;
 
             string tokDir = _tbTokenizer.Text.Trim();
@@ -1420,6 +1448,245 @@ namespace StrataLauncher
                     }));
                 }
                 catch { }
+            });
+        }
+
+        private static string ExtractProbeValue(string line, string key)
+        {
+            string marker = key + "=";
+            int idx = line.IndexOf(marker, StringComparison.Ordinal);
+            if (idx < 0) return "";
+            int start = idx + marker.Length;
+            if (string.Equals(key, "cache_path", StringComparison.Ordinal))
+                return line.Substring(start).Trim();
+            int end = line.IndexOf(' ', start);
+            return (end < 0 ? line.Substring(start) : line.Substring(start, end - start)).Trim();
+        }
+
+        private void RefreshRocblasTuningStatusAsync(bool logWarningIfMissing)
+        {
+            if (_smokeUi || !string.IsNullOrEmpty(_testConfig) || !string.IsNullOrEmpty(_screenshotPath))
+            {
+                if (_lblRocblasTuning != null) _lblRocblasTuning.Text = "rocBLAS Tuning: check skipped";
+                return;
+            }
+            string tuneExe = Path.Combine(_binDir, "tune_rocblas.exe");
+            if (!File.Exists(tuneExe))
+            {
+                _rocblasTableStatus = "error";
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (_lblRocblasTuning == null) return;
+                        _lblRocblasTuning.Text = "rocBLAS Tuning: tune_rocblas.exe missing";
+                        _lblRocblasTuning.ForeColor = Color.FromArgb(245, 196, 81);
+                    }));
+                }
+                catch { }
+                return;
+            }
+
+            Task.Run(delegate
+            {
+                string output;
+                int rc = -1;
+                try { rc = RunQuiet(tuneExe, "--probe", _binDir, out output); }
+                catch (Exception ex) { output = ex.Message; }
+
+                string probeLine = "";
+                if (!string.IsNullOrEmpty(output))
+                {
+                    foreach (string raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string t = raw.Trim();
+                        if (t.StartsWith("probe ", StringComparison.Ordinal))
+                        {
+                            probeLine = t;
+                            break;
+                        }
+                    }
+                }
+
+                string arch = ExtractProbeValue(probeLine, "device_arch");
+                string mp = ExtractProbeValue(probeLine, "mp");
+                string verTag = ExtractProbeValue(probeLine, "version_tag");
+                string cachePath = ExtractProbeValue(probeLine, "cache_path");
+                if (string.IsNullOrEmpty(verTag))
+                    verTag = ExtractProbeValue(probeLine, "rocblas_version").TrimEnd('.');
+
+                _rocblasArch = arch;
+                _rocblasMp = mp;
+                _rocblasVersionTag = verTag;
+                _rocblasCachePath = cachePath;
+
+                string status = "error";
+                string badgeText = "rocBLAS Tuning: GPU probe unavailable";
+                Color badgeColor = MutedText;
+                bool highlightBtn = false;
+
+                if (rc == 0 && !string.IsNullOrEmpty(arch) && !string.IsNullOrEmpty(verTag))
+                {
+                    bool hasCache = !string.IsNullOrEmpty(cachePath) && File.Exists(cachePath);
+                    string binMpName = string.IsNullOrEmpty(mp) ? "" : string.Format("{0}-mp{1}-rocblas-{2}.txt", arch, mp, verTag);
+                    string binArchName = string.Format("{0}-rocblas-{1}.txt", arch, verTag);
+                    bool hasBinMp = !string.IsNullOrEmpty(binMpName) && File.Exists(Path.Combine(_binDir, binMpName));
+                    bool hasBinArch = File.Exists(Path.Combine(_binDir, binArchName));
+
+                    if (hasCache && hasBinMp)
+                    {
+                        status = "active";
+                        badgeText = string.Format("rocBLAS Tuning: Active (Cache + bin, {0} mp{1})", arch, mp);
+                        badgeColor = Color.FromArgb(115, 220, 150);
+                    }
+                    else if (hasCache)
+                    {
+                        status = "active";
+                        badgeText = string.Format("rocBLAS Tuning: Active (Cache, {0} mp{1})", arch, mp);
+                        badgeColor = Color.FromArgb(115, 220, 150);
+                    }
+                    else if (hasBinMp)
+                    {
+                        status = "active";
+                        badgeText = string.Format("rocBLAS Tuning: Active (bin, {0} mp{1})", arch, mp);
+                        badgeColor = Color.FromArgb(115, 220, 150);
+                    }
+                    else if (hasBinArch)
+                    {
+                        status = "arch";
+                        badgeText = string.Format("rocBLAS Tuning: Arch match only ({0}; mp{1} untuned)", arch, mp);
+                        badgeColor = Color.FromArgb(245, 220, 120);
+                        highlightBtn = true;
+                    }
+                    else
+                    {
+                        status = "missing";
+                        badgeText = string.Format("rocBLAS Tuning: MISSING ({0} mp{1}) — click Tune rocBLAS!", arch, mp);
+                        badgeColor = Color.FromArgb(245, 196, 81);
+                        highlightBtn = true;
+                    }
+                }
+
+                _rocblasTableStatus = status;
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (_lblRocblasTuning != null)
+                        {
+                            _lblRocblasTuning.Text = badgeText;
+                            _lblRocblasTuning.ForeColor = badgeColor;
+                        }
+                        if (_btnTuneRocblas != null)
+                        {
+                            _btnTuneRocblas.BackColor = highlightBtn ? Color.FromArgb(145, 102, 24) : InputDark;
+                            _btnTuneRocblas.FlatAppearance.BorderColor = highlightBtn ? Color.FromArgb(245, 196, 81) : BorderDark;
+                        }
+                        if (logWarningIfMissing && status == "missing")
+                        {
+                            AppendLog(string.Format(
+                                "[rocblas] WARNING: No rocBLAS tuning table found for {0} (mp={1}, rocBLAS {2}) in bin\\ or cache. " +
+                                "Prefill falls back to rocBLAS default kernels (up to 6x slower on some shapes). Click 'Tune rocBLAS' to generate it (~1-2 min).",
+                                arch, mp, verTag));
+                        }
+                        else if (logWarningIfMissing && status == "arch")
+                        {
+                            AppendLog(string.Format(
+                                "[rocblas] INFO: Using architecture-wide table for {0}; no mp={1}-specific table found. Click 'Tune rocBLAS' to calibrate for this exact card.",
+                                arch, mp));
+                        }
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        private void RunTuneRocblasAsync()
+        {
+            if (_tuneRocblasRunning) return;
+            if (_benchmarkRunning)
+            {
+                AlertUser("Wait for the running Benchmark to finish before running Tune rocBLAS.", "Benchmark Running", MessageBoxIcon.Information);
+                return;
+            }
+            if (_serverProc != null && !_serverProc.HasExited)
+            {
+                AlertUser("Stop the running Strata server first so Tune rocBLAS has exclusive access to the GPU.", "Server Running", MessageBoxIcon.Warning);
+                return;
+            }
+            string tuneExe = Path.Combine(_binDir, "tune_rocblas.exe");
+            if (!File.Exists(tuneExe))
+            {
+                AlertUser("Missing helper executable:\n" + tuneExe, "tune_rocblas.exe Missing", MessageBoxIcon.Error);
+                return;
+            }
+            if (_rocblasTableStatus == "active")
+            {
+                var confirm = MessageBox.Show(this,
+                    string.Format("A calibrated rocBLAS tuning table already exists for your GPU ({0} mp={1}, rocBLAS {2}).\n\nRe-run tune_rocblas calibration anyway? (Writes cache + bin\\ copy; takes ~1-2 minutes.)",
+                        string.IsNullOrEmpty(_rocblasArch) ? "current GPU" : _rocblasArch,
+                        string.IsNullOrEmpty(_rocblasMp) ? "?" : _rocblasMp,
+                        string.IsNullOrEmpty(_rocblasVersionTag) ? "?" : _rocblasVersionTag),
+                    "Re-run Tune rocBLAS?",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+            }
+
+            _tuneRocblasRunning = true;
+            _btnTuneRocblas.Enabled = false;
+            SetStatus("Calibrating rocBLAS prefill kernels...", Color.Gold);
+            AppendLog("[rocblas] Starting tune_rocblas.exe --qwen4 --to-cache (calibrating Qwen4-35B-A3B FP16 prefill shapes for your GPU)...");
+
+            Task.Run(delegate
+            {
+                try
+                {
+                    int rc = RunCaptured(tuneExe, "--qwen4 --to-cache", _binDir);
+                    if (rc == 0)
+                    {
+                        string cacheFile = _rocblasCachePath;
+                        if (!string.IsNullOrEmpty(cacheFile) && File.Exists(cacheFile))
+                        {
+                            AppendLog("[rocblas] Saved user cache table -> " + cacheFile);
+                            if (!string.IsNullOrEmpty(_rocblasArch) && !string.IsNullOrEmpty(_rocblasMp) && !string.IsNullOrEmpty(_rocblasVersionTag))
+                            {
+                                string binCopy = Path.Combine(_binDir, string.Format("{0}-mp{1}-rocblas-{2}.txt", _rocblasArch, _rocblasMp, _rocblasVersionTag));
+                                try
+                                {
+                                    File.Copy(cacheFile, binCopy, true);
+                                    AppendLog("[rocblas] Copied table to bin\\ -> " + binCopy);
+                                }
+                                catch (Exception copyEx)
+                                {
+                                    AppendLog("[rocblas] Note: cache table active, could not copy into bin\\ (" + copyEx.Message + ")");
+                                }
+                            }
+                        }
+                        else
+                        {
+                            AppendLog("[rocblas] Calibration finished (--to-cache).");
+                        }
+                        _dismissedMissingTuningPrompt = false;
+                        SetStatus("rocBLAS tuning table ready", AccentGreen);
+                        RefreshRocblasTuningStatusAsync(false);
+                    }
+                    else
+                    {
+                        AppendLog("[rocblas] tune_rocblas.exe exited with code " + rc);
+                        SetStatus("Tune rocBLAS failed (exit " + rc + ")", AccentRed);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[rocblas] Error: " + ex.Message);
+                    SetStatus("Tune rocBLAS error", AccentRed);
+                }
+                finally
+                {
+                    _tuneRocblasRunning = false;
+                    try { BeginInvoke(new Action(delegate { _btnTuneRocblas.Enabled = true; })); } catch { }
+                }
             });
         }
 
@@ -1754,6 +2021,23 @@ namespace StrataLauncher
             {
                 AlertUser("You selected an unprepared HuggingFace split shard (*-00001-of-*.gguf) without a Pack Folder.\n\nClick 'Prepare GGUF...' in Section 1 first to generate trunk40 GGUF, pack/, mtp-rt-blk40/, and expert-profile.", "Raw Shard Needs Preparation", MessageBoxIcon.Warning);
                 return;
+            }
+            if (_cbExperimental.Checked && _rocblasTableStatus == "missing" && !_dismissedMissingTuningPrompt && string.IsNullOrEmpty(_testConfig) && !_smokeUi)
+            {
+                var ans = MessageBox.Show(this,
+                    string.Format("No rocBLAS tuning table was found in bin\\ or cache for your GPU ({0}, mp={1}, rocBLAS {2}).\n\nWithout a calibrated table, rocBLAS falls back to default kernels (up to 6x slower on some prefill shapes).\n\nRun Tune rocBLAS (--qwen4 --to-cache) now before starting the server? (~1-2 min)\n\nYes = Calibrate rocBLAS now\nNo = Start Server anyway",
+                        string.IsNullOrEmpty(_rocblasArch) ? "detected GPU" : _rocblasArch,
+                        string.IsNullOrEmpty(_rocblasMp) ? "?" : _rocblasMp,
+                        string.IsNullOrEmpty(_rocblasVersionTag) ? "?" : _rocblasVersionTag),
+                    "Missing rocBLAS Tuning Table",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (ans == DialogResult.Yes)
+                {
+                    RunTuneRocblasAsync();
+                    return;
+                }
+                _dismissedMissingTuningPrompt = true;
             }
 
             if (string.IsNullOrEmpty(_testConfig) && !_smokeUi) SaveState();
