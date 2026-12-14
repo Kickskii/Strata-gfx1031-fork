@@ -308,7 +308,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
                 native_quantize_q8_1(x.as<float>(),xq.p,N,cols,s);
                 if(!captured_q.empty())ck(cudaMemcpyAsync(xq.p,captured_q.data(),size_t(cols)*2880,cudaMemcpyHostToDevice,s),"bench captured Q8_1");
                 int k=20;ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"bench K");
-                auto old=[&]{if(type==14)head_wide(w.p,xq.p,ya.as<float>(),N,rows,cols,wide.p,nullptr,nullptr,s);else native_mmvq(type,w.p,xq.p,ya.as<float>(),N,rows,cols,s);};
+                auto old=[&]{if(head_wide_supported(type,N,rows,cols))head_wide(w.p,xq.p,ya.as<float>(),N,rows,cols,wide.p,nullptr,nullptr,s);else native_mmvq(type,w.p,xq.p,ya.as<float>(),N,rows,cols,s);};
                 auto screen=[&]{head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s,N);};
                 const double ow=timed(s,old,flush,sink,false),nw=timed(s,screen,flush,sink,false);
                 const double oc=timed(s,old,flush,sink,true),nc=timed(s,screen,flush,sink,true);
@@ -390,7 +390,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
     }
     ck(cudaStreamDestroy(s),"destroy stream");return errors?1:0;
 }
-int main(int argc,char** argv) {
+int main(int argc,char** argv) { try {
     policy();bool bench=false;int rows=8192,input_limit=256;
     const char *gguf=nullptr,*vocab=nullptr,*input_path=nullptr,*dump_path=nullptr;
     for(int i=1;i<argc;++i) {
@@ -421,4 +421,7 @@ int main(int argc,char** argv) {
         result|=exercise(type,synthetic(type,n,rng,n_in),n,bench&&n==rows,false,nullptr,nullptr,n_in);
     }
     return result;
-}
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "FATAL EXCEPTION: %s\n", e.what());
+    return 1;
+} }

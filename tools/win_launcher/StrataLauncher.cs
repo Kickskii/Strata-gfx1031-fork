@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1243,45 +1244,108 @@ namespace StrataLauncher
 
         private void EnableLargePagesAsync()
         {
-            string bat = Path.Combine(_binDir, "enable_large_pages.bat");
-            if (!File.Exists(bat))
+            string ps1 = Path.Combine(_binDir, "enable_large_pages.ps1");
+            if (!File.Exists(ps1))
             {
-                AlertUser("Missing helper script:\n" + bat, "Helper Missing", MessageBoxIcon.Error);
+                AlertUser("Missing helper script:\n" + ps1, "Helper Missing", MessageBoxIcon.Error);
                 return;
             }
+            string targetSid = "";
+            bool isAdmin = false;
+            try
+            {
+                var id = WindowsIdentity.GetCurrent();
+                targetSid = id.User != null ? id.User.Value : "";
+                isAdmin = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { }
+
+            string logDir = Path.Combine(_binDir, "logs");
+            Directory.CreateDirectory(logDir);
+            string lpLog = Path.Combine(logDir, "large_pages.log");
+            string psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            string args = string.Format("-NoProfile -ExecutionPolicy Bypass -File \"{0}\" -TargetSid \"{1}\" -LogFile \"{2}\"",
+                ps1, targetSid, lpLog);
+
+            if (isAdmin)
+            {
+                AppendLog("[large-pages] Launcher already elevated (Administrator); applying SeLockMemoryPrivilege...");
+                Task.Run(delegate
+                {
+                    int rc = RunCaptured(psExe, args, _binDir);
+                    CompleteLargePagesUpdate(rc, lpLog);
+                });
+                return;
+            }
+
+            AppendLog("[large-pages] Opening Windows UAC prompt (on UI STA thread)...");
+            Process proc = null;
+            try
+            {
+                var psi = new ProcessStartInfo(psExe, args)
+                {
+                    WorkingDirectory = _binDir,
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    ErrorDialog = true,
+                    ErrorDialogParentHandle = Handle
+                };
+                proc = Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[large-pages] UAC prompt cancelled or failed: " + ex.Message);
+                return;
+            }
+
+            if (proc == null)
+            {
+                AppendLog("[large-pages] Elevation process did not start.");
+                return;
+            }
+
             Task.Run(delegate
             {
-                AppendLog("[large-pages] Launching UAC helper: " + bat);
+                int rc = -1;
                 try
                 {
-                    var psi = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\"\"")
-                    {
-                        WorkingDirectory = _binDir,
-                        UseShellExecute = true,
-                        Verb = "runas"
-                    };
-                    using (var p = Process.Start(psi))
-                    {
-                        if (p != null) p.WaitForExit();
-                        int rc = p != null ? p.ExitCode : -1;
-                        AppendLog("[large-pages] Helper exited with code " + rc);
-                        BeginInvoke(new Action(delegate
-                        {
-                            RefreshLargePagesStatusAsync();
-                            if (rc == 0)
-                            {
-                                MessageBox.Show(this,
-                                    "SeLockMemoryPrivilege is configured.\n\nIf the badge still says '4 KB (Grant + Sign Out)', sign out of Windows and sign back in (or reboot) once to activate 2 MiB Large Pages.",
-                                    "Large Pages Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                            }
-                        }));
-                    }
+                    proc.WaitForExit();
+                    rc = proc.ExitCode;
                 }
-                catch (Exception ex)
+                finally
                 {
-                    AppendLog("[large-pages] Elevation cancelled or failed: " + ex.Message);
+                    proc.Dispose();
                 }
+                CompleteLargePagesUpdate(rc, lpLog);
             });
+        }
+
+        private void CompleteLargePagesUpdate(int rc, string lpLog)
+        {
+            if (File.Exists(lpLog))
+            {
+                try
+                {
+                    foreach (string line in File.ReadAllLines(lpLog))
+                        if (!string.IsNullOrWhiteSpace(line)) AppendLog("[large-pages] " + line);
+                }
+                catch { }
+            }
+            AppendLog("[large-pages] Helper exited with code " + rc);
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    RefreshLargePagesStatusAsync();
+                    if (rc == 0)
+                    {
+                        MessageBox.Show(this,
+                            "SeLockMemoryPrivilege is configured.\n\nIf the badge still says '4 KB (Grant + Sign Out)', sign out of Windows and sign back in (or reboot) once to activate 2 MiB Large Pages.",
+                            "Large Pages Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }));
+            }
+            catch { }
         }
 
         private int RunCaptured(string file, string args, string workDir)
