@@ -92,6 +92,7 @@ namespace StrataLauncher
         private NumericUpDown _nudPrefill;
         private NumericUpDown _nudVramRes;
         private NumericUpDown _nudConvCache;
+        private NumericUpDown _nudParallel;
         private ComboBox _cmbEffort;
 
         private CheckBox _cbExperimental;
@@ -374,12 +375,13 @@ namespace StrataLauncher
 
             var rowA = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
             _cmbKv = MakeCombo(78, "nvfp4", "q4_0", "k8v4", "int8", "fp16", "fp8");
-            _cmbMaxCtx = MakeEditableCombo(86, "262144", "131072", "65536", "32768", "16384");
+            _cmbMaxCtx = MakeEditableCombo(86, "262144", "524288", "131072", "65536", "32768", "16384");
             _cmbKvRes = MakeEditableCombo(78, "20480", "36864", "0");
             _nudPrefill = MakeNum(512, 16384, 4096, 62);
             _nudVramRes = MakeNum(64, 4096, 256, 56);
-            _nudConvCache = MakeNum(0, 16384, 0, 52);
-            _cmbEffort = MakeCombo(74, "high", "medium", "low", "off");
+            _nudConvCache = MakeNum(0, 16384, 2048, 52);
+            _cmbEffort = MakeCombo(74, "xhigh", "high", "medium", "low", "off");
+            _cmbEffort.SelectedItem = "high";
             AddLabeled(rowA, "KV (--kv):", _cmbKv);
             AddLabeled(rowA, "Max Ctx:", _cmbMaxCtx);
             AddLabeled(rowA, "KV VRAM Cells:", _cmbKvRes);
@@ -395,6 +397,7 @@ namespace StrataLauncher
             _nudExpdecR = MakeNum(1, 8, 2, 42);
             _nudExpdecDR = MakeNum(1, 8, 4, 42);
             _nudExpdecMinB = MakeNum(1, 16, 2, 42);
+            _nudParallel = MakeNum(1, 8, 1, 40);
             _tbHost = new TextBox { Text = "127.0.0.1", Width = 96, BackColor = InputDark, ForeColor = TextLight, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(2, 3, 6, 0) };
             _nudPort = MakeNum(1024, 65535, 8179, 64);
             _cbOpenBrowser = MakeCheck("Open Browser Ready", false);
@@ -403,6 +406,7 @@ namespace StrataLauncher
             AddLabeled(rowB, "EXPDEC R:", _nudExpdecR);
             AddLabeled(rowB, "DR:", _nudExpdecDR);
             AddLabeled(rowB, "MINB:", _nudExpdecMinB);
+            AddLabeled(rowB, "Parallel:", _nudParallel);
             AddLabeled(rowB, "Host:", _tbHost);
             AddLabeled(rowB, "Port:", _nudPort);
             rowB.Controls.Add(_cbOpenBrowser);
@@ -706,6 +710,8 @@ namespace StrataLauncher
             _cbDeterministic.Checked = false;
             _nudArenaPin.Value = 11;
             _nudRamKeep.Value = 4;
+            _nudConvCache.Value = 2048;
+            _nudParallel.Value = 1;
             _updatingPreset = false;
         }
 
@@ -730,6 +736,8 @@ namespace StrataLauncher
             _cbDeterministic.Checked = false;
             _nudArenaPin.Value = 11;
             _nudRamKeep.Value = 4;
+            _nudConvCache.Value = 2048;
+            _nudParallel.Value = 1;
             _updatingPreset = false;
         }
 
@@ -1170,6 +1178,9 @@ namespace StrataLauncher
                 { "port", (int)_nudPort.Value },
                 { "thinking", string.Equals(_cmbEffort.Text, "off", StringComparison.OrdinalIgnoreCase) ? "off" : "on" }
             };
+
+            if ((int)_nudParallel.Value > 1)
+                cfg["parallel"] = (int)_nudParallel.Value;
 
             if (!string.IsNullOrEmpty(tokDir)) cfg["tokenizer"] = tokDir;
             if (_cbEnableMtp.Checked && !string.IsNullOrWhiteSpace(_tbMtp.Text))
@@ -2369,7 +2380,7 @@ namespace StrataLauncher
                 cmb.SelectedIndexChanged += onChange;
                 cmb.TextChanged += onChange;
             }
-            foreach (var nud in new[] { _nudSpec, _nudPrefill, _nudVramRes, _nudConvCache, _nudArenaPin, _nudRamKeep, _nudExpdecR, _nudExpdecDR, _nudExpdecMinB, _nudPort })
+            foreach (var nud in new[] { _nudSpec, _nudPrefill, _nudVramRes, _nudConvCache, _nudParallel, _nudArenaPin, _nudRamKeep, _nudExpdecR, _nudExpdecDR, _nudExpdecMinB, _nudPort })
                 nud.ValueChanged += onChange;
             _rbFast.CheckedChanged += onChange;
             _rbStrict.CheckedChanged += onChange;
@@ -2404,6 +2415,7 @@ namespace StrataLauncher
                 { "prefill", (int)_nudPrefill.Value },
                 { "vram_res", (int)_nudVramRes.Value },
                 { "conv_cache", (int)_nudConvCache.Value },
+                { "parallel", (int)_nudParallel.Value },
                 { "effort", _cmbEffort.Text },
                 { "arena_pin", (int)_nudArenaPin.Value },
                 { "ram_keep", (int)_nudRamKeep.Value },
@@ -2453,6 +2465,7 @@ namespace StrataLauncher
                 if (f.Contains("prefill")) SetNumClamped(_nudPrefill, Convert.ToInt32(f["prefill"]));
                 if (f.Contains("vram_res")) SetNumClamped(_nudVramRes, Convert.ToInt32(f["vram_res"]));
                 if (f.Contains("conv_cache")) SetNumClamped(_nudConvCache, Convert.ToInt32(f["conv_cache"]));
+                if (f.Contains("parallel")) SetNumClamped(_nudParallel, Convert.ToInt32(f["parallel"]));
                 if (f.Contains("effort") && _cmbEffort.Items.Contains(Convert.ToString(f["effort"]))) _cmbEffort.SelectedItem = Convert.ToString(f["effort"]);
                 if (f.Contains("arena_pin")) SetNumClamped(_nudArenaPin, Convert.ToInt32(f["arena_pin"]));
                 if (f.Contains("ram_keep")) SetNumClamped(_nudRamKeep, Convert.ToInt32(f["ram_keep"]));
