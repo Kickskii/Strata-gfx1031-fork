@@ -92,14 +92,16 @@ All benchmarks in this repository were measured directly on the following laptop
 - **Up to `+25.2%` faster average decode** (`84.68 -> 106.05 tok/s` in the default `Fast` preset; `104.98 tok/s` with `MTP_HEAD_PROXY=0`), **`+37.1%`** faster 24K RAM-KV decode (`85.9 -> 117.8 tok/s`), and **`126.0 tok/s`** peak thinking decode.
 - **Exact verified output:** `STRATA_ROUTE_TAIL_SKIP=0` (no skipped tail experts), no verifier head screening, and uniform expert profile; MTP speculative decoding verifies every candidate draft token against the exact full verifier head.
 
-### 243K Context & System-RAM KV Needle-in-a-Haystack (`--kv nvfp4 --kv-resident 20480`)
+### 243K Context & System-RAM KV Needle-in-a-Haystack (`--kv-resident 20480`)
 
-| Context Tier | Read / Reused Tokens | Prefill (`Fast` Default) | Decode (`Fast` Default) | KV VRAM Hit / RAM Read | Exact Needle Recall |
-|---|---:|---:|---:|---:|---|
-| `long_64k` | 61,500 / 0 | **1742.8 tok/s** | 69.3 tok/s | 84.66% / 60.3 MiB | `True` (`VERIFICATION-TAG-OMEGA-4917`) |
-| `long_128k` | 127,113 / 0 | **1650.0 tok/s** | 66.9 tok/s | 81.73% / 79.4 MiB | `True` (`VERIFICATION-TAG-SIGMA-8324`) |
-| `long_243k` | 242,832 / 0 | **1506.3 tok/s** | 65.9 tok/s | 78.90% / 96.0 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
-| `long_243k_decode` | 63 / 242,844 | — | **77.5 tok/s** | 88.71% / 770.5 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
+| Configuration | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | KV VRAM Hit / RAM Read | Exact Needle Recall |
+|---|---:|---:|---:|---:|---:|---|
+| **`Strata main` (`0.1.79` default `q4_0`, 4 KB pages)** | 764.8 / 68.3 | 752.1 / 59.7 | 713.0 / 71.6 | 66.0 tok/s | 88.76% / 785.7 MiB | **4 / 4 (`True`)** |
+| **`Fast` + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 4 KB pages)** (`nvfp4`) | 1741.9 / 68.4 | **1680.4** / 66.5 | **1522.6** / 62.3 | **77.7 tok/s** | 89.06% / 744.6 MiB | **4 / 4 (`True`)** |
+| **`Fast` + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 2 MiB Large Pages)** (`nvfp4`) | **1758.2 / 73.1** | 1673.0 / 66.1 | 1518.5 / 65.1 | 75.1 tok/s | 89.05% / 781.3 MiB | **4 / 4 (`True`)** |
+| **`Fast` Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** (`nvfp4`) | 1742.8 / 69.3 | 1650.0 / 66.9 | 1506.3 / 65.9 | 77.5 tok/s | 88.71% / 770.5 MiB | **4 / 4 (`True`)** |
+
+- **Long-context (`64K–243K`) vs upstream `0.1.79`:** Uncached prefill averages **`1633.03–1649.9 tok/s` vs `743.3 tok/s`** (**`2.22x`**, cutting 243K prefill time from `341.0s` down to `160.4s`), and `+200` 243K decode improves from `66.0` to **`77.5–77.7 tok/s` (`+17.4%`)**.
 
 Raw JSON captures, `bench_ab.py`, and sanitized example configs: [`docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/`](docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/).
 

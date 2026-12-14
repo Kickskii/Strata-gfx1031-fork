@@ -40,14 +40,15 @@ All runs below compare **upstream `Niko1221/Strata` (`0.1.79` `main`)** against 
 
 ### 243K Context (`262144` Max) & System-RAM KV Needle-in-a-Haystack
 
-> **Measured on:** `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS`, `--kv nvfp4 --max-context 262144 --kv-resident 20480` (`1.41 GiB` pinned host RAM KV store, `~6,226–6,287` resident VRAM expert slots). Baseline fork numbers vs final **Fast Default (`Large Pages + EXPDEC_DOWN + 2-bit MTP Proxy`)**:
+> **Measured on:** `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS`, `--max-context 262144 --kv-resident 20480` (`1.41 GiB` pinned host RAM KV store, `~6,226–6,287` resident VRAM expert slots). Upstream `0.1.79` (`q4_0`) vs Fork `4 KB` / `2 MiB` Large Pages:
 
-| Test Tier | Read / Reused Tokens | Prefill (Base -> Final) | Decode (Base -> Final) | KV VRAM Hit / RAM Read (Final) | Needle Recall (`exact passphrase`) |
+| Configuration | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | Needles Recalled |
 |---|---:|---:|---:|---:|---|
-| `long_64k` | 61,500 / 0 | 1494.0 -> **1742.8 tok/s** | **70.4** / 69.3 tok/s | 84.66% / 60.3 MiB | `True` (`VERIFICATION-TAG-OMEGA-4917`) |
-| `long_128k` | 127,113 / 0 | 1423.0 -> **1650.0 tok/s** | **67.0** / 66.9 tok/s | 81.73% / 79.4 MiB | `True` (`VERIFICATION-TAG-SIGMA-8324`) |
-| `long_243k` | 242,832 / 0 | 1332.2 -> **1506.3 tok/s** | **75.9** / 65.9 tok/s | 78.90% / 96.0 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
-| `long_243k_decode` | 63 / 242,844 | — | 75.5 -> **77.5 tok/s** | 88.71% / 770.5 MiB | `True` (`VERIFICATION-TAG-KAPPA-7159`) |
+| **`Strata main` (`0.1.79` default `q4_0`, 4 KB pages)** | 764.8 / 68.3 | 752.1 / 59.7 | 713.0 / 71.6 | 66.0 tok/s (88.76% / 785.7 MiB) | **4 / 4 (`True`)** |
+| **Fork Base (`nvfp4`, 4 KB pages)** | 1494.0 / 70.4 | 1423.0 / **67.0** | 1332.2 / **75.9** | 75.5 tok/s (89.1% / 761.8 MiB) | **4 / 4 (`True`)** |
+| **Fork Fast + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 4 KB pages)** | 1741.9 / 68.4 | **1680.4** / 66.5 | **1522.6** / 62.3 | **77.7 tok/s** (89.06% / 744.6 MiB) | **4 / 4 (`True`)** |
+| **Fork Fast + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 2 MiB Large Pages)** | **1758.2 / 73.1** | 1673.0 / 66.1 | 1518.5 / 65.1 | 75.1 tok/s (89.05% / 781.3 MiB) | **4 / 4 (`True`)** |
+| **Fork Fast Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** | 1742.8 / 69.3 | 1650.0 / 66.9 | 1506.3 / 65.9 | 77.5 tok/s (88.71% / 770.5 MiB) | **4 / 4 (`True`)** |
 
 ---
 

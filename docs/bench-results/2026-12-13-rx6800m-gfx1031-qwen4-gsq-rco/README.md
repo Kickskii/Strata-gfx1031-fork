@@ -32,15 +32,18 @@ Measured on 2026-12-13 after a clean OS reboot using [`bench_ab.py`](bench_ab.py
 
 ## 243K Long-Context (`--long-ctx`, Needle Recall + Pinned RAM KV)
 
-| Run (`--kv nvfp4`) | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | Needles Recalled |
+| Run (`--kv-resident 20480`) | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | Needles Recalled |
 |---|---:|---:|---:|---:|---|
-| `bench_fork_long_243k_kvr20k` (`--kv-resident 20480`) | 1494.0 / **70.4** | 1423.0 / **67.0** | 1332.2 / **75.9** | 75.5 tok/s (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
-| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** (`--kv-resident 20480`) | 1722.4 / 66.7 | 1613.0 / 59.7 | 1501.3 / 69.7 | **78.6 tok/s** | **4 / 4 (`True`)** |
-| **Fork Fast Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** (`--kv-resident 20480`) | **1742.8** / 69.3 | **1650.0** / 66.9 | **1506.3** / 65.9 | 77.5 tok/s (88.71% VRAM hit, 770.5 MiB RAM) | **4 / 4 (`True`)** |
+| **`main0179_long_apples` (`Strata main 0.1.79` default `q4_0`, 4 KB pages)** | 764.8 / 68.3 | 752.1 / 59.7 | 713.0 / 71.6 | 66.0 tok/s (88.76% VRAM hit, 785.7 MiB RAM) | **4 / 4 (`True`)** |
+| `bench_fork_long_243k_kvr20k` (`nvfp4`, base) | 1494.0 / 70.4 | 1423.0 / **67.0** | 1332.2 / **75.9** | 75.5 tok/s (89.1% VRAM hit, 761.8 MiB RAM) | **4 / 4 (`True`)** |
+| **Fork Fast + W32 FDOT2 + DPP + 80-row rocBLAS** | 1722.4 / 66.7 | 1613.0 / 59.7 | 1501.3 / 69.7 | **78.6 tok/s** | **4 / 4 (`True`)** |
+| **Fork Fast + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 4 KB pages)** (`--kv nvfp4`) | 1741.9 / 68.4 | **1680.4** / 66.5 | **1522.6** / 62.3 | 77.7 tok/s (89.06% VRAM hit, 744.6 MiB RAM) | **4 / 4 (`True`)** |
+| **Fork Fast + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 2 MiB Large Pages)** (`--kv nvfp4`) | **1758.2 / 73.1** | 1673.0 / 66.1 | 1518.5 / 65.1 | 75.1 tok/s (89.05% VRAM hit, 781.3 MiB RAM) | **4 / 4 (`True`)** |
+| **Fork Fast Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** (`--kv nvfp4`) | 1742.8 / 69.3 | 1650.0 / 66.9 | 1506.3 / 65.9 | 77.5 tok/s (88.71% VRAM hit, 770.5 MiB RAM) | **4 / 4 (`True`)** |
 | `bench_fork_long_243k_kvr36k` (`--kv-resident 36864`) | 1480.1 / 68.9 | 1409.9 / **79.0** | 1324.0 / 55.7 | 71.1 tok/s (92.18% VRAM hit, 554.5 MiB RAM) | **4 / 4 (`True`)** |
 
 ## Files in This Folder
 
-- Raw JSON captures: `bench_main0179_*.json`, `bench_fork_strict.json`, `bench_fork_fast.json`, `bench_fork_nvfp4_base.json`, `bench_fork_mmq_i8_nvfp4.json`, `bench_fork_long_243k_kvr20k.json`, `bench_fork_long_243k_kvr36k.json`
+- Raw JSON captures: `bench_main0179_*.json`, `bench_fork_*.json`, `bench_fork_long_*.json`
 - Benchmark harness: [`bench_ab.py`](bench_ab.py)
 - Example preset configs: [`config_fork_fast.example.json`](config_fork_fast.example.json), [`config_fork_strict.example.json`](config_fork_strict.example.json)
