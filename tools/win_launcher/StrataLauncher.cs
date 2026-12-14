@@ -764,7 +764,12 @@ namespace StrataLauncher
             string py = _tbPythonExe.Text.Trim();
             if (string.IsNullOrEmpty(py) || !File.Exists(py))
             {
-                AlertUser("Select a Python 3.10+ executable (with numpy & terminal\\requirements.txt installed) or click 'Setup .venv' first.", "Python Missing", MessageBoxIcon.Warning);
+                AutoDetectPython();
+                py = _tbPythonExe.Text.Trim();
+            }
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AlertUser("Select a Python 3.10+ executable first (missing dependencies will be installed automatically).", "Python Missing", MessageBoxIcon.Warning);
                 return;
             }
             string splitPy = Path.Combine(_repoRoot, "terminal", "tools", "qwen4_split_gguf.py");
@@ -820,7 +825,7 @@ namespace StrataLauncher
                 try
                 {
                     string depErr;
-                    if (!EnsurePythonDependenciesSync(ref py, false, out depErr))
+                    if (!EnsurePythonDependenciesSync(ref py, true, out depErr))
                     {
                         BeginInvoke(new Action(delegate
                         {
