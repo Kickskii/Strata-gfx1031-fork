@@ -61,21 +61,27 @@ static void set_env(const char* name,const char* value) {
 static void proxy_policy() {
     const char* e=std::getenv("STRATA_MTP_HEAD_PROXY");const bool had=e!=nullptr;const std::string saved=e?e:"";
     cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,0),"policy device");
-    const bool gfx1030=std::strncmp(p.gcnArchName,"gfx1030",7)==0&&(p.gcnArchName[7]=='\0'||p.gcnArchName[7]==':');
+    const bool rdna2=(std::strncmp(p.gcnArchName,"gfx1030",7)==0||std::strncmp(p.gcnArchName,"gfx1031",7)==0)&&
+                     (p.gcnArchName[7]=='\0'||p.gcnArchName[7]==':');
     set_env("STRATA_MTP_HEAD_PROXY",nullptr);
     const bool automatic=head_proxy_enabled(8,2560,0),automatic6=head_proxy_enabled(14,2560,0);
-    if(automatic!=gfx1030||automatic6!=gfx1030||head_proxy_enabled(13,2560,0)||head_proxy_enabled(8,2304,0)||head_proxy_enabled(14,2304,0))std::abort();
+    if(automatic!=rdna2||automatic6!=rdna2||head_proxy_enabled(8,2048,0)!=rdna2||head_proxy_enabled(14,2048,0)!=rdna2||
+       head_proxy_enabled(13,2560,0)||head_proxy_enabled(13,2048,0)||head_proxy_enabled(8,2304,0)||head_proxy_enabled(14,2304,0))std::abort();
     const size_t owned=head_proxy_reserve_bytes(8,2560,106299,0),borrowed=head_proxy_reserve_bytes(8,2560,106299,0,false);
-    if(owned!=(gfx1030?85176080u:0u)||borrowed!=(gfx1030?132880u:0u)||head_proxy_reserve_bytes(14,2560,106299,0)!=owned||
+    if(owned!=(rdna2?85176080u:0u)||borrowed!=(rdna2?132880u:0u)||head_proxy_reserve_bytes(14,2560,106299,0)!=owned||
        head_proxy_reserve_bytes(14,2560,106299,0,false)!=borrowed)std::abort();
+    const size_t owned2048=head_proxy_reserve_bytes(14,2048,62102,0);
+    if(owned2048!=(rdna2?39829320u:0u))std::abort();
     set_env("STRATA_MTP_HEAD_PROXY","0");
-    for(int type:{8,13,14})if(head_proxy_enabled(type,2560,0)||head_proxy_reserve_bytes(type,2560,106299,0))std::abort();
+    for(int n_in:{2560,2048})for(int type:{8,13,14})if(head_proxy_enabled(type,n_in,0)||head_proxy_reserve_bytes(type,n_in,106299,0))std::abort();
     set_env("STRATA_MTP_HEAD_PROXY","1");
     for(int type:{8,13,14})if(!head_proxy_enabled(type,2560,0)||head_proxy_reserve_bytes(type,2560,106299,0)!=85176080u)std::abort();
+    for(int type:{8,13,14})if(!head_proxy_enabled(type,2048,0)||head_proxy_reserve_bytes(type,2048,62102,0)!=39829320u)std::abort();
     if(head_proxy_enabled(23,2560,0)||head_proxy_enabled(8,2304,0))std::abort();
     set_env("STRATA_MTP_HEAD_PROXY","invalid");if(head_proxy_enabled(8,2560,0))std::abort();
     set_env("STRATA_MTP_HEAD_PROXY",had?saved.c_str():nullptr);
-    std::printf("head proxy policy: unset Q8_0=%s Q6_K=%s Q5_K=off, owned reserve=%zu shared scratch=%zu bytes; explicit0/1 PASS\n",automatic?"on":"off",automatic6?"on":"off",owned,borrowed);
+    std::printf("head proxy policy: unset Q8_0=%s Q6_K=%s Q5_K=off, owned reserve=%zu (2048: %zu) shared scratch=%zu bytes; explicit0/1 PASS\n",
+                automatic?"on":"off",automatic6?"on":"off",owned,owned2048,borrowed);
 }
 static void policy() {
     SamplerParams p; p.greedy=true;
@@ -90,8 +96,8 @@ static void policy() {
     p.logit_bias=reinterpret_cast<const float*>(uintptr_t(1));if(head_screen_keep(p,true)!=0)std::abort();
     p.logit_bias=nullptr;if(head_screen_keep(p,true,true)!=0)std::abort();
 }
-static std::vector<uint8_t> synthetic(int type,int rows,std::mt19937_64& rng) {
-    std::vector<uint8_t> w(native_mmvq_weight_bytes(type,2560,rows));
+static std::vector<uint8_t> synthetic(int type,int rows,std::mt19937_64& rng,int n_in=2560) {
+    std::vector<uint8_t> w(native_mmvq_weight_bytes(type,n_in,rows));
     for(auto& b:w)b=uint8_t(rng());
     const int block=type==8?34:type==14?210:176;
     for(size_t at=0;at<w.size();at+=block) {
@@ -161,8 +167,8 @@ static int dump_smoke(const char* path) {
     cudaGraphExecDestroy(ex);cudaGraphDestroy(g);ck(cudaStreamDestroy(s),"dump destroy");
     std::printf("head dump: exact tie picks, mapped tokens, FP32/Q8_1 bytes, graph replay, six-row cap PASS\n");return 0;
 }
-static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool real,const char* vocab,const DumpRows* inputs=nullptr) {
-    constexpr int N=2560,MT=8;
+static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool real,const char* vocab,const DumpRows* inputs=nullptr,int n_in=2560) {
+    const int N=n_in;constexpr int MT=8;
     if(!head_proxy_supported(type,N))return 77;
     cudaStream_t s;ck(cudaStreamCreate(&s),"stream");
     const size_t rb=hw.size()/rows;
@@ -187,7 +193,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
     ck(cudaMemcpy(x.p,hx.data(),hx.size()*4,cudaMemcpyHostToDevice),"upload x");
     // Separated winners inside the histogram range exercise certified proxy pruning.
     if(!real) {
-        std::array<float,N> aligned;
+        std::vector<float> aligned(N);
         iq_dequant_f32(type,static_cast<const uint8_t*>(w.p),N,x.as<float>()+7*N,s);ck(cudaStreamSynchronize(s),"aligned row");
         ck(cudaMemcpy(aligned.data(),x.as<float>()+7*N,N*4,cudaMemcpyDeviceToHost),"aligned row down");
         double norm2=0.0;for(float v:aligned)norm2+=double(v)*v;
@@ -198,7 +204,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
     std::vector<float> a(size_t(rows)*MT),b(a.size());
     long cases=0,errors=0,tail=0;
     if(head_screen_supported(type,N,rows,1)) {
-        Buffer copy(head_screen_copy_bytes(type,rows));head_screen_pack(type,w.p,rows,copy.p,s);
+        Buffer copy(head_screen_copy_bytes(type,rows,N));head_screen_pack(type,w.p,rows,copy.p,s,N);
         for(int cols=1;cols<=MT;++cols) {
             native_quantize_q8_1(x.as<float>(),xq.p,N,cols,s);
             if(!captured_q.empty())ck(cudaMemcpyAsync(xq.p,captured_q.data(),size_t(cols)*2880,cudaMemcpyHostToDevice,s),"captured verify Q8_1");
@@ -206,7 +212,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
             ck(cudaMemcpy(a.data(),ya.p,size_t(rows)*cols*4,cudaMemcpyDeviceToHost),"reference logits");
             // Replay the same graph with different K, including full exact and a return to greedy.
             ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal),"capture");
-            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s);
+            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s,N);
             cudaGraph_t g;cudaGraphExec_t ex;ck(cudaStreamEndCapture(s,&g),"end capture");ck(cudaGraphInstantiate(&ex,g,0),"instantiate");
             for(int k:{0,1,20,64,1}) {
                 ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"K");ck(cudaGraphLaunch(ex,s),"replay");ck(cudaStreamSynchronize(s),"screen");
@@ -240,17 +246,17 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
             const int off=type==8?0:208;uint16_t inf=0x7c00,nan=0x7e00;
             ck(cudaMemcpy(static_cast<char*>(w.p)+off,&inf,2,cudaMemcpyHostToDevice),"inf scale");
             if(rows>1)ck(cudaMemcpy(static_cast<char*>(w.p)+rb+off,&nan,2,cudaMemcpyHostToDevice),"nan scale");
-            head_screen_pack(type,w.p,rows,copy.p,s);int k=20;ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"K");
+            head_screen_pack(type,w.p,rows,copy.p,s,N);int k=20;ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"K");
             native_mmvq(type,w.p,xq.p,ya.as<float>(),N,rows,8,s);
-            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,8,keep.as<int32_t>(),scratch.p,s);ck(cudaStreamSynchronize(s),"nonfinite");
+            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,8,keep.as<int32_t>(),scratch.p,s,N);ck(cudaStreamSynchronize(s),"nonfinite");
             ck(cudaMemcpy(a.data(),ya.p,size_t(rows)*8*4,cudaMemcpyDeviceToHost),"nf A");ck(cudaMemcpy(b.data(),yb.p,size_t(rows)*8*4,cudaMemcpyDeviceToHost),"nf B");
             for(int j=0;j<8;++j)for(int r=0;r<std::min(rows,2);++r)
                 if(std::memcmp(&a[size_t(j)*rows+r],&b[size_t(j)*rows+r],4)){++errors;std::printf("NONFINITE MISMATCH type=%d col=%d row=%d\n",type,j,r);}
-            ck(cudaMemcpy(w.p,hw.data(),hw.size(),cudaMemcpyHostToDevice),"restore weights");head_screen_pack(type,w.p,rows,copy.p,s);
+            ck(cudaMemcpy(w.p,hw.data(),hw.size(),cudaMemcpyHostToDevice),"restore weights");head_screen_pack(type,w.p,rows,copy.p,s,N);
             // One bad activation scale invalidates the whole column's bounds, not just a shortlist.
-            ck(cudaMemcpy(static_cast<char*>(xq.p)+(7*80+3)*36,&nan,2,cudaMemcpyHostToDevice),"nan x scale");
+            ck(cudaMemcpy(static_cast<char*>(xq.p)+(7*(N/32)+3)*36,&nan,2,cudaMemcpyHostToDevice),"nan x scale");
             native_mmvq(type,w.p,xq.p,ya.as<float>(),N,rows,8,s);
-            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,8,keep.as<int32_t>(),scratch.p,s);ck(cudaStreamSynchronize(s),"bad activation column");
+            head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,8,keep.as<int32_t>(),scratch.p,s,N);ck(cudaStreamSynchronize(s),"bad activation column");
             ck(cudaMemcpy(a.data(),static_cast<float*>(ya.p)+size_t(7)*rows,rows*4,cudaMemcpyDeviceToHost),"bad x A");
             ck(cudaMemcpy(b.data(),static_cast<float*>(yb.p)+size_t(7)*rows,rows*4,cudaMemcpyDeviceToHost),"bad x B");
             if(std::memcmp(a.data(),b.data(),rows*4)){++errors;std::printf("BAD ACTIVATION MISMATCH type=%d\n",type);}
@@ -276,7 +282,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
                 }
                 for(int k:{1,20,64}) {
                     ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"replay K");
-                    head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s);ck(cudaStreamSynchronize(s),"replay screen");
+                    head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s,N);ck(cudaStreamSynchronize(s),"replay screen");
                     ck(cudaMemcpy(b.data(),yb.p,size_t(cols)*rows*4,cudaMemcpyDeviceToHost),"replay screened logits");
                     for(int j=0;j<cols;++j) {
                         const float* ar=a.data()+size_t(j)*rows;const float* br=b.data()+size_t(j)*rows;
@@ -303,7 +309,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
                 if(!captured_q.empty())ck(cudaMemcpyAsync(xq.p,captured_q.data(),size_t(cols)*2880,cudaMemcpyHostToDevice,s),"bench captured Q8_1");
                 int k=20;ck(cudaMemcpy(keep.p,&k,4,cudaMemcpyHostToDevice),"bench K");
                 auto old=[&]{if(type==14)head_wide(w.p,xq.p,ya.as<float>(),N,rows,cols,wide.p,nullptr,nullptr,s);else native_mmvq(type,w.p,xq.p,ya.as<float>(),N,rows,cols,s);};
-                auto screen=[&]{head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s);};
+                auto screen=[&]{head_screen(type,copy.p,w.p,xq.p,yb.as<float>(),rows,cols,keep.as<int32_t>(),scratch.p,s,N);};
                 const double ow=timed(s,old,flush,sink,false),nw=timed(s,screen,flush,sink,false);
                 const double oc=timed(s,old,flush,sink,true),nc=timed(s,screen,flush,sink,true);
                 ck(cudaMemcpy(a.data(),ya.p,size_t(cols)*rows*4,cudaMemcpyDeviceToHost),"bench exact logits");
@@ -328,8 +334,8 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
     std::vector<uint8_t> sub(map.size()*rb);
     for(size_t i=0;i<map.size();++i){if(map[i]<0||map[i]>=rows)return 1;std::memcpy(sub.data()+i*rb,hw.data()+size_t(map[i])*rb,rb);}
     const int nr=int(map.size());
-    Buffer dw(sub.size()),proxy(head_proxy_bytes(nr)),ps(head_proxy_scratch_bytes(nr)),pr(4);
-    ck(cudaMemcpy(dw.p,sub.data(),sub.size(),cudaMemcpyHostToDevice),"draft rows");head_proxy_pack(type,dw.p,nr,proxy.p,s);
+    Buffer dw(sub.size()),proxy(head_proxy_bytes(nr,N)),ps(head_proxy_scratch_bytes(nr)),pr(4);
+    ck(cudaMemcpy(dw.p,sub.data(),sub.size(),cudaMemcpyHostToDevice),"draft rows");head_proxy_pack(type,dw.p,nr,proxy.p,s,N);
     int changed=0;
     for(int trial=0;trial<12;++trial) {
         const InputRow* captured=nullptr;
@@ -342,7 +348,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
         ck(cudaMemcpy(x.p,hx.data(),N*4,cudaMemcpyHostToDevice),"draft x");native_quantize_q8_1(x.as<float>(),xq.p,N,1,s);
         if(captured)ck(cudaMemcpyAsync(xq.p,captured->q.data(),2880,cudaMemcpyHostToDevice,s),"captured draft Q8_1");
         native_mmvq(type,dw.p,xq.p,ya.as<float>(),N,nr,1,s);
-        head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s);ck(cudaStreamSynchronize(s),"draft proxy");
+        head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s,N);ck(cudaStreamSynchronize(s),"draft proxy");
         ck(cudaMemcpy(a.data(),ya.p,nr*4,cudaMemcpyDeviceToHost),"draft A");ck(cudaMemcpy(b.data(),yb.p,nr*4,cudaMemcpyDeviceToHost),"draft B");
         int pick;float p;ck(cudaMemcpy(&pick,ob.p,4,cudaMemcpyDeviceToHost),"pick");ck(cudaMemcpy(&p,pr.p,4,cudaMemcpyDeviceToHost),"probability");
         const int exact=top(a.data(),nr,1)[0];changed+=pick!=exact;
@@ -350,7 +356,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
             ++errors;std::printf("CAPTURE DRAFT PICK MISMATCH position=%d saved=%d replay=%d\n",captured->header.position,captured->header.token,map[exact]);
         }
         if(pick<0||pick>=nr||!std::isfinite(p)||p<=0||p>1||std::memcmp(&a[pick],&b[pick],4)){++errors;std::printf("PROXY MISMATCH type=%d trial=%d pick=%d exact=%d p=%g\n",type,trial,pick,exact,p);}
-        head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,oa.as<int32_t>(),pr.as<float>(),s);ck(cudaStreamSynchronize(s),"draft repeat");
+        head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,oa.as<int32_t>(),pr.as<float>(),s,N);ck(cudaStreamSynchronize(s),"draft repeat");
         int repeat;float rp;ck(cudaMemcpy(&repeat,oa.p,4,cudaMemcpyDeviceToHost),"repeat pick");ck(cudaMemcpy(&rp,pr.p,4,cudaMemcpyDeviceToHost),"repeat p");
         if(repeat!=pick||std::memcmp(&p,&rp,4)){++errors;std::printf("PROXY NONDETERMINISTIC type=%d trial=%d\n",type,trial);}
     }
@@ -362,7 +368,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
                 throw std::runtime_error("captured draft metadata mismatch");
             ck(cudaMemcpyAsync(xq.p,r.q.data(),2880,cudaMemcpyHostToDevice,s),"replay draft Q8_1");
             native_mmvq(type,dw.p,xq.p,ya.as<float>(),N,nr,1,s);
-            head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s);ck(cudaStreamSynchronize(s),"replay draft");
+            head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s,N);ck(cudaStreamSynchronize(s),"replay draft");
             ck(cudaMemcpy(a.data(),ya.p,nr*4,cudaMemcpyDeviceToHost),"replay draft exact");
             ck(cudaMemcpy(b.data(),yb.p,nr*4,cudaMemcpyDeviceToHost),"replay draft approximate");
             int pick;float p;ck(cudaMemcpy(&pick,ob.p,4,cudaMemcpyDeviceToHost),"replay draft pick");ck(cudaMemcpy(&p,pr.p,4,cudaMemcpyDeviceToHost),"replay draft probability");
@@ -378,7 +384,7 @@ static int exercise(int type,std::vector<uint8_t> hw,int rows,bool bench,bool re
     if(bench) {
         Buffer flush(384ull<<20),sink(4);ck(cudaMemset(flush.p,1,384ull<<20),"flush init");ck(cudaMemset(sink.p,0,4),"sink");
         auto old=[&]{native_mmvq(type,dw.p,xq.p,ya.as<float>(),N,nr,1,s);row_top_prob(ya.as<float>(),1,nr,oa.as<int>(),pr.as<float>(),s);};
-        auto now=[&]{head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s);};
+        auto now=[&]{head_proxy_pick(type,proxy.p,dw.p,xq.p,nr,yb.as<float>(),ps.p,ob.as<int32_t>(),pr.as<float>(),s,N);};
         std::printf("DRAFT type=%d rows=%d old_warm=%.1f proxy_warm=%.1f old_cold=%.1f proxy_cold=%.1f us\n",type,nr,
             timed(s,old,flush,sink,false),timed(s,now,flush,sink,false),timed(s,old,flush,sink,true),timed(s,now,flush,sink,true));
     }
@@ -404,15 +410,15 @@ int main(int argc,char** argv) {
     DumpRows inputs;if(input_path)inputs=read_inputs(input_path,input_limit);
     if(gguf) {
         strata::GgufFile f(gguf);const auto* t=f.find("output.weight");
-        if(!t||t->shape.size()!=2||t->shape[0]!=2560||t->shape[1]>1048576) {std::fprintf(stderr,"not a supported output.weight shard\n");return 1;}
+        if(!t||t->shape.size()!=2||(t->shape[0]!=2560&&t->shape[0]!=2048)||t->shape[1]>1048576) {std::fprintf(stderr,"not a supported output.weight shard\n");return 1;}
         rows=int(t->shape[1]);const auto n=strata::tensor_payload_bytes(*t);
         if(t->offset>f.file_size()-f.data_start()||n>f.file_size()-f.data_start()-t->offset)return 1;
         std::printf("head-only GGUF %s: type=%u shape=%llu x %llu bytes=%llu\n",gguf,t->type,(unsigned long long)t->shape[1],(unsigned long long)t->shape[0],(unsigned long long)n);
-        return exercise(int(t->type),std::vector<uint8_t>(f.tensor_data(*t),f.tensor_data(*t)+n),rows,bench,true,vocab,input_path?&inputs:nullptr);
+        return exercise(int(t->type),std::vector<uint8_t>(f.tensor_data(*t),f.tensor_data(*t)+n),rows,bench,true,vocab,input_path?&inputs:nullptr,int(t->shape[0]));
     }
     std::mt19937_64 rng(3327);int result=0;
-    for(int type:{8,14,13})for(int n:{1,3,577,rows}) {
-        result|=exercise(type,synthetic(type,n,rng),n,bench&&n==rows,false,nullptr);
+    for(int n_in:{2560,2048})for(int type:{8,14,13})for(int n:{1,3,577,rows}) {
+        result|=exercise(type,synthetic(type,n,rng,n_in),n,bench&&n==rows,false,nullptr,nullptr,n_in);
     }
     return result;
 }

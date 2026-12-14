@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 180 folders and 6 loose files, 3839 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 180 folders and 6 loose files, 3840 files in all.
 
 
 ## 2026-09
@@ -205,7 +205,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-12-04-community-rtx-3090-qwen4-35b-a3b](2026-12-04-community-rtx-3090-qwen4-35b-a3b/) | Community benchmark on NVIDIA GeForce RTX 3090 | 2 |
 | [2026-12-04-community-rtx-3090-qwen4-35b-a3b-ud-q4-k-xl](2026-12-04-community-rtx-3090-qwen4-35b-a3b-ud-q4-k-xl/) | Community benchmark on NVIDIA GeForce RTX 3090 | 2 |
 | [2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs](2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs/) | Community benchmark on NVIDIA GeForce RTX 4090 | 2 |
-| [2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco](2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/) | Windows 11 RX 6800M (gfx1031) Benchmark: Upstream Strata main vs Strata-gfx1031-fork | 13 |
+| [2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco](2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/) | Windows 11 RX 6800M (gfx1031) Benchmark: Upstream Strata main vs Strata-gfx1031-fork | 14 |
 
 ## Loose files
 

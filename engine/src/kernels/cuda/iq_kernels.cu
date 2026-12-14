@@ -3324,7 +3324,9 @@ __device__ __forceinline__ void ed_down16_rows(const uint8_t* const* wr, const i
 }
 
 template<int TD, int R>
-#if defined(__HIPCC__)
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+__global__ void __launch_bounds__(256, 3) expdec_down16_kernel(
+#elif defined(__HIPCC__)
 __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB * 2) expdec_down16_kernel(
 #else
 __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB) expdec_down16_kernel(
@@ -3351,6 +3353,37 @@ __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB) expdec_down16_kernel(
             if (g > (int) blockIdx.y || e > e0) iq_sync_lds();
             for (int c = 0; c < n; ++c) ed_stage_entry<16, true>(s_u, s_ds, c, hq + (size_t) (e + c) * 16, tid);
             iq_sync_lds();
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__))
+            if constexpr (TD != 12) {
+                using F = Fmt<TD>;
+                using S = Split<TD>;
+                const int kbx = t / F::ipb, iqs = F::step * (t % F::ipb);
+                for (int p = 0; p * RPP < rb; ++p) {
+                    const int row0 = row_base + p * RPP + sw * R;
+                    if (row0 >= nrow) break;
+                    for (int r = 0; r < R; ++r) {
+                        const int row = row0 + r;
+                        if (row >= nrow) break;
+                        const uint8_t* __restrict__ wr = blob + (size_t) row * L.d_row;
+                        const typename S::W w = S::template load<true>(wr, kbx, iqs, s_grid_buf);
+                        if (n == 1) {
+                            int u[8];
+                            ed_load_u<16>(s_u, 0, t, u);
+                            const float val = s26ts::tplain<8>(__fadd_rn(S::apply_u(w, u, s_ds[t]), 0.0f));
+                            if (t == 0) out[(size_t) ent_dst[e] * L.n_embd + row] = val;
+                        } else {
+                            for (int c = 0; c < n; ++c) {
+                                int u[8];
+                                ed_load_u<16>(s_u, c, t, u);
+                                const float val = s26ts::tplain<8>(__fadd_rn(S::apply_u(w, u, s_ds[c * 16 + t]), 0.0f));
+                                if (t == 0) out[(size_t) ent_dst[e + c] * L.n_embd + row] = val;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+#endif
             for (int p = 0; p * RPP < rb; ++p) {
                 const int row0 = row_base + p * RPP + sw * R;
                 if (row0 >= nrow) break;

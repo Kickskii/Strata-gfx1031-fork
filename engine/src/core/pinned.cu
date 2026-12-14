@@ -301,9 +301,13 @@ void* reserve(uint64_t bytes, PageBacking& got, std::string& note, const std::st
         }
         // 1450 (ERROR_NO_SYSTEM_RESOURCES) is the large-page pool saying no, 87 is a size that is not a
         // multiple of the minimum, 1314 is the privilege: without the byte count the three read as one bug.
+        const DWORD vp_err = GetLastError();
         note = "large pages refused for " + std::to_string((unsigned long long) lbytes) + " B (GetLargePageMinimum=" +
                std::to_string((unsigned long long) large) + ", VirtualAlloc error " +
-               std::to_string((unsigned long long) GetLastError()) + "); using 4 KB pages";
+               std::to_string((unsigned long long) vp_err) + "); using 4 KB pages";
+        if (vp_err == ERROR_PRIVILEGE_NOT_HELD) {
+            note += " (grant SeLockMemoryPrivilege via bin\\enable_large_pages.bat or StrataLauncher and sign out/in)";
+        }
     } else if (numa_arena) {
         note = "large pages skipped (STRATA_NUMA_ARENA=1); using 4 KB pages";
     } else if (std::getenv("STRATA_NO_LARGEPAGES") != nullptr) {

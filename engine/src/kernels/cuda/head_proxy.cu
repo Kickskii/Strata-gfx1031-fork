@@ -39,26 +39,27 @@ __device__ half fit(const float* w, float& step) {
     return hs;
 }
 
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 __global__ void proxy_pack_kernel(const void* weights,int rows,uint2* codes,half* scales) {
+    constexpr int G_CNT = NIN / 32, SB = NIN / 256;
     const int i=int(blockIdx.x)*int(blockDim.x)+int(threadIdx.x);
     const int cap=((rows+31)/32)*32;
-    if (i>=cap*80) return;
-    const int row=i/80,g=i%80;
-    const size_t at=(size_t(row/32)*80+g)*32+row%32;
+    if (i>=cap*G_CNT) return;
+    const int row=i/G_CNT,g=i%G_CNT;
+    const size_t at=(size_t(row/32)*G_CNT+g)*32+row%32;
     if (row>=rows) { codes[at]=make_uint2(0,0); scales[at]=__float2half(0); return; }
     float w[32];
 #pragma unroll
     for (int l=0;l<32;++l) {
         if constexpr (TYPE==8) {
-            const Q80& b=static_cast<const Q80*>(weights)[size_t(row)*80+g];
+            const Q80& b=static_cast<const Q80*>(weights)[size_t(row)*G_CNT+g];
             w[l]=__half2float(b.d)*float(b.qs[l]);
         } else if constexpr (TYPE==14) {
-            const Q6& b=static_cast<const Q6*>(weights)[size_t(row)*10+g/8];
+            const Q6& b=static_cast<const Q6*>(weights)[size_t(row)*SB+g/8];
             const int k=(g%8)*32+l;
             w[l]=__half2float(b.d)*float(q6scale(b,k))*float(q6code(b,k)-32);
         } else {
-            const Q5& b=static_cast<const Q5*>(weights)[size_t(row)*10+g/8];
+            const Q5& b=static_cast<const Q5*>(weights)[size_t(row)*SB+g/8];
             const int gg=g%8; int sc,mn; q5scale(b,gg,sc,mn);
             const int low=(b.qs[(gg/2)*32+l]>>(4*(gg&1)))&15;
             const int high=(b.qh[l]>>gg)&1;
@@ -92,19 +93,21 @@ __device__ __forceinline__ float proxy_dot(uint2 v,half scale,const X81& a) {
     return __half2float(scale)*(__low2float(a.ds)*float(dot)-1.5f*(__low2float(a.ds)*float(sx)));
 }
 
+template<int NIN = 2560>
 __launch_bounds__(128)
 __global__ void score_kernel(const uint2* codes,const half* scales,const X81* x,int rows,
                               float* logits,float2* cand,float2* part) {
-    __shared__ X81 ax[80];
+    constexpr int G_CNT = NIN / 32, WGROUPS = G_CNT / 4;
+    __shared__ X81 ax[G_CNT];
     __shared__ float red[4][32];
     const int tid=int(threadIdx.x),wave=tid>>5,lane=tid&31,tile=int(blockIdx.x),row=tile*32+lane;
-    for (int i=tid;i<80*9;i+=128) reinterpret_cast<int*>(ax)[i]=reinterpret_cast<const int*>(x)[i];
+    for (int i=tid;i<G_CNT*9;i+=128) reinterpret_cast<int*>(ax)[i]=reinterpret_cast<const int*>(x)[i];
     __syncthreads();
     float acc=0.0f;
 #pragma unroll
-    for (int t=0;t<20;++t) {
-        const int g=20*wave+t;
-        const size_t at=(size_t(tile)*80+g)*32+lane;
+    for (int t=0;t<WGROUPS;++t) {
+        const int g=WGROUPS*wave+t;
+        const size_t at=(size_t(tile)*G_CNT+g)*32+lane;
         acc+=proxy_dot(codes[at],scales[at],ax[g]);
     }
     red[wave][lane]=acc;
@@ -136,18 +139,19 @@ __device__ unsigned long long key(float2 c) {
 }
 struct Final { unsigned hist[256]; unsigned long long want; int need,count,list[kCap]; float approx[kCap],exact[kCap],max[8]; };
 
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 __launch_bounds__(256)
 __global__ void final_kernel(const void* weights,const X81* x,int nt,int rows,float* logits,
                               const float2* cand,const float2* part,int32_t* pick,float* probability) {
-    __shared__ X81 ax[80]; __shared__ Final f;
+    constexpr int G_CNT = NIN / 32;
+    __shared__ X81 ax[G_CNT]; __shared__ Final f;
     const int tid=int(threadIdx.x),wave=tid>>5,lane=tid&31,nc=nt*kPer;
     float m=ninf();
     for (int i=tid;i<nc;i+=256) m=fmaxf(m,cand[i].x);
     for (int o=16;o;o>>=1) m=fmaxf(m,__shfl_xor_sync(0xffffffffu,m,o));
     if (!lane) f.max[wave]=m;
     if (!tid) { f.want=0; f.need=kCap; f.count=0; }
-    for (int i=tid;i<80*9;i+=256) reinterpret_cast<int*>(ax)[i]=reinterpret_cast<const int*>(x)[i];
+    for (int i=tid;i<G_CNT*9;i+=256) reinterpret_cast<int*>(ax)[i]=reinterpret_cast<const int*>(x)[i];
     __syncthreads();
     m=f.max[0]; for (int i=1;i<8;++i) m=fmaxf(m,f.max[i]);
     if (m==ninf()) { if (!tid) { *pick=0; *probability=1.0f; } return; }
@@ -188,7 +192,7 @@ __global__ void final_kernel(const void* weights,const X81* x,int nt,int rows,fl
     if (tid<n) { f.list[rank]=row; f.approx[rank]=approx; }
     __syncthreads();
     for (int i=wave;i<n;i+=8) {
-        float v[1]; exact_row<TYPE,1>(weights,ax,f.list[i],lane,v);
+        float v[1]; exact_row<TYPE,1,NIN>(weights,ax,f.list[i],lane,v);
         if (!lane) { f.exact[i]=v[0]; logits[f.list[i]]=v[0]; }
     }
     __syncthreads();
@@ -206,23 +210,26 @@ __global__ void final_kernel(const void* weights,const X81* x,int nt,int rows,fl
     sum=sum32(sum);
     if (!lane) { *pick=bi<rows?bi:0; *probability=finite(sum)&&sum>1.0f?1.0f/sum:1.0f; }
 }
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 void launch_proxy(const void* proxy,const void* w,const void* x,int rows,float* y,void* scratch,int32_t* pick,float* p,cudaStream_t s) {
-    const int nt=tiles(rows); const size_t groups=size_t(nt)*32*80;
+    constexpr int G_CNT = NIN / 32;
+    const int nt=tiles(rows); const size_t groups=size_t(nt)*32*G_CNT;
     const auto* codes=static_cast<const uint2*>(proxy); const auto* scales=reinterpret_cast<const half*>(codes+groups);
     auto* cand=static_cast<float2*>(scratch); float2* part=cand+nt*kPer;
-    score_kernel<<<nt,128,0,s>>>(codes,scales,static_cast<const X81*>(x),rows,y,cand,part);
-    final_kernel<TYPE><<<1,256,0,s>>>(w,static_cast<const X81*>(x),nt,rows,y,cand,part,pick,p);
+    score_kernel<NIN><<<nt,128,0,s>>>(codes,scales,static_cast<const X81*>(x),rows,y,cand,part);
+    final_kernel<TYPE,NIN><<<1,256,0,s>>>(w,static_cast<const X81*>(x),nt,rows,y,cand,part,pick,p);
 }
+template<int NIN = 2560>
 __launch_bounds__(128)
 __global__ void norm_kernel(const Q6* weights,const uint2* codes,const half* scales,float2* norms,int rows) {
+    constexpr int G_CNT = NIN / 32, SB = NIN / 256;
     const int row=int(blockIdx.x),g=int(threadIdx.x);
     if (row>=rows) return;
     float re=0.0f,ww=0.0f,pp=0.0f;
-    if (g<80) {
-        const size_t at=(size_t(row/32)*80+g)*32+row%32;
+    if (g<G_CNT) {
+        const size_t at=(size_t(row/32)*G_CNT+g)*32+row%32;
         const uint2 v=codes[at]; const float scale=__half2float(scales[at]);
-        const Q6& b=weights[size_t(row)*10+g/8];
+        const Q6& b=weights[size_t(row)*SB+g/8];
 #pragma unroll
         for (int l=0;l<32;++l) {
             const int k=(g%8)*32+l;
@@ -241,24 +248,25 @@ __global__ void norm_kernel(const Q6* weights,const uint2* codes,const half* sca
     if (!g) norms[row]=make_float2(sqrtf(part[0].x)*1.001f,(sqrtf(part[0].y)+sqrtf(part[0].z))*1.001f);
 }
 
-template<int NC>
+template<int NC, int NIN = 2560>
 __launch_bounds__(128)
 __global__ void bound_screen_kernel(const uint2* codes,const half* scales,const float2* norms,
                                      const X81* x,int rows,float* logits,float* lower,const int32_t* keep) {
     if (*keep<=0 || *keep>64) return;
-    __shared__ X81 ax[NC][80];
-    __shared__ float xx[NC][80],xn[NC],red[4][NC][32];
+    constexpr int G_CNT = NIN / 32, WGROUPS = G_CNT / 4;
+    __shared__ X81 ax[NC][G_CNT];
+    __shared__ float xx[NC][G_CNT],xn[NC],red[4][NC][32];
     __shared__ float maxima[NC][32];
     const int tid=int(threadIdx.x),wave=tid>>5,lane=tid&31;
-    for (int i=tid;i<NC*80;i+=128) {
-        const X81 a=x[i];ax[i/80][i%80]=a;
+    for (int i=tid;i<NC*G_CNT;i+=128) {
+        const X81 a=x[i];ax[i/G_CNT][i%G_CNT]=a;
         int sq=0;
 #pragma unroll
         for (int k=0;k<8;++k) { const int q=word(a.qs+4*k);sq=STRATA_DP4A(q,q,sq); }
-        const float d=__low2float(a.ds);xx[i/80][i%80]=d*d*float(sq);
+        const float d=__low2float(a.ds);xx[i/G_CNT][i%G_CNT]=d*d*float(sq);
     }
     __syncthreads();
-    if (tid<NC) {float v=0.0f;for(int g=0;g<80;++g)v+=xx[tid][g];xn[tid]=sqrtf(v)*1.001f;}
+    if (tid<NC) {float v=0.0f;for(int g=0;g<G_CNT;++g)v+=xx[tid][g];xn[tid]=sqrtf(v)*1.001f;}
     __syncthreads();
     float best[NC];
 #pragma unroll
@@ -268,8 +276,8 @@ __global__ void bound_screen_kernel(const uint2* codes,const half* scales,const 
         float c[NC]={};
         // A lane owns a row; four waves divide its groups. Never unroll the whole head into registers.
 #pragma unroll 1
-        for (int t=0;t<20;++t) {
-            const int g=20*wave+t;const size_t at=(size_t(tile)*80+g)*32+lane;
+        for (int t=0;t<WGROUPS;++t) {
+            const int g=WGROUPS*wave+t;const size_t at=(size_t(tile)*G_CNT+g)*32+lane;
             const uint2 v=codes[at];const half d=scales[at];
 #pragma unroll
             for (int j=0;j<NC;++j)c[j]+=proxy_dot(v,d,ax[j][g]);
@@ -314,65 +322,78 @@ bool head_proxy_enabled(int type,int n_in,int device) {
     if(device<0&&cudaGetDevice(&device)!=cudaSuccess){(void)cudaGetLastError();return false;}
     cudaDeviceProp p{};
     if(cudaGetDeviceProperties(&p,device)!=cudaSuccess){(void)cudaGetLastError();return false;}
-    return std::strncmp(p.gcnArchName,"gfx1030",7)==0&&(p.gcnArchName[7]=='\0'||p.gcnArchName[7]==':');
+    return (std::strncmp(p.gcnArchName,"gfx1030",7)==0||std::strncmp(p.gcnArchName,"gfx1031",7)==0) &&
+           (p.gcnArchName[7]=='\0'||p.gcnArchName[7]==':');
 #else
     (void)device;return false;
 #endif
 }
 std::size_t head_proxy_reserve_bytes(int type,int n_in,int rows,int device,bool owns_proxy) {
     if(rows<=0||rows>1048576||!head_proxy_enabled(type,n_in,device))return 0;
-    return (owns_proxy?head_proxy_bytes(rows):0)+head_proxy_scratch_bytes(rows);
+    return (owns_proxy?head_proxy_bytes(rows,n_in):0)+head_proxy_scratch_bytes(rows);
 }
 bool head_proxy_supported(int type,int n_in) {
 #if defined(__HIPCC__)
-    return (type==8||type==13||type==14)&&n_in==2560;
+    return (type==8||type==13||type==14)&&(n_in==2048||n_in==2560);
 #else
     (void)type; (void)n_in; return false;
 #endif
 }
-std::size_t head_proxy_bytes(int rows) { return rows>0?size_t(tiles(rows))*32*80*10:0; }
+std::size_t head_proxy_bytes(int rows,int n_in) { return rows>0&&(n_in==2048||n_in==2560)?size_t(tiles(rows))*32*size_t(n_in/32)*10:0; }
 std::size_t head_proxy_scratch_bytes(int rows) { return rows>0?size_t(tiles(rows))*5*8:0; }
-void head_proxy_pack(int type,const void* weights,int rows,void* proxy,void* stream) {
-    if (!head_proxy_supported(type,2560)||rows<=0||rows>1048576||!weights||!proxy) throw std::invalid_argument("head proxy pack: unsupported head");
+void head_proxy_pack(int type,const void* weights,int rows,void* proxy,void* stream,int n_in) {
+    if (!head_proxy_supported(type,n_in)||rows<=0||rows>1048576||!weights||!proxy) throw std::invalid_argument("head proxy pack: unsupported head");
 #if defined(__HIPCC__)
-    const size_t groups=size_t(tiles(rows))*32*80; auto* q=static_cast<uint2*>(proxy); auto* sc=reinterpret_cast<half*>(q+groups);
+    const size_t groups=size_t(tiles(rows))*32*size_t(n_in/32); auto* q=static_cast<uint2*>(proxy); auto* sc=reinterpret_cast<half*>(q+groups);
     const auto s=static_cast<cudaStream_t>(stream);
-#define PACK(T) proxy_pack_kernel<T><<<(groups+127)/128,128,0,s>>>(weights,rows,q,sc)
-    if (type==8) { PACK(8); } else if (type==14) { PACK(14); } else { PACK(13); }
+#define PACK(T,N) proxy_pack_kernel<T,N><<<(groups+127)/128,128,0,s>>>(weights,rows,q,sc)
+    if (n_in==2048) {
+        if (type==8) { PACK(8,2048); } else if (type==14) { PACK(14,2048); } else { PACK(13,2048); }
+    } else {
+        if (type==8) { PACK(8,2560); } else if (type==14) { PACK(14,2560); } else { PACK(13,2560); }
+    }
 #undef PACK
     check_proxy();
 #endif
 }
-void head_proxy_pick(int type,const void* proxy,const void* w,const void* x,int rows,float* y,void* scratch,int32_t* pick,float* p,void* stream) {
-    if (!head_proxy_supported(type,2560)||rows<=0||rows>1048576||!proxy||!w||!x||!y||!scratch||!pick||!p) throw std::invalid_argument("head proxy: unsupported head");
+void head_proxy_pick(int type,const void* proxy,const void* w,const void* x,int rows,float* y,void* scratch,int32_t* pick,float* p,void* stream,int n_in) {
+    if (!head_proxy_supported(type,n_in)||rows<=0||rows>1048576||!proxy||!w||!x||!y||!scratch||!pick||!p) throw std::invalid_argument("head proxy: unsupported head");
 #if defined(__HIPCC__)
     const auto s=static_cast<cudaStream_t>(stream);
-    if (type==8) launch_proxy<8>(proxy,w,x,rows,y,scratch,pick,p,s);
-    else if (type==14) launch_proxy<14>(proxy,w,x,rows,y,scratch,pick,p,s);
-    else launch_proxy<13>(proxy,w,x,rows,y,scratch,pick,p,s);
+    if (n_in==2048) {
+        if (type==8) launch_proxy<8,2048>(proxy,w,x,rows,y,scratch,pick,p,s);
+        else if (type==14) launch_proxy<14,2048>(proxy,w,x,rows,y,scratch,pick,p,s);
+        else launch_proxy<13,2048>(proxy,w,x,rows,y,scratch,pick,p,s);
+    } else {
+        if (type==8) launch_proxy<8,2560>(proxy,w,x,rows,y,scratch,pick,p,s);
+        else if (type==14) launch_proxy<14,2560>(proxy,w,x,rows,y,scratch,pick,p,s);
+        else launch_proxy<13,2560>(proxy,w,x,rows,y,scratch,pick,p,s);
+    }
     check_proxy();
 #endif
 }
-std::size_t head_proxy_bound_bytes(int rows) { return head_proxy_bytes(rows)+(rows>0?size_t(rows)*8:0); }
-void head_proxy_bound_pack(const void* weights,int rows,void* proxy,void* stream) {
-    head_proxy_pack(14,weights,rows,proxy,stream);
+std::size_t head_proxy_bound_bytes(int rows,int n_in) { return head_proxy_bytes(rows,n_in)+(rows>0?size_t(rows)*8:0); }
+void head_proxy_bound_pack(const void* weights,int rows,void* proxy,void* stream,int n_in) {
+    head_proxy_pack(14,weights,rows,proxy,stream,n_in);
 #if defined(__HIPCC__)
-    const size_t groups=size_t(tiles(rows))*32*80;
+    const size_t groups=size_t(tiles(rows))*32*size_t(n_in/32);
     auto* q=static_cast<uint2*>(proxy);const auto* sc=reinterpret_cast<const half*>(q+groups);
-    auto* norms=reinterpret_cast<float2*>(static_cast<char*>(proxy)+head_proxy_bytes(rows));
-    norm_kernel<<<rows,128,0,static_cast<cudaStream_t>(stream)>>>(static_cast<const Q6*>(weights),q,sc,norms,rows);
+    auto* norms=reinterpret_cast<float2*>(static_cast<char*>(proxy)+head_proxy_bytes(rows,n_in));
+    if (n_in==2048) norm_kernel<2048><<<rows,128,0,static_cast<cudaStream_t>(stream)>>>(static_cast<const Q6*>(weights),q,sc,norms,rows);
+    else norm_kernel<2560><<<rows,128,0,static_cast<cudaStream_t>(stream)>>>(static_cast<const Q6*>(weights),q,sc,norms,rows);
     check_proxy();
 #endif
 }
-void head_proxy_screen(const void* proxy,const void* x,float* y,float* lower,int rows,int cols,const int32_t* keep,void* stream) {
-    if(!proxy||!x||!y||!lower||!keep||rows<=0||cols<1||cols>8)throw std::invalid_argument("head proxy screen: invalid buffers/shape");
+void head_proxy_screen(const void* proxy,const void* x,float* y,float* lower,int rows,int cols,const int32_t* keep,void* stream,int n_in) {
+    if(!proxy||!x||!y||!lower||!keep||rows<=0||cols<1||cols>8||(n_in!=2048&&n_in!=2560))throw std::invalid_argument("head proxy screen: invalid buffers/shape");
 #if defined(__HIPCC__)
-    const size_t groups=size_t(tiles(rows))*32*80;
+    const size_t groups=size_t(tiles(rows))*32*size_t(n_in/32);
     const auto* q=static_cast<const uint2*>(proxy);const auto* sc=reinterpret_cast<const half*>(q+groups);
-    const auto* norms=reinterpret_cast<const float2*>(static_cast<const char*>(proxy)+head_proxy_bytes(rows));
+    const auto* norms=reinterpret_cast<const float2*>(static_cast<const char*>(proxy)+head_proxy_bytes(rows,n_in));
     const auto s=static_cast<cudaStream_t>(stream);
-#define BS(N) case N: bound_screen_kernel<N><<<kHeadScreenGrid,128,0,s>>>(q,sc,norms,static_cast<const X81*>(x),rows,y,lower,keep);break
-    switch(cols){BS(1);BS(2);BS(3);BS(4);BS(5);BS(6);BS(7);BS(8);}
+#define BS(N,NI) case N: bound_screen_kernel<N,NI><<<kHeadScreenGrid,128,0,s>>>(q,sc,norms,static_cast<const X81*>(x),rows,y,lower,keep);break
+    if (n_in==2048) { switch(cols){BS(1,2048);BS(2,2048);BS(3,2048);BS(4,2048);BS(5,2048);BS(6,2048);BS(7,2048);BS(8,2048);} }
+    else { switch(cols){BS(1,2560);BS(2,2560);BS(3,2560);BS(4,2560);BS(5,2560);BS(6,2560);BS(7,2560);BS(8,2560);} }
 #undef BS
     check_proxy();
 #endif

@@ -12,7 +12,10 @@ namespace strata::kernels {
 namespace {
 constexpr int kGrid = kHeadScreenGrid, kHist = 1024, kSlice = 128;
 struct Scratch { float lower[8][kGrid], threshold[8]; };
-int rowbytes(int type) { return type == 8 ? 2080 : 1792; }
+int rowbytes(int type, int n_in) {
+    const int g = n_in / 32, sb = n_in / 256;
+    return type == 8 ? g * 26 : ((g * 22 + sb * 2 + 63) / 64) * 64;
+}
 bool env_on(const char* name) { const char* e = std::getenv(name); return e && e[0] == '1' && !e[1]; }
 bool fitted_q6() { const char* e = std::getenv("STRATA_HEAD_Q6_BITS"); return e && e[0] == '2' && !e[1]; }
 #if defined(__HIPCC__)
@@ -20,32 +23,35 @@ using namespace hdetail;
 
 // Q8: Basalt's scale/nibble/top planes, without the low plane (exact rows stay in GGUF).
 // Q6: per group, 16 nibble bytes + 4 top-bit bytes; then signed scales and block d's.
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 __global__ void pack_kernel(const void* weights, uint8_t* copy, int rows) {
+    constexpr int G_CNT = NIN / 32, SB = NIN / 256;
+    constexpr int RB = TYPE == 8 ? G_CNT * 26 : ((G_CNT * 22 + SB * 2 + 63) / 64) * 64;
+    constexpr int SC_OFF = G_CNT * 20, D_OFF = G_CNT * 22, Q8_NIB = G_CNT * 2, Q8_TOP = G_CNT * 18;
     const int i = int(blockIdx.x) * int(blockDim.x) + int(threadIdx.x);
-    if (i >= rows * 80) return;
-    const int r = i / 80, g = i % 80;
-    uint8_t* dst = copy + size_t(r) * (TYPE == 8 ? 2080 : 1792);
+    if (i >= rows * G_CNT) return;
+    const int r = i / G_CNT, g = i % G_CNT;
+    uint8_t* dst = copy + size_t(r) * RB;
     uint8_t h[32];
     if constexpr (TYPE == 8) {
-        const Q80& b = static_cast<const Q80*>(weights)[size_t(r) * 80 + g];
+        const Q80& b = static_cast<const Q80*>(weights)[size_t(r) * G_CNT + g];
         reinterpret_cast<half*>(dst)[g] = b.d;
 #pragma unroll
         for (int l = 0; l < 32; ++l) h[l] = (uint8_t(b.qs[l]) ^ 128) >> 2;
     } else {
-        const Q6& b = static_cast<const Q6*>(weights)[size_t(r) * 10 + g / 8];
+        const Q6& b = static_cast<const Q6*>(weights)[size_t(r) * SB + g / 8];
 #pragma unroll
         for (int l = 0; l < 32; ++l) h[l] = q6code(b, (g % 8) * 32 + l) >> 1;
-        reinterpret_cast<int8_t*>(dst + 1600)[2*g] = q6scale(b, (g % 8) * 32);
-        reinterpret_cast<int8_t*>(dst + 1600)[2*g+1] = q6scale(b, (g % 8) * 32 + 16);
-        if (g % 8 == 0) reinterpret_cast<half*>(dst + 1760)[g / 8] = b.d;
+        reinterpret_cast<int8_t*>(dst + SC_OFF)[2*g] = q6scale(b, (g % 8) * 32);
+        reinterpret_cast<int8_t*>(dst + SC_OFF)[2*g+1] = q6scale(b, (g % 8) * 32 + 16);
+        if (g % 8 == 0) reinterpret_cast<half*>(dst + D_OFF)[g / 8] = b.d;
     }
 #pragma unroll
     for (int p = 0; p < 4; ++p) {
         uint32_t n = 0;
 #pragma unroll
         for (int j = 0; j < 4; ++j) n |= uint32_t((h[8*p+j] & 15) | ((h[8*p+4+j] & 15) << 4)) << (8*j);
-        reinterpret_cast<uint32_t*>(dst + (TYPE == 8 ? 160 + g*16 : g*20))[p] = n;
+        reinterpret_cast<uint32_t*>(dst + (TYPE == 8 ? Q8_NIB + g*16 : g*20))[p] = n;
     }
     if constexpr (TYPE == 8) {
 #pragma unroll
@@ -55,7 +61,7 @@ __global__ void pack_kernel(const void* weights, uint8_t* copy, int rows) {
             for (int j = 0; j < 4; ++j)
 #pragma unroll
                 for (int q = 0; q < 4; ++q) t |= uint32_t(h[16*p+4*q+j] >> 4) << (8*j+2*q);
-            reinterpret_cast<uint32_t*>(dst + 1440 + g*8)[p] = t;
+            reinterpret_cast<uint32_t*>(dst + Q8_TOP + g*8)[p] = t;
         }
     } else {
         uint32_t t = 0;
@@ -83,17 +89,19 @@ __device__ __forceinline__ Activation load_activation(const X81& a) {
     }
     return z;
 }
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 __device__ __forceinline__ void screen_group(const uint8_t* row,int g,const Activation& a,
                                              float& center,float& width,unsigned& bad) {
-    const uint32_t* nb=reinterpret_cast<const uint32_t*>(row+(TYPE==8?160+g*16:g*20));
+    constexpr int G_CNT = NIN / 32;
+    constexpr int SC_OFF = G_CNT * 20, D_OFF = G_CNT * 22, Q8_NIB = G_CNT * 2, Q8_TOP = G_CNT * 18;
+    const uint32_t* nb=reinterpret_cast<const uint32_t*>(row+(TYPE==8?Q8_NIB+g*16:g*20));
     int dot[2]={};
 #pragma unroll
     for(int h=0;h<2;++h) {
 #pragma unroll
         for(int p=0;p<2;++p) {
             const int q=h*2+p;const uint32_t n=nb[q];
-            const uint32_t t=TYPE==8?reinterpret_cast<const uint32_t*>(row+1440+g*8)[q/2]:nb[4];
+            const uint32_t t=TYPE==8?reinterpret_cast<const uint32_t*>(row+Q8_TOP+g*8)[q/2]:nb[4];
             const int sh=TYPE==8?4*(q&1):2*q;const uint32_t mask=TYPE==8?0x03030303u:0x01010101u;
             const int v0=int((n&0x0f0f0f0fu)|(((t>>sh)&mask)<<4));
             const int v1=int(((n>>4)&0x0f0f0f0fu)|(((t>>(sh+(TYPE==8?2:1)))&mask)<<4));
@@ -105,33 +113,35 @@ __device__ __forceinline__ void screen_group(const uint8_t* row,int g,const Acti
         const float mid=4.0f*float(dot[0]+dot[1])-126.5f*float(a.sum[0]+a.sum[1]);
         center+=scale*mid;width+=fabsf(scale)*(1.5f*float(a.abs[0]+a.abs[1]));bad|=!finite(scale);
     } else {
-        const float d=__half2float(reinterpret_cast<const half*>(row+1760)[g/8]);
+        const float d=__half2float(reinterpret_cast<const half*>(row+D_OFF)[g/8]);
 #pragma unroll
         for(int h=0;h<2;++h) {
-            const float scale=(d*reinterpret_cast<const int8_t*>(row+1600)[2*g+h])*a.d;
+            const float scale=(d*reinterpret_cast<const int8_t*>(row+SC_OFF)[2*g+h])*a.d;
             const float mid=2.0f*float(dot[h])-31.5f*float(a.sum[h]);
             center+=scale*mid;width+=fabsf(scale)*(0.5f*float(a.abs[h]));bad|=!finite(scale);
         }
     }
 }
-template<int TYPE, int NC>
+template<int TYPE, int NC, int NIN = 2560>
 __launch_bounds__(128)
 __global__ void screen_kernel(const uint8_t* copy, const X81* x, float* y, int rows,
                                const int32_t* keep, Scratch* sc) {
     if (*keep <= 0 || *keep > 64) return;
+    constexpr int G_CNT = NIN / 32, SB = NIN / 256;
+    constexpr int RB = TYPE == 8 ? G_CNT * 26 : ((G_CNT * 22 + SB * 2 + 63) / 64) * 64;
     constexpr int P = NC <= 1 ? 1 : NC <= 2 ? 2 : NC <= 4 ? 4 : 8, G = 32/P;
-    __shared__ Activation ax[NC][80];
+    __shared__ Activation ax[NC][G_CNT];
     __shared__ float wm[4][NC];
     const int tid = int(threadIdx.x), lane = tid & 31, wave = tid >> 5;
     const int col = lane/G, glane = lane%G;
-    for (int i = tid; i < NC * 80; i += 128) ax[i/80][i%80]=load_activation(x[i]);
+    for (int i = tid; i < NC * G_CNT; i += 128) ax[i/G_CNT][i%G_CNT]=load_activation(x[i]);
     __syncthreads();
     float best = ninf();
     for (int r = int(blockIdx.x)*4+wave; r < rows; r += kGrid*4) {
-        const uint8_t* row = copy+size_t(r)*(TYPE==8?2080:1792);
+        const uint8_t* row = copy+size_t(r)*RB;
         float center = 0.0f, width = 0.0f; unsigned bad = 0;
         // Columns occupy subwaves; repeated weight addresses coalesce, without NC copies in VGPRs.
-        for (int g = glane; g < 80; g += G) screen_group<TYPE>(row,g,ax[col < NC ? col : 0][g],center,width,bad);
+        for (int g = glane; g < G_CNT; g += G) screen_group<TYPE, NIN>(row,g,ax[col < NC ? col : 0][g],center,width,bad);
 #pragma unroll
         for (int o = G/2; o; o >>= 1) {
             center += __shfl_xor_sync(0xffffffffu,center,o);
@@ -153,21 +163,23 @@ __global__ void screen_kernel(const uint8_t* copy, const X81* x, float* y, int r
 
 // At wider T, columns use whole subwaves of the workgroup. Activation groups stay in registers:
 // no large LDS image limits residency, and the four waves reuse each row's weight cache lines.
-template<int TYPE,int NC>
+template<int TYPE,int NC,int NIN = 2560>
 __launch_bounds__(128)
 __global__ void screen_wide_kernel(const uint8_t* copy,const X81* x,float* y,int rows,
                                     const int32_t* keep,Scratch* sc) {
     if(*keep<=0||*keep>64)return;
+    constexpr int G_CNT = NIN / 32, SB = NIN / 256, SLICES = G_CNT / 16;
+    constexpr int RB = TYPE == 8 ? G_CNT * 26 : ((G_CNT * 22 + SB * 2 + 63) / 64) * 64;
     const int tid=int(threadIdx.x),col=tid/16,lane=tid%16;
-    Activation a[5];
+    Activation a[SLICES];
 #pragma unroll
-    for(int s=0;s<5;++s)a[s]=load_activation(x[(col<NC?col:0)*80+lane+s*16]);
+    for(int s=0;s<SLICES;++s)a[s]=load_activation(x[(col<NC?col:0)*G_CNT+lane+s*16]);
     float best=ninf();
     for(int r=int(blockIdx.x);r<rows;r+=kGrid) {
-        const uint8_t* row=copy+size_t(r)*(TYPE==8?2080:1792);
+        const uint8_t* row=copy+size_t(r)*RB;
         float center=0.0f,width=0.0f;unsigned bad=0;
 #pragma unroll
-        for(int s=0;s<5;++s)screen_group<TYPE>(row,lane+s*16,a[s],center,width,bad);
+        for(int s=0;s<SLICES;++s)screen_group<TYPE,NIN>(row,lane+s*16,a[s],center,width,bad);
 #pragma unroll
         for(int o=8;o;o>>=1) {
             center+=__shfl_xor_sync(0xffffffffu,center,o);width+=__shfl_xor_sync(0xffffffffu,width,o);
@@ -205,16 +217,17 @@ __global__ void threshold_kernel(const int32_t* keep, Scratch* sc) {
     }
 }
 
-template<int TYPE, int NC>
+template<int TYPE, int NC, int NIN = 2560>
 __launch_bounds__(256)
 __global__ void rescore_kernel(const void* weights, const X81* x, float* y, int rows,
                                 const int32_t* keep, const Scratch* sc) {
-    __shared__ X81 ax[NC*80];
+    constexpr int G_CNT = NIN / 32;
+    __shared__ X81 ax[NC*G_CNT];
     __shared__ uint32_t list[kSlice*NC];
     __shared__ int count;
     const int tid = int(threadIdx.x), lane = tid & 31, wave = tid >> 5;
     const bool all = *keep <= 0 || *keep > 64;
-    for (int i = tid; i < NC*80*9; i += 256)
+    for (int i = tid; i < NC*G_CNT*9; i += 256)
         reinterpret_cast<int*>(ax)[i] = reinterpret_cast<const int*>(x)[i];
     if (tid == 0) count = 0;
     __syncthreads();
@@ -229,24 +242,24 @@ __global__ void rescore_kernel(const void* weights, const X81* x, float* y, int 
     for (int i = wave; i < count; i += 8) {
         const uint32_t entry = list[i];
         const int row = int(blockIdx.x)*kSlice + int(entry & 0xffffu), col = int(entry >> 16);
-        float v[1]; exact_row<TYPE,1>(weights,ax+col*80,row,lane,v);
+        float v[1]; exact_row<TYPE,1,NIN>(weights,ax+col*G_CNT,row,lane,v);
         if (!lane) y[size_t(col)*rows+row] = v[0];
     }
 }
-template<int TYPE, int NC>
+template<int TYPE, int NC, int NIN = 2560>
 void launch(const void* copy, const void* weights, const void* x, float* y, int rows,
             const int32_t* keep, void* scratch, cudaStream_t s) {
     auto* sc = static_cast<Scratch*>(scratch);
-    if (TYPE == 14 && fitted_q6()) head_proxy_screen(copy,x,y,&sc->lower[0][0],rows,NC,keep,s);
-    else if constexpr(NC>=5) screen_wide_kernel<TYPE,NC><<<kGrid,128,0,s>>>(static_cast<const uint8_t*>(copy),static_cast<const X81*>(x),y,rows,keep,sc);
-    else screen_kernel<TYPE,NC><<<kGrid,128,0,s>>>(static_cast<const uint8_t*>(copy), static_cast<const X81*>(x), y, rows, keep, sc);
+    if (TYPE == 14 && fitted_q6()) head_proxy_screen(copy,x,y,&sc->lower[0][0],rows,NC,keep,s,NIN);
+    else if constexpr(NC>=5) screen_wide_kernel<TYPE,NC,NIN><<<kGrid,128,0,s>>>(static_cast<const uint8_t*>(copy),static_cast<const X81*>(x),y,rows,keep,sc);
+    else screen_kernel<TYPE,NC,NIN><<<kGrid,128,0,s>>>(static_cast<const uint8_t*>(copy), static_cast<const X81*>(x), y, rows, keep, sc);
     threshold_kernel<<<NC,256,0,s>>>(keep, sc);
-    rescore_kernel<TYPE,NC><<<(rows+kSlice-1)/kSlice,256,0,s>>>(weights, static_cast<const X81*>(x), y, rows, keep, sc);
+    rescore_kernel<TYPE,NC,NIN><<<(rows+kSlice-1)/kSlice,256,0,s>>>(weights, static_cast<const X81*>(x), y, rows, keep, sc);
 }
-template<int TYPE>
+template<int TYPE, int NIN = 2560>
 void dispatch(const void* copy, const void* weights, const void* x, float* y, int rows, int cols,
               const int32_t* keep, void* scratch, cudaStream_t s) {
-#define HCASE(N) case N: launch<TYPE,N>(copy,weights,x,y,rows,keep,scratch,s); break
+#define HCASE(N) case N: launch<TYPE,N,NIN>(copy,weights,x,y,rows,keep,scratch,s); break
     switch (cols) { HCASE(1); HCASE(2); HCASE(3); HCASE(4); HCASE(5); HCASE(6); HCASE(7); HCASE(8); }
 #undef HCASE
 }
@@ -259,7 +272,7 @@ void check() {
 
 bool head_screen_supported(int type, int n_in, int n_out, int ncols) {
 #if defined(__HIPCC__)
-    return (type == 8 || type == 14) && n_in == 2560 && n_out > 0 && n_out <= 1048576 && ncols >= 1 && ncols <= 8;
+    return (type == 8 || type == 14) && (n_in == 2048 || n_in == 2560) && n_out > 0 && n_out <= 1048576 && ncols >= 1 && ncols <= 8;
 #else
     (void)type; (void)n_in; (void)n_out; (void)ncols; return false;
 #endif
@@ -274,29 +287,40 @@ int head_screen_max_cols() {
     }();
     return value;
 }
-std::size_t head_screen_copy_bytes(int type, int n_out) {
-    if (!head_screen_supported(type,2560,n_out,1)) return 0;
-    return type == 14 && fitted_q6() ? head_proxy_bound_bytes(n_out) : size_t(n_out)*rowbytes(type);
+std::size_t head_screen_copy_bytes(int type, int n_out, int n_in) {
+    if (!head_screen_supported(type,n_in,n_out,1)) return 0;
+    return type == 14 && fitted_q6() ? head_proxy_bound_bytes(n_out, n_in) : size_t(n_out)*rowbytes(type, n_in);
 }
 std::size_t head_screen_scratch_bytes() { return sizeof(Scratch); }
-void head_screen_pack(int type, const void* weights, int n_out, void* copy, void* stream) {
-    if (!head_screen_supported(type,2560,n_out,1) || !weights || !copy) throw std::invalid_argument("head screen pack: unsupported head");
-    if (type == 14 && fitted_q6()) { head_proxy_bound_pack(weights,n_out,copy,stream); return; }
+void head_screen_pack(int type, const void* weights, int n_out, void* copy, void* stream, int n_in) {
+    if (!head_screen_supported(type,n_in,n_out,1) || !weights || !copy) throw std::invalid_argument("head screen pack: unsupported head");
+    if (type == 14 && fitted_q6()) { head_proxy_bound_pack(weights,n_out,copy,stream,n_in); return; }
 #if defined(__HIPCC__)
     const auto s = static_cast<cudaStream_t>(stream);
-    if (type == 8) pack_kernel<8><<<(n_out*80+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
-    else pack_kernel<14><<<(n_out*80+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
+    const int g = n_in / 32;
+    if (n_in == 2048) {
+        if (type == 8) pack_kernel<8,2048><<<(n_out*g+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
+        else pack_kernel<14,2048><<<(n_out*g+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
+    } else {
+        if (type == 8) pack_kernel<8,2560><<<(n_out*g+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
+        else pack_kernel<14,2560><<<(n_out*g+127)/128,128,0,s>>>(weights,static_cast<uint8_t*>(copy),n_out);
+    }
     check();
 #endif
 }
 void head_screen(int type, const void* copy, const void* weights, const void* x, float* y,
-                 int rows, int cols, const int32_t* keep, void* scratch, void* stream) {
-    if (!head_screen_supported(type,2560,rows,cols) || !copy || !weights || !x || !y || !keep || !scratch)
+                 int rows, int cols, const int32_t* keep, void* scratch, void* stream, int n_in) {
+    if (!head_screen_supported(type,n_in,rows,cols) || !copy || !weights || !x || !y || !keep || !scratch)
         throw std::invalid_argument("head screen: unsupported head or null buffer");
 #if defined(__HIPCC__)
     const auto s = static_cast<cudaStream_t>(stream);
-    if (type == 8) dispatch<8>(copy,weights,x,y,rows,cols,keep,scratch,s);
-    else dispatch<14>(copy,weights,x,y,rows,cols,keep,scratch,s);
+    if (n_in == 2048) {
+        if (type == 8) dispatch<8,2048>(copy,weights,x,y,rows,cols,keep,scratch,s);
+        else dispatch<14,2048>(copy,weights,x,y,rows,cols,keep,scratch,s);
+    } else {
+        if (type == 8) dispatch<8,2560>(copy,weights,x,y,rows,cols,keep,scratch,s);
+        else dispatch<14,2560>(copy,weights,x,y,rows,cols,keep,scratch,s);
+    }
     check();
 #endif
 }

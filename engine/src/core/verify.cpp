@@ -99,6 +99,11 @@
 #include "strata/kernels/dflash2.hpp"
 #endif
 
+namespace strata::kernels {
+bool rdna_kq_mmvq2(int type, const void* w, const void* xq, float* y, int n_in, int n_out, int ncols, void* stream,
+                   const void* w2, float* y2, int n_out2);
+}
+
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -2275,6 +2280,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return false;
                 it[k++] = {m.first->native_type, m.first->native_data, m.second.first, m.second.second};
             }
+            if (k == 2 && it[0].type == 8 && it[1].type == 8) {
+                static const bool q8_dp4a_set = [] {
+                    const char* v = std::getenv("STRATA_Q8_DP4A_SET");
+                    return v != nullptr && v[0] == '1' && v[1] == '\0';
+                }();
+                if (q8_dp4a_set && strata::kernels::rdna_kq_mmvq2(
+                        8, it[0].weights, xq_, it[0].y, (int) N, it[0].n_out, n, cs,
+                        it[1].weights, it[1].y, it[1].n_out)) {
+                    return true;
+                }
+            }
             return strata::kernels::native_mmvq_set(it, k, xq_, (int) N, n, cs);
         };
         try {
@@ -4066,7 +4082,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             try {
                 if (!q8_head) native_quantize_q8_1(head_mixed_, xq_, (int)N, T, cs);
                 strata::kernels::head_screen(head_->type(), head_->screen_copy(), head_->weights(), xq_, head_logits_,
-                                            (int)n_vocab_, T, m_head_keep_, head_screen_scratch_, cs);
+                                            (int)n_vocab_, T, m_head_keep_, head_screen_scratch_, cs, (int)N);
             } catch (const std::exception& e) {
                 err = std::string("verify head screen: ") + e.what();
                 return false;

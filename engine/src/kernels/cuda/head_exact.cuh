@@ -40,58 +40,68 @@ __device__ __forceinline__ void q5scale(const Q5& b, int g, int& s, int& m) {
 }
 
 // Each lane emulates four native_mmvq threads; columns never change a row's adds.
-template<int TYPE, int NC>
+template<int TYPE, int NC, int NIN = 2560>
 __device__ __forceinline__ void exact_row(const void* weights, const X81* x, int row, int lane, float (&out)[NC]) {
+    static_assert(NIN == 2048 || NIN == 2560, "head_exact supports 2048 and 2560");
+    constexpr int SB = NIN / 256;
+    constexpr int G_CNT = NIN / 32;
     float p[4][NC] = {};
     if constexpr (TYPE == 14) {
-        constexpr int blocks[10] = {0,4,8,1,5,9,2,6,3,7};
-        constexpr int waves[10] = {0,0,0,1,1,1,2,2,3,3};
-        const Q6* w = static_cast<const Q6*>(weights) + size_t(row) * 10;
+        constexpr int blocks10[10] = {0,4,8,1,5,9,2,6,3,7};
+        constexpr int waves10[10] = {0,0,0,1,1,1,2,2,3,3};
+        constexpr int blocks8[8] = {0,4,1,5,2,6,3,7};
+        constexpr int waves8[8] = {0,0,1,1,2,2,3,3};
+        const Q6* w = static_cast<const Q6*>(weights) + size_t(row) * SB;
 #pragma unroll
-        for (int c = 0; c < 10; ++c) {
-            const Q6& b = w[blocks[c]];
+        for (int c = 0; c < SB; ++c) {
+            const int blk = SB == 8 ? blocks8[c] : blocks10[c];
+            const int wv = SB == 8 ? waves8[c] : waves10[c];
+            const Q6& b = w[blk];
             const int vl = word(b.ql + 4 * lane);
             const int vh = word(b.qh + 4 * (8 * (lane / 16) + lane % 8)) >> (2 * ((lane % 16) / 8));
             const int so = 8 * (lane / 16) + (lane % 16) / 4;
-            const int bo = blocks[c] * 8 + 4 * (lane / 16) + (lane % 16) / 8;
+            const int bo = blk * 8 + 4 * (lane / 16) + (lane % 16) / 8;
             const int v0 = int((uint32_t((vl & 0x0f0f0f0f) | ((vh << 4) & 0x30303030)) + 0x60606060u) ^ 0x80808080u);
             const int v1 = int((uint32_t(((vl >> 4) & 0x0f0f0f0f) | (vh & 0x30303030)) + 0x60606060u) ^ 0x80808080u);
             const float d = __half2float(b.d);
 #pragma unroll
             for (int j = 0; j < NC; ++j) {
-                const X81* a = x + j * 80 + bo;
+                const X81* a = x + j * G_CNT + bo;
                 float sf = 0.0f;
                 sf += __low2float(a[0].ds) * strata_smul(STRATA_DP4A(v0, word(a[0].qs + 4 * (lane % 8)), 0), b.scales[so]);
                 sf += __low2float(a[2].ds) * strata_smul(STRATA_DP4A(v1, word(a[2].qs + 4 * (lane % 8)), 0), b.scales[so + 4]);
-                p[waves[c]][j] += d * sf;
+                p[wv][j] += d * sf;
             }
         }
     } else if constexpr (TYPE == 8) {
-        constexpr int off[10] = {0,32,64,8,40,72,16,48,24,56};
-        constexpr int waves[10] = {0,0,0,1,1,1,2,2,3,3};
-        const Q80* w = static_cast<const Q80*>(weights) + size_t(row) * 80;
+        constexpr int off10[10] = {0,32,64,8,40,72,16,48,24,56};
+        constexpr int waves10[10] = {0,0,0,1,1,1,2,2,3,3};
+        constexpr int off8[8] = {0,32,8,40,16,48,24,56};
+        constexpr int waves8[8] = {0,0,1,1,2,2,3,3};
+        const Q80* w = static_cast<const Q80*>(weights) + size_t(row) * G_CNT;
 #pragma unroll
-        for (int c = 0; c < 10; ++c) {
-            const int b = lane / 4 + off[c], q = 8 * (lane % 4);
+        for (int c = 0; c < SB; ++c) {
+            const int b = lane / 4 + (SB == 8 ? off8[c] : off10[c]), q = 8 * (lane % 4);
+            const int wv = SB == 8 ? waves8[c] : waves10[c];
             const int v0 = word(w[b].qs + q), v1 = word(w[b].qs + q + 4);
             const float dw = __half2float(w[b].d);
 #pragma unroll
             for (int j = 0; j < NC; ++j) {
-                const X81& a = x[j * 80 + b];
+                const X81& a = x[j * G_CNT + b];
                 int v = STRATA_DP4A(v0, word(a.qs + q), 0);
                 v = STRATA_DP4A(v1, word(a.qs + q + 4), v);
-                p[waves[c]][j] += dw * __low2float(a.ds) * float(v);
+                p[wv][j] += dw * __low2float(a.ds) * float(v);
             }
         }
     } else {
-        const Q5* w = static_cast<const Q5*>(weights) + size_t(row) * 10;
+        const Q5* w = static_cast<const Q5*>(weights) + size_t(row) * SB;
         const int iqs = 2 * (lane % 16), bo = 2 * ((iqs / 2) / 4), pos = (iqs / 2) % 4;
 #pragma unroll
         for (int v = 0; v < 4; ++v) {
 #pragma unroll
             for (int slot = 0; slot < 2; ++slot) {
                 const int b = (lane + 32 * v) / 16 + 8 * slot;
-                if (b >= 10) continue;
+                if (b >= SB) continue;
                 const Q5& wb = w[b];
                 const int vl0 = word(wb.qs + 16 * bo + 4 * pos), vl1 = word(wb.qs + 16 * bo + 4 * pos + 16);
                 const int vh0 = word(wb.qh + 4 * pos) >> bo, vh1 = word(wb.qh + 4 * pos + 16) >> bo;
@@ -104,7 +114,7 @@ __device__ __forceinline__ void exact_row(const void* weights, const X81* x, int
                         int sc, mn; q5scale(wb, bo + h, sc, mn);
                         const int w0 = ((vl0 >> (4 * h)) & 0x0f0f0f0f) | (((vh0 >> h) << 4) & 0x10101010);
                         const int w1 = ((vl1 >> (4 * h)) & 0x0f0f0f0f) | (((vh1 >> h) << 4) & 0x10101010);
-                        const X81& a = x[j * 80 + b * 8 + bo + h];
+                        const X81& a = x[j * G_CNT + b * 8 + bo + h];
                         const int a0 = word(a.qs + 4 * pos), a1 = word(a.qs + 4 * pos + 16);
                         const int dot = STRATA_DP4A(w0, a0, STRATA_DP4A(w1, a1, 0));
                         const int sx = STRATA_DP4A(0x01010101, a0, STRATA_DP4A(0x01010101, a1, 0));

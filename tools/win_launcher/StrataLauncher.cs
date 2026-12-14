@@ -113,6 +113,8 @@ namespace StrataLauncher
         private Button _btnStart;
         private Button _btnStop;
         private Button _btnOpenUi;
+        private Button _btnLargePages;
+        private Label _lblLargePages;
         private Label _lblStatus;
         private RichTextBox _logBox;
 
@@ -157,6 +159,7 @@ namespace StrataLauncher
             LoadState();
             if (expandOpt) SetOptionalExpanded(true);
             HookAutoPersist();
+            RefreshLargePagesStatusAsync();
 
             FormClosing += delegate
             {
@@ -433,6 +436,15 @@ namespace StrataLauncher
                 AppendLog("[info] Copied " + u);
             });
             var btnClear = MakeButton("Clear Log", 90, delegate { _logBox.Clear(); });
+            _btnLargePages = MakeButton("Large Pages (Admin)", 136, delegate { EnableLargePagesAsync(); });
+            _lblLargePages = new Label
+            {
+                Text = "Large Pages: checking...",
+                AutoSize = true,
+                ForeColor = MutedText,
+                Font = new Font("Segoe UI", 8.8f),
+                Margin = new Padding(8, 8, 6, 4)
+            };
             _lblStatus = new Label
             {
                 Text = "Idle (Port 8179 stopped)",
@@ -442,7 +454,7 @@ namespace StrataLauncher
                 Margin = new Padding(12, 7, 4, 4)
             };
 
-            ctrlFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnOpenUi, btnCopyUrl, btnClear, _lblStatus });
+            ctrlFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnOpenUi, btnCopyUrl, btnClear, _btnLargePages, _lblLargePages, _lblStatus });
             logLayout.Controls.Add(ctrlFlow, 0, 0);
 
             _logBox = new RichTextBox
@@ -632,7 +644,7 @@ namespace StrataLauncher
             _cbPrefillMmq.Checked = true;
             _cbDenseI8.Checked = true;
             _cbExpdec.Checked = true;
-            _cbExpdecDown.Checked = false;
+            _cbExpdecDown.Checked = true;
             _nudExpdecR.Value = 2;
             _nudExpdecMinB.Value = 2;
             _cbProvenSafe.Checked = true;
@@ -1178,6 +1190,97 @@ namespace StrataLauncher
             Task.Run(delegate
             {
                 RunCaptured("cmd.exe", "/c \"" + batPath + "\"", Path.GetDirectoryName(batPath));
+            });
+        }
+
+        private void RefreshLargePagesStatusAsync()
+        {
+            if (_smokeUi || !string.IsNullOrEmpty(_testConfig) || !string.IsNullOrEmpty(_screenshotPath))
+            {
+                if (_lblLargePages != null) _lblLargePages.Text = "Large Pages: check skipped";
+                return;
+            }
+            Task.Run(delegate
+            {
+                bool active = false;
+                try
+                {
+                    var psi = new ProcessStartInfo("whoami.exe", "/priv")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        string text = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit();
+                        active = text.IndexOf("SeLockMemoryPrivilege", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+                catch { }
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (_lblLargePages == null) return;
+                        if (active)
+                        {
+                            _lblLargePages.Text = "Large Pages: 2 MiB Active";
+                            _lblLargePages.ForeColor = Color.FromArgb(115, 220, 150);
+                        }
+                        else
+                        {
+                            _lblLargePages.Text = "Large Pages: 4 KB (Grant + Sign Out)";
+                            _lblLargePages.ForeColor = Color.FromArgb(245, 196, 81);
+                        }
+                    }));
+                }
+                catch { }
+            });
+        }
+
+        private void EnableLargePagesAsync()
+        {
+            string bat = Path.Combine(_binDir, "enable_large_pages.bat");
+            if (!File.Exists(bat))
+            {
+                AlertUser("Missing helper script:\n" + bat, "Helper Missing", MessageBoxIcon.Error);
+                return;
+            }
+            Task.Run(delegate
+            {
+                AppendLog("[large-pages] Launching UAC helper: " + bat);
+                try
+                {
+                    var psi = new ProcessStartInfo("cmd.exe", "/c \"\"" + bat + "\"\"")
+                    {
+                        WorkingDirectory = _binDir,
+                        UseShellExecute = true,
+                        Verb = "runas"
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        if (p != null) p.WaitForExit();
+                        int rc = p != null ? p.ExitCode : -1;
+                        AppendLog("[large-pages] Helper exited with code " + rc);
+                        BeginInvoke(new Action(delegate
+                        {
+                            RefreshLargePagesStatusAsync();
+                            if (rc == 0)
+                            {
+                                MessageBox.Show(this,
+                                    "SeLockMemoryPrivilege is configured.\n\nIf the badge still says '4 KB (Grant + Sign Out)', sign out of Windows and sign back in (or reboot) once to activate 2 MiB Large Pages.",
+                                    "Large Pages Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            }
+                        }));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[large-pages] Elevation cancelled or failed: " + ex.Message);
+                }
             });
         }
 

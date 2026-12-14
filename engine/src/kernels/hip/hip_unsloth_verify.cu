@@ -608,6 +608,42 @@ int main() {
             std::printf("[TEST 4A] DP4A MMVQ     %-7s (T=%d, %dx%d): %s (max_abs=%.2e, rel_l2=%.2e)\n",
                         type_name(ty), NC, N, K, pass ? "PASS" : "FAIL", err.max_abs, err.rel_l2);
             if (!pass) ++failures;
+
+            if (ty == 8 && (NC == 1 || NC == 4)) {
+                const int N2 = 384;
+                std::vector<double> W2_64(N2 * K);
+                for (auto& v : W2_64) v = fdist(rng);
+                std::vector<uint8_t> hW2(N2 * hip_quant_row_bytes(8, K));
+                quantize_f64_to_ggml(8, W2_64.data(), hW2.data(), N2, K);
+                void* dW2 = nullptr; void* dX2 = nullptr; float* dY1 = nullptr; float* dY2 = nullptr;
+                HIP_CHECK(hipMalloc(&dW2, hW2.size()));
+                HIP_CHECK(hipMalloc(&dX2, hXq.size() * sizeof(block_q8_1)));
+                HIP_CHECK(hipMalloc(&dY1, NC * N * sizeof(float)));
+                HIP_CHECK(hipMalloc(&dY2, NC * N2 * sizeof(float)));
+                HIP_CHECK(hipMemcpy(dW2, hW2.data(), hW2.size(), hipMemcpyHostToDevice));
+                HIP_CHECK(hipMemcpy(dX2, hXq.data(), hXq.size() * sizeof(block_q8_1), hipMemcpyHostToDevice));
+                bool ok2 = hip_unsloth_dp4a_mmvq2(8, dW, dW2, dX2, dY1, dY2, K, N, N2, NC, gscale, nullptr);
+                HIP_CHECK(hipDeviceSynchronize());
+                std::vector<float> hY1(NC * N), hY2(NC * N2);
+                HIP_CHECK(hipMemcpy(hY1.data(), dY1, hY1.size() * 4, hipMemcpyHostToDevice));
+                HIP_CHECK(hipMemcpy(hY2.data(), dY2, hY2.size() * 4, hipMemcpyHostToDevice));
+                HIP_CHECK(hipFree(dW2)); HIP_CHECK(hipFree(dX2)); HIP_CHECK(hipFree(dY1)); HIP_CHECK(hipFree(dY2));
+                std::vector<double> ref2(NC * N2, 0.0);
+                for (int c = 0; c < NC; ++c) {
+                    host_dequant_q8_1(hXq.data() + c * (K / 32), K, xrow.data());
+                    for (int r = 0; r < N2; ++r) {
+                        double s = 0.0;
+                        for (int k = 0; k < K; ++k) s += W2_64[r * K + k] * xrow[k];
+                        ref2[c * N2 + r] = s * gscale;
+                    }
+                }
+                ErrStats e1 = compute_err(hY1.data(), ref.data(), ref.size());
+                ErrStats e2 = compute_err(hY2.data(), ref2.data(), ref2.size());
+                const bool p2 = ok2 && e1.rel_l2 < 5e-4 && e2.rel_l2 < 5e-4;
+                std::printf("[TEST 4C] DP4A MMVQ2    Q8_0    (T=%d, %d+%dx%d): %s (l2=%.2e / %.2e)\n",
+                            NC, N, N2, K, p2 ? "PASS" : "FAIL", e1.rel_l2, e2.rel_l2);
+                if (!p2) ++failures;
+            }
         }
 
         // 4B. Fused Dequant-to-LDS FP16 + Wave32 WMMA Prefill
@@ -823,6 +859,20 @@ int main() {
             const double bw4 = (static_cast<double>(wbytes) / (ms4 * 1e-3)) / 1e9;
             std::printf("  DP4A %-7s | T=1: %6.1f us (%5.1f GB/s) | T=4: %6.1f us (%5.1f GB/s eff)\n",
                         type_name(ty), ms1 * 1e3f, bw1, ms4 * 1e3f, bw4);
+            if (ty == 8) {
+                const int N2 = 4096;
+                const std::size_t w2bytes = static_cast<std::size_t>(N2) * hip_quant_row_bytes(8, K);
+                void* dW2 = nullptr;
+                float* dY2 = nullptr;
+                HIP_CHECK(hipMalloc(&dW2, w2bytes));
+                HIP_CHECK(hipMalloc(&dY2, 16 * N2 * sizeof(float)));
+                HIP_CHECK(hipMemset(dW2, 0x33, w2bytes));
+                const float ms2_1 = bench_ms([&] { hip_unsloth_dp4a_mmvq2(8, dW, dW2, dX, dY, dY2, K, N, N2, 1, 1.0f, nullptr); });
+                const float ms2_4 = bench_ms([&] { hip_unsloth_dp4a_mmvq2(8, dW, dW2, dX, dY, dY2, K, N, N2, 4, 1.0f, nullptr); });
+                std::printf("  DP4A Q8_0x2  | T=1: %6.1f us | T=4: %6.1f us (%dx%d + %dx%d)\n",
+                            ms2_1 * 1e3f, ms2_4 * 1e3f, N, K, N2, K);
+                HIP_CHECK(hipFree(dW2)); HIP_CHECK(hipFree(dY2));
+            }
             if (ty == 8 && hip_wmma_device_available()) {
                 const float ms8 = bench_ms([&] { hip_unsloth_wmma_q80_mmvq(dW, dX, dY, K, N, 8, nullptr); });
                 const float ms16 = bench_ms([&] { hip_unsloth_wmma_q80_mmvq(dW, dX, dY, K, N, 16, nullptr); });

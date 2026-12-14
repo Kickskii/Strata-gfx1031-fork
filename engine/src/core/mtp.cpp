@@ -873,14 +873,16 @@ uint64_t MtpDrafter::bind_bytes(uint64_t head_row_bytes, int64_t n_vocab, bool p
             if (size >= 4 && size % 4 == 0) {
                 if (owns_draft_head_ && !proxy_only) bytes += (uint64_t)(size / 4) * head_row_bytes + (uint64_t)size;
                 const int n_in = g_ ? (int)g_->n_embd : 0;
-                const int type = head_row_bytes == 2720 ? 8 : head_row_bytes == 2100 ? 14 : head_row_bytes == 1760 ? 13 : -1;
+                const int type = (n_in > 0 && head_row_bytes == (size_t)(n_in / 32) * 34) ? 8
+                               : (n_in > 0 && head_row_bytes == (size_t)(n_in / 256) * 210) ? 14
+                               : (n_in > 0 && head_row_bytes == (size_t)(n_in / 256) * 176) ? 13 : -1;
                 const size_t proxy = !q4_head_ && !strata::kernels::head_dump_enabled() &&
                     !(type == 14 && strata::kernels::native_q6_k_packed_enabled())
                     ? strata::kernels::head_proxy_reserve_bytes(type,n_in,(int)(size/4),device_,owns_draft_head_) : 0;
                 bytes += proxy;
                 if (proxy > 0 && !head_proxy_reserve_noted_) {
                     std::fprintf(stderr,"strata mtp: 2-bit head%s reserves %llu bytes before expert-cache sizing (STRATA_MTP_HEAD_PROXY=0 disables)\n",
-                                 std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : type == 14 ? " (auto gfx1030 Q6_K)" : " (auto gfx1030 Q8_0)", (unsigned long long)proxy);
+                                 std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : type == 14 ? " (auto RDNA2 Q6_K)" : " (auto RDNA2 Q8_0)", (unsigned long long)proxy);
                     head_proxy_reserve_noted_ = true;
                 }
                 if (draft_context_on()) bytes += DraftContextRows::capacity * (head_row_bytes + 4);
@@ -1141,14 +1143,14 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
         !strata::kernels::head_dump_enabled() && dhead_ &&
         (shared ? shared->dhead_plain_ : dhead_plain_) &&
         strata::kernels::head_proxy_supported(dhead_type_, (int)g_->n_embd)) {
-        const size_t pb = strata::kernels::head_proxy_bytes((int)n_dvocab_);
+        const size_t pb = strata::kernels::head_proxy_bytes((int)n_dvocab_, (int)g_->n_embd);
         const size_t sb = strata::kernels::head_proxy_scratch_bytes((int)n_dvocab_);
         bool ok = cudaMalloc(&head_proxy_scratch_, sb) == cudaSuccess;
         if (ok && shared == nullptr) {
             ok = cudaMalloc(&head_proxy_, pb) == cudaSuccess;
             if (ok) {
                 try {
-                    strata::kernels::head_proxy_pack(dhead_type_, dhead_, (int)n_dvocab_, head_proxy_, nullptr);
+                    strata::kernels::head_proxy_pack(dhead_type_, dhead_, (int)n_dvocab_, head_proxy_, nullptr, (int)g_->n_embd);
                     ok = cudaDeviceSynchronize() == cudaSuccess;
                 } catch (const std::exception& e) {
                     std::fprintf(stderr, "strata mtp: proxy fit failed (%s); exact draft head retained\n", e.what());
@@ -1165,7 +1167,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
         } else {
             vram_ += sb + (shared == nullptr ? pb : 0);
             std::fprintf(stderr, "strata mtp: fitted 2-bit head over %lld rows%s (%llu bytes); draft picks and tail probabilities may change; STRATA_MTP_HEAD_PROXY=0 disables\n",
-                         (long long)n_dvocab_, std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : dhead_type_ == 14 ? " (auto gfx1030 Q6_K)" : " (auto gfx1030 Q8_0)",
+                         (long long)n_dvocab_, std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : dhead_type_ == 14 ? " (auto RDNA2 Q6_K)" : " (auto RDNA2 Q8_0)",
                          (unsigned long long)(sb + (shared == nullptr ? pb : 0)));
         }
     }
@@ -1801,7 +1803,7 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err, bo
 #if defined(STRATA_USE_HIP)
         if (head_proxy_ && T == 1 && !ctx_base_ && !coupled_rec_ && !head_dump_enabled()) {
             head_proxy_pick(dhead_type_, head_proxy_, dhead_, xq_, (int)nv, head_logits_, head_proxy_scratch_,
-                            out_ids_, probs_, cs);
+                            out_ids_, probs_, cs, (int)N);
             head_pick = true;
         } else if (fuse_ && !ctx_base_ && !coupled_rec_ && head_wide_supported(sub ? dhead_type_ : head_->type(), (int) N, (int) nv, T)) {
             head_wide_draft(sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N, (int) nv,

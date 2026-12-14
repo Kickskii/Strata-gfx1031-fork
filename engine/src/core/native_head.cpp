@@ -271,10 +271,10 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         if (!host_ && !strata::kernels::native_q6_k_packed_enabled() &&
             strata::kernels::head_screen_enabled(type_) &&
             strata::kernels::head_screen_supported(type_, n_in_, n_out_, 1)) {
-            const size_t sb = strata::kernels::head_screen_copy_bytes(type_, n_out_);
+            const size_t sb = strata::kernels::head_screen_copy_bytes(type_, n_out_, n_in_);
             if (cudaMalloc(&screen_copy_, sb) == cudaSuccess) {
                 try {
-                    strata::kernels::head_screen_pack(type_, weights_, n_out_, screen_copy_, nullptr);
+                    strata::kernels::head_screen_pack(type_, weights_, n_out_, screen_copy_, nullptr, n_in_);
                     const auto e = cudaDeviceSynchronize();
                     if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e));
                     screen_bytes_ = sb;

@@ -19,7 +19,7 @@
   "effort": "high",
   "env": {
     "STRATA_EXPDEC": "1",
-    "STRATA_EXPDEC_DOWN": "0",
+    "STRATA_EXPDEC_DOWN": "1",
     "STRATA_EXPDEC_R": "2",
     "STRATA_EXPDEC_MINB": "2",
     "STRATA_PREFILL_MMQ": "1",
