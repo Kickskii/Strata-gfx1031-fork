@@ -117,9 +117,12 @@ namespace StrataLauncher
         private Button _btnStop;
         private Button _btnOpenUi;
         private Button _btnLargePages;
+        private Button _btnBenchmark;
         private Label _lblLargePages;
         private Label _lblStatus;
         private RichTextBox _logBox;
+        private volatile bool _benchmarkRunning;
+        private volatile bool _serverLaunchActive;
 
         private Panel _modelSpacer;
         private TableLayoutPanel _optionalGrid;
@@ -230,22 +233,31 @@ namespace StrataLauncher
             // 1. Top Bar: Presets & Utilities
             var topGroup = MakeGroup("1. Mode Preset · Quick Actions", 64);
             var topFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true };
-            _rbFast = new RadioButton { Text = "Fast (RDNA2 Hybrid)", AutoSize = true, Checked = true, Margin = new Padding(4, 6, 10, 4) };
-            _rbStrict = new RadioButton { Text = "Strict (Exact)", AutoSize = true, Margin = new Padding(4, 6, 10, 4) };
-            _rbCustom = new RadioButton { Text = "Custom", AutoSize = true, Margin = new Padding(4, 6, 12, 4) };
+            _rbFast = new RadioButton { Text = "Fast (RDNA2 Hybrid)", AutoSize = true, Checked = true, Margin = new Padding(2, 6, 6, 4) };
+            _rbStrict = new RadioButton { Text = "Strict (Exact)", AutoSize = true, Margin = new Padding(2, 6, 6, 4) };
+            _rbCustom = new RadioButton { Text = "Custom", AutoSize = true, Margin = new Padding(2, 6, 8, 4) };
             _rbFast.CheckedChanged += delegate { if (_rbFast.Checked && !_updatingPreset) ApplyPresetFast(); };
             _rbStrict.CheckedChanged += delegate { if (_rbStrict.Checked && !_updatingPreset) ApplyPresetStrict(); };
 
             topFlow.Controls.Add(_rbFast);
             topFlow.Controls.Add(_rbStrict);
             topFlow.Controls.Add(_rbCustom);
-            topFlow.Controls.Add(MakeButton("Auto-Detect...", 108, delegate { AutoDetectModelFolder(); }));
-            topFlow.Controls.Add(MakeButton("Prepare GGUF...", 116, delegate { PrepareRawGgufAsync(); }));
-            topFlow.Controls.Add(MakeButton("Load...", 70, delegate { LoadConfigDialog(); }));
-            topFlow.Controls.Add(MakeButton("Save...", 70, delegate { SaveConfigDialog(); }));
-            topFlow.Controls.Add(MakeButton("Unpack comgr", 116, delegate { EnsureComgrUnpackedAsync(); }));
-            topFlow.Controls.Add(MakeButton("Check Device", 96, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }));
-            topFlow.Controls.Add(MakeButton("Parity Tests", 92, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }));
+            var utilButtons = new[]
+            {
+                MakeButton("Auto-Detect...", 104, delegate { AutoDetectModelFolder(); }),
+                MakeButton("Prepare GGUF...", 124, delegate { PrepareRawGgufAsync(); }),
+                MakeButton("Load...", 58, delegate { LoadConfigDialog(); }),
+                MakeButton("Save...", 58, delegate { SaveConfigDialog(); }),
+                MakeButton("Unpack Files", 92, delegate { EnsureComgrUnpackedAsync(); }),
+                MakeButton("Check Device", 102, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }),
+                MakeButton("Parity Tests", 90, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }),
+                (_btnBenchmark = MakeButton("Benchmark", 86, delegate { RunBenchmarkAsync(); }))
+            };
+            foreach (var ub in utilButtons)
+            {
+                ub.Margin = new Padding(2, 3, 3, 3);
+                topFlow.Controls.Add(ub);
+            }
             topGroup.Controls.Add(topFlow);
 
             // 2. Model & Paths Selector (compact core rows + collapsible Optional Paths)
@@ -1244,6 +1256,120 @@ namespace StrataLauncher
             });
         }
 
+        private bool IsEndpointLoaded(string host, int port)
+        {
+            try
+            {
+                using (var wc = new WebClient())
+                {
+                    string body = wc.DownloadString(string.Format("http://{0}:{1}/health", host, port));
+                    return body.Contains("\"loaded\":true") || body.Contains("\"loaded\": true");
+                }
+            }
+            catch { return false; }
+        }
+
+        private void RunBenchmarkAsync()
+        {
+            if (_benchmarkRunning) return;
+            string benchPy = Path.Combine(_repoRoot, "docs", "bench-results", "2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco", "bench_ab.py");
+            if (!File.Exists(benchPy))
+            {
+                AlertUser("Benchmark script not found at:\n" + benchPy, "Benchmark Script Missing", MessageBoxIcon.Warning);
+                return;
+            }
+            string py = _tbPythonExe.Text.Trim();
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AutoDetectPython();
+                py = _tbPythonExe.Text.Trim();
+            }
+            if (string.IsNullOrEmpty(py) || !File.Exists(py))
+            {
+                AlertUser("Select a Python 3.10+ executable first before running Benchmark.", "Python Missing", MessageBoxIcon.Warning);
+                return;
+            }
+
+            string host = _tbHost.Text.Trim();
+            int port = (int)_nudPort.Value;
+            string baseUrl = string.Format("http://{0}:{1}", host, port);
+            bool alreadyLoaded = IsEndpointLoaded(host, port);
+
+            if (!alreadyLoaded && (_serverProc == null || _serverProc.HasExited))
+            {
+                string trunkFile = _tbTrunk.Text.Trim();
+                if (string.IsNullOrWhiteSpace(trunkFile) || !File.Exists(trunkFile))
+                {
+                    AlertUser("Start a server first (or select a valid Model GGUF so Benchmark can start it automatically).", "Server Not Ready", MessageBoxIcon.Warning);
+                    return;
+                }
+                AppendLog("[bench] Server not running; starting server automatically before running 6-prompt benchmark...");
+                StartServerAsync();
+                if (!_serverLaunchActive && !IsEndpointLoaded(host, port)) return;
+            }
+
+            _benchmarkRunning = true;
+            _btnBenchmark.Enabled = false;
+            SetStatus("Running 6-prompt benchmark...", Color.Gold);
+
+            Task.Run(delegate
+            {
+                try
+                {
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(240);
+                    while (!IsEndpointLoaded(host, port))
+                    {
+                        if (DateTime.UtcNow >= deadline)
+                        {
+                            AppendLog("[bench] Timed out waiting for " + baseUrl + "/health to become ready.");
+                            SetStatus("Benchmark wait timed out", AccentRed);
+                            return;
+                        }
+                        if (!_serverLaunchActive && !IsEndpointLoaded(host, port))
+                        {
+                            AppendLog("[bench] Server stopped before becoming ready.");
+                            SetStatus("Benchmark aborted (server stopped)", AccentRed);
+                            return;
+                        }
+                        Thread.Sleep(1000);
+                    }
+
+                    string logDir = Path.Combine(_binDir, "logs");
+                    Directory.CreateDirectory(logDir);
+                    string engLog = Path.Combine(logDir, "strata_launcher.log");
+                    string outJson = Path.Combine(logDir, string.Format("bench_{0}.json", DateTime.Now.ToString("yyyyMMdd_HHmmss")));
+                    string cliArgs = string.Format("-u \"{0}\" --url \"{1}\" --label launcher_bench --log \"{2}\" --out \"{3}\" --wait-timeout 60",
+                        benchPy, baseUrl, engLog, outJson);
+
+                    AppendLog("[bench] Running 6-prompt suite against " + baseUrl + " ...");
+                    int rc = RunCaptured(py, cliArgs, Path.GetDirectoryName(benchPy));
+                    if (rc == 0)
+                    {
+                        AppendLog("[bench] Completed! Saved JSON report -> " + outJson);
+                        if (IsEndpointLoaded(host, port))
+                            SetStatus("READY " + baseUrl + "/v1 (Benchmark complete)", AccentGreen);
+                        else
+                            SetStatus("Benchmark complete", AccentGreen);
+                    }
+                    else
+                    {
+                        AppendLog("[bench] Failed with exit code " + rc);
+                        SetStatus("Benchmark failed (exit " + rc + ")", AccentRed);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[bench] Error: " + ex.Message);
+                    SetStatus("Benchmark error", AccentRed);
+                }
+                finally
+                {
+                    _benchmarkRunning = false;
+                    try { BeginInvoke(new Action(delegate { _btnBenchmark.Enabled = true; })); } catch { }
+                }
+            });
+        }
+
         private void RefreshLargePagesStatusAsync()
         {
             if (_smokeUi || !string.IsNullOrEmpty(_testConfig) || !string.IsNullOrEmpty(_screenshotPath))
@@ -1633,6 +1759,7 @@ namespace StrataLauncher
             string host = _tbHost.Text.Trim();
             int port = (int)_nudPort.Value;
 
+            _serverLaunchActive = true;
             _btnStart.Enabled = false;
             _btnStop.Enabled = true;
             SetStatus("Starting engine (loading weights)...", Color.Gold);
@@ -1641,6 +1768,7 @@ namespace StrataLauncher
             {
                 if (!EnsureComgrUnpackedSync())
                 {
+                    _serverLaunchActive = false;
                     BeginInvoke(new Action(delegate
                     {
                         _btnStart.Enabled = true;
@@ -1653,6 +1781,7 @@ namespace StrataLauncher
                 string depErr;
                 if (!EnsurePythonDependenciesSync(ref py, true, out depErr))
                 {
+                    _serverLaunchActive = false;
                     BeginInvoke(new Action(delegate
                     {
                         _btnStart.Enabled = true;
@@ -1684,6 +1813,7 @@ namespace StrataLauncher
                     _serverProc.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
                     _serverProc.Exited += delegate
                     {
+                        _serverLaunchActive = false;
                         BeginInvoke(new Action(delegate
                         {
                             _btnStart.Enabled = true;
@@ -1701,6 +1831,7 @@ namespace StrataLauncher
                 }
                 catch (Exception ex)
                 {
+                    _serverLaunchActive = false;
                     AppendLog("[error] " + ex.Message);
                     BeginInvoke(new Action(delegate
                     {
