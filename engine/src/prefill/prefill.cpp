@@ -1859,7 +1859,7 @@ struct Prefill::Impl {
     // STRATA_PF_SIDE_STREAM=1: second stream for independent projections (alpha/beta, k/v/idx, shared expert).
     Gemm gemm_sh;
     cudaStream_t sh_s = nullptr;
-    cudaEvent_t sh_fork = nullptr, sh_join = nullptr;
+    cudaEvent_t sh_fork = nullptr, sh_join = nullptr, sh_fork2 = nullptr, sh_join2 = nullptr;
     int sh_state = 0;
     std::vector<void*> owned;
     uint8_t* persistent = nullptr;
@@ -2241,6 +2241,8 @@ void Prefill::release() {
     if (impl_->kv_copy) cudaStreamDestroy(impl_->kv_copy);
     if (impl_->sh_fork) (void) cudaEventDestroy(impl_->sh_fork);
     if (impl_->sh_join) (void) cudaEventDestroy(impl_->sh_join);
+    if (impl_->sh_fork2) (void) cudaEventDestroy(impl_->sh_fork2);
+    if (impl_->sh_join2) (void) cudaEventDestroy(impl_->sh_join2);
     if (impl_->sh_s) (void) cudaStreamDestroy(impl_->sh_s);
     if (impl_->ple_copy) (void) cudaStreamDestroy(impl_->ple_copy);
     if (impl_->ple_raw_free) (void) cudaEventDestroy(impl_->ple_raw_free);
@@ -5253,6 +5255,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             if (cudaStreamCreateWithFlags(&m.sh_s, cudaStreamNonBlocking) == cudaSuccess &&
                 cudaEventCreateWithFlags(&m.sh_fork, cudaEventDisableTiming) == cudaSuccess &&
                 cudaEventCreateWithFlags(&m.sh_join, cudaEventDisableTiming) == cudaSuccess &&
+                cudaEventCreateWithFlags(&m.sh_fork2, cudaEventDisableTiming) == cudaSuccess &&
+                cudaEventCreateWithFlags(&m.sh_join2, cudaEventDisableTiming) == cudaSuccess &&
                 m.gemm_sh.init(m.sh_s, (int64_t) 6144 * 2560, e2)) {
                 m.gemm_sh.set_f16_io(m.f16_io);
                 m.sh_state = 1;
@@ -6801,6 +6805,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     const bool g_side = !qkvz_cat_done && !qkv_is_bf16 && !z_is_bf16 &&
                                         wa->q8_scale == nullptr && wb->q8_scale == nullptr &&
                                         T >= stream_all_min() && side_ready();
+                    static const bool z_ok = [] {
+                        const char* c = std::getenv("STRATA_GDN_CHUNKED");
+                        return std::getenv("STRATA_GDN_REC_HEADS") == nullptr && !(c && std::atoi(c) != 0);
+                    }();
+                    const bool do_z = !kva_state_only || kva_gdn_norm;
+                    const bool z_side = g_side && z_ok && do_z &&
+#ifdef STRATA_WITH_LOOP
+                                        !loop_on &&
+#endif
+                                        wg->q8_scale == nullptr;
                     if (g_side) {
                         side_fork();
                         if (!bf16_proj(m.gemm_sh, wa, m.mixed_bf, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, m.mixed_bf_lo, 0, m.sh_s)) return false;
@@ -6812,8 +6826,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add(m.mixed, (int) N, m.qkv, (int) g.ssm_conv_channels, pass, l, strata::kernels::LoopTarget::kGdnQkv, (int) T, m.cs);
 #endif
-                        if (!z_is_bf16 && (!kva_state_only || kva_gdn_norm) &&
-                            !native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
+                        if (z_side) {
+                            cudaEventRecord(m.sh_fork2, m.cs);
+                            cudaStreamWaitEvent(m.sh_s, m.sh_fork2, 0);
+                            if (!native_proj(m.gemm_sh, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
+                            cudaEventRecord(m.sh_join2, m.sh_s);
+                        } else if (!z_is_bf16 && do_z &&
+                                   !native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
                     }
 #ifdef STRATA_WITH_LOOP
                     if (loop_on && (!kva_state_only || kva_gdn_norm))
@@ -6868,12 +6887,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #endif
                     if (!fused_gdn) gdn_conv(conv, m.qkv, (const float*) wc->data, m.hbuf, T, EPS, m.cs);
                     pt.mark(kPfGdnRec, cs);
+                    if (z_side) gdn_set_z_ready(m.sh_join2);
                     if (fused_gdn) {
-                    } else if (kva_state_only && !kva_gdn_norm)   // KVA: the recurrence without the output normalization
+                        if (z_side) { cudaStreamWaitEvent(m.cs, m.sh_join2, 0); gdn_set_z_ready(nullptr); }
+                    } else if (kva_state_only && !kva_gdn_norm) {   // KVA: the recurrence without the output normalization
+                        if (z_side) gdn_set_z_ready(nullptr);
                         gdn_recurrence_state_only(state, m.hbuf, m.gate, m.beta, m.y, T, m.cs);
-                    else
+                    } else {
                         gdn_recurrence(state, m.hbuf, m.gate, m.beta, m.z, (const float*) wnm->data, EPS, m.y, m.y_h, T, m.cs,
                                        ld_y);
+                        if (z_side) gdn_set_z_ready(nullptr);
+                    }
                     pt.mark(kPfGdnOut, cs);
 #ifdef STRATA_WITH_LOOP
                     if (!kva_state_only) {   // KVA: the out projection feeds only the residual write and the MoE half

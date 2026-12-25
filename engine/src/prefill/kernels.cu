@@ -6123,6 +6123,15 @@ void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, i
 }
 // The recurrence dispatch, shared by the two entry points below so the state-only form cannot drift from the full
 // one.  `with_out` false runs exactly the same kernels minus the output normalization (the CUDA-only KVA path).
+static thread_local cudaEvent_t g_z_ready = nullptr;
+static inline void wait_z_ready(void* stream) {
+    if (g_z_ready) {
+        (void) cudaStreamWaitEvent((cudaStream_t) stream, g_z_ready, 0);
+        g_z_ready = nullptr;
+    }
+}
+void gdn_set_z_ready(void* event) { g_z_ready = (cudaEvent_t) event; }
+
 static void gdn_recurrence_impl(int variant, float* state, const float* h, const float* gate, const float* beta,
                                 const float* z, const float* gamma, float eps, float* y, uint16_t* y16, int64_t T,
                                 void* stream, int64_t ld16, bool with_out) {
@@ -6172,6 +6181,7 @@ static void gdn_recurrence_impl(int variant, float* state, const float* h, const
             else
                 gdn_rec_quad_kernel<<<HV * (S / QCB), QTH, 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
             static const bool noy = [] { const char* v = std::getenv("STRATA_GDN_NOY"); return v && std::atoi(v) != 0; }();
+            if (with_out) wait_z_ready(stream);
             if (with_out && noy)
                 gdn_out_norm_loop_kernel<false><<<(unsigned) std::min<int64_t>(T * HV, 4096), S, 0, (cudaStream_t) stream>>>(
                     z, gamma, eps, y, y16, T * HV, ld16);
@@ -6323,6 +6333,7 @@ static void gdn_recurrence_impl(int variant, float* state, const float* h, const
             gdn_rec_cols_kernel<<<HV * NCB, dim3(CB, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, y, T);
 #endif
         if (with_out && !normed_any) {
+            wait_z_ready(stream);
 #if !defined(__HIPCC__)
             if (gdn_norm_warp_ok())
                 gdn_out_norm_warp4_kernel<<<dim3((unsigned) T, HV / 4), S, 0, (cudaStream_t) stream>>>(z, gamma, eps, y, y16, ld16);

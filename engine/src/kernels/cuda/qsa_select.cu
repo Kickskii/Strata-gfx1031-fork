@@ -1650,12 +1650,11 @@ __device__ __forceinline__ int block_excl_scan(int v, int* s_warp, int& total) {
 }
 
 template <int PER>
-__global__ void __launch_bounds__(TK_T) block_topk_reg_kernel(const float* __restrict__ scores,
-                                                              const int32_t* __restrict__ steps, int64_t max_blocks,
-                                                              int64_t cap, int32_t* __restrict__ ids) {
-    __shared__ int hist[TK_T / 32][256];
-    __shared__ int s_warp[33];
-    __shared__ int s_digit, s_above;
+__device__ __forceinline__ void block_topk_reg_body(const float* __restrict__ scores,
+                                                    const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                    int64_t cap, int32_t* __restrict__ ids,
+                                                    int (&hist)[TK_T / 32][256], int (&s_warp)[33],
+                                                    int& s_digit, int& s_above) {
     const int64_t qi = blockIdx.x;
     const int32_t* st = steps + qi * kStepCount;
     const int64_t n_kv = st[kStepNKv], n_bid = st[kStepNBid], width = st[kStepWidth];
@@ -1755,6 +1754,16 @@ __global__ void __launch_bounds__(TK_T) block_topk_reg_kernel(const float* __res
             for (int c = 0; c < w && eq_left > 0; ++c, --eq_left) out[wpos++] = (int32_t) (b * R + c);
         }
     }
+}
+
+template <int PER>
+__global__ void __launch_bounds__(TK_T) block_topk_reg_kernel(const float* __restrict__ scores,
+                                                              const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                              int64_t cap, int32_t* __restrict__ ids) {
+    __shared__ int hist[TK_T / 32][256];
+    __shared__ int s_warp[33];
+    __shared__ int s_digit, s_above;
+    block_topk_reg_body<PER>(scores, steps, max_blocks, cap, ids, hist, s_warp, s_digit, s_above);
 }
 
 // ---- a query with more blocks than the register kernel holds (contexts past 4 * 1024 * TK_PER cells): the register
@@ -2470,13 +2479,12 @@ __device__ __forceinline__ void ad102_topk_rows(
 #endif
 
 template <bool ONLY_FAILED = false, bool AD102 = false>
-__global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
-                                                               const int32_t* __restrict__ steps, int64_t max_blocks,
-                                                               int64_t cap, int32_t* __restrict__ ids) {
-    if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
-    __shared__ int hist[TK_T / 32][256];
-    __shared__ int s_gt[TK_T / 32], s_eq[TK_T / 32];
-    __shared__ int s_digit, s_above;
+__device__ __forceinline__ void block_topk_wide_body(const float* __restrict__ scores,
+                                                     const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                     int64_t cap, int32_t* __restrict__ ids,
+                                                     int (&hist)[TK_T / 32][256],
+                                                     int (&s_gt)[TK_T / 32], int (&s_eq)[TK_T / 32],
+                                                     int& s_digit, int& s_above) {
     const int64_t qi = blockIdx.x;
     const int32_t* st = steps + qi * kStepCount;
     const int64_t n_kv = st[kStepNKv], n_bid = st[kStepNBid], width = st[kStepWidth];
@@ -2596,6 +2604,35 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         run_sel += __shfl_sync(0xffffffffu, ps, 31);
     }
 }
+
+template <bool ONLY_FAILED = false, bool AD102 = false>
+__global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
+                                                               const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                               int64_t cap, int32_t* __restrict__ ids) {
+    if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
+    __shared__ int hist[TK_T / 32][256];
+    __shared__ int s_gt[TK_T / 32], s_eq[TK_T / 32];
+    __shared__ int s_digit, s_above;
+    block_topk_wide_body<ONLY_FAILED, AD102>(scores, steps, max_blocks, cap, ids, hist, s_gt, s_eq, s_digit, s_above);
+}
+
+#if defined(__HIPCC__)
+// STRATA_TOPK_AUTO=1 (ported from Fork V2): decode window selects reg vs wide kernel on-device per query.
+template <int PER>
+__global__ void __launch_bounds__(TK_T) block_topk_auto_kernel(const float* __restrict__ scores,
+                                                               const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                               int64_t cap, int32_t* __restrict__ ids) {
+    __shared__ int hist[TK_T / 32][256];
+    __shared__ int s_warp[33];
+    __shared__ int s_gt[TK_T / 32], s_eq[TK_T / 32];
+    __shared__ int s_digit, s_above;
+    const int64_t n_bid = steps[(int64_t) blockIdx.x * kStepCount + kStepNBid];
+    if (n_bid + 1 <= (int64_t) TK_T * PER)
+        block_topk_reg_body<PER>(scores, steps, max_blocks, cap, ids, hist, s_warp, s_digit, s_above);
+    else
+        block_topk_wide_body<false, false>(scores, steps, max_blocks, cap, ids, hist, s_gt, s_eq, s_digit, s_above);
+}
+#endif
 
 
 // Block scores with every key block read ONCE for all of a call's queries (block_scores_kernel's grid is
@@ -5292,8 +5329,11 @@ void qsa_block_topk(const ::strata::operations::SelectorOp& dispatch_policy, con
     const int64_t kRegMinEnv=dispatch_policy.min_blocks;
     const int64_t kRegMinBlocks = kRegMinEnv >= 0 ? kRegMinEnv : ((qsa_halo_mode() != 0 || strata::core::r9700_pf_active()) ? (int64_t) 4096 : (int64_t) 7168);
     const bool too_small = counted && reach < kRegMinBlocks;
+    // STRATA_TOPK_AUTO=1: device-side reg vs wide selection for uncounted decode calls.
+    static const bool hip_auto = [] { const char* v = std::getenv("STRATA_TOPK_AUTO"); return v != nullptr && v[0] == '1'; }();
+    const bool use_auto = hip_auto && !counted && !old;
     // campaign3: `reach > fit` no longer forces the ref radix - the wide kernel below takes it (same ids).
-    if (old || too_small) {
+    if (!use_auto && (old || too_small)) {
 #else
     constexpr int64_t kWideMinBlocks = 4608;   // RTX 3060: a prompt batch below ~18K cells is faster on the ref
     const bool too_small = reach > fit && active_blocks > 0 && active_blocks < kWideMinBlocks;
@@ -5340,6 +5380,14 @@ void qsa_block_topk(const ::strata::operations::SelectorOp& dispatch_policy, con
         block_topk_wide_v2_kernel<<<(unsigned) nq, W2_T, 0, (cudaStream_t) stream>>>(scores, steps, max_blocks, cap, ids);
         const cudaError_t e = cudaGetLastError();
         if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_topk (w2 hip): %s\n", cudaGetErrorString(e)); std::exit(1); }
+        return;
+    }
+#endif
+#if defined(__HIPCC__)
+    if (use_auto) {
+        block_topk_auto_kernel<TK_PER><<<(unsigned) nq, TK_T, 0, (cudaStream_t) stream>>>(scores, steps, max_blocks, cap, ids);
+        const cudaError_t e = cudaGetLastError();
+        if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_topk (auto): %s\n", cudaGetErrorString(e)); std::exit(1); }
         return;
     }
 #endif

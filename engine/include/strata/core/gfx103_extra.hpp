@@ -106,6 +106,7 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_PF_DIRECT", "1"},
         {"STRATA_SPEC_COST", "0"},
         {"STRATA_TOPK_STREAM", "1"},
+        {"STRATA_TOPK_AUTO", "1"},
         {"STRATA_MULTI_BLOCK_ARGMAX", "1"},
         {"STRATA_EXPDEC_DOWN", "1"},
         {"STRATA_EXPDEC_R", "2"},

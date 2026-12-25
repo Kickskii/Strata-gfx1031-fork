@@ -123,6 +123,8 @@ void gr_write_cvec_norm_rs(float* R, const float* bo, const float* inj, int64_t 
 void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t* lo16_lo = nullptr);
 /// STRATA_HC_DOWNINJ=1: gr_silu over the LR down outputs of [down; inject] (stride ld), copying HC inject logits to inj.
 void gr_silu_inj(const float* lo, int64_t ld, uint16_t* lo16, float* inj, int64_t T, void* stream);
+/// STRATA_PF_SIDE_STREAM=1: event the next gdn_recurrence's output norm waits on before reading z.
+void gdn_set_z_ready(void* event);
 /// The BF16-weight GEMMs' activation image (gr_* kernels, to_bf16) in FP16 instead of BF16, on the current device.
 void set_act_f16(bool on);
 /// STRATA_F16_RANGE: count what the activation images convert to FP16 on this device (hf_sat): the largest |value| and
