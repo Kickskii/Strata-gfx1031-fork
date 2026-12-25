@@ -1618,6 +1618,16 @@ template<> struct Split<23> {   // IQ4_XS
         const float d = r.dw * __low2float(bq8_1[iqs / 4].ds);
         return d * sumi;
     }
+    __device__ static float apply_u(const W& r, const int (&u)[8], float d8) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            sumi = ggml_cuda_dp4a(r.v[j].x, u[j + 0], sumi);
+            sumi = ggml_cuda_dp4a(r.v[j].y, u[j + 4], sumi);
+        }
+        sumi *= r.ls - 32;
+        return r.dw * d8 * sumi;
+    }
 };
 template<> inline constexpr bool kSplit<42> = true;
 template<> struct Split<42> {   // Q2_0
@@ -1691,6 +1701,11 @@ template<> struct S27<12> {   // Q4_K
         const uint8_t* sc = (const uint8_t*) r.aux;
         const uint8_t* m = sc + 2;
         return vec_dot_q4_K_q8_1_impl_vmmq(r.v, u, sc, m, r.dm, d8);
+    }
+    __device__ static float apply_u(const W& r, const int (&uu)[QR4_K][2], const float (&d8)[QR4_K]) {
+        const uint8_t* sc = (const uint8_t*) r.aux;
+        const uint8_t* m = sc + 2;
+        return vec_dot_q4_K_q8_1_impl_vmmq(r.v, (const int*) uu, sc, m, r.dm, d8);
     }
 };
 template<> struct S27<13> {   // Q5_K
@@ -3688,18 +3703,47 @@ __global__ void __launch_bounds__(256, STRATA_EXPDEC_MINB) expdec_down16_kernel(
                     const int row = row0 + r;
                     if (row >= nrow) break;
                     const uint8_t* __restrict__ wr = blob + (size_t) row * L.d_row;
-                    const typename S::W w = S::template load<true>(wr, kbx, iqs, s_grid_buf);
-                    if (n == 1) {
-                        int u[8];
-                        ed_load_u<16>(s_u, 0, t, u);
-                        const float val = ed_warp_sum_16(__fadd_rn(S::apply_u(w, u, s_ds[t]), 0.0f));
-                        if (t == 0) out[(size_t) ent_dst[e] * L.n_embd + row] = val;
-                    } else {
+                    if constexpr (TD == 12) {
+                        const int sub = t & 15;
+                        const int bq8_offset = 2 * (sub >> 2), wi = sub & 3;
+                        const typename S::W w0 = S::template load<true>(wr, 0, 2 * sub, s_grid_buf);
+                        const typename S::W w1 = S::template load<true>(wr, 1, 2 * sub, s_grid_buf);
                         for (int c = 0; c < n; ++c) {
-                            int u[8];
-                            ed_load_u<16>(s_u, c, t, u);
-                            const float val = ed_warp_sum_16(__fadd_rn(S::apply_u(w, u, s_ds[c * 16 + t]), 0.0f));
+                            int uu[QR4_K][2];
+                            float d8[QR4_K];
+                            float s0 = 0.0f, s1 = 0.0f;
+#pragma unroll
+                            for (int hb = 0; hb < 2; ++hb) {
+#pragma unroll
+                                for (int i = 0; i < QR4_K; ++i) {
+                                    const int b = hb * 8 + bq8_offset + i;
+                                    int u[8];
+                                    ed_load_u<16>(s_u, c, b, u);
+                                    uu[i][0] = u[wi];
+                                    uu[i][1] = u[wi + 4];
+                                    d8[i] = s_ds[c * 16 + b];
+                                }
+                                const float call = S::apply_u(hb == 0 ? w0 : w1, uu, d8);
+                                if (hb == 0) s0 = __fadd_rn(call, 0.0f);
+                                else s1 = call;
+                            }
+                            const float val = ed_warp_sum_16(__fadd_rn(s0, s1));
                             if (t == 0) out[(size_t) ent_dst[e + c] * L.n_embd + row] = val;
+                        }
+                    } else {
+                        const typename S::W w = S::template load<true>(wr, kbx, iqs, s_grid_buf);
+                        if (n == 1) {
+                            int u[8];
+                            ed_load_u<16>(s_u, 0, t, u);
+                            const float val = ed_warp_sum_16(__fadd_rn(S::apply_u(w, u, s_ds[t]), 0.0f));
+                            if (t == 0) out[(size_t) ent_dst[e] * L.n_embd + row] = val;
+                        } else {
+                            for (int c = 0; c < n; ++c) {
+                                int u[8];
+                                ed_load_u<16>(s_u, c, t, u);
+                                const float val = ed_warp_sum_16(__fadd_rn(S::apply_u(w, u, s_ds[c * 16 + t]), 0.0f));
+                                if (t == 0) out[(size_t) ent_dst[e + c] * L.n_embd + row] = val;
+                            }
                         }
                     }
                 }
@@ -5114,20 +5158,26 @@ int env_int_or(const char* name, int dflt) {
 // read at first use (not at load), so a per-architecture default set at start (nv_defaults.hpp) is seen; native_expert_set_expdec overrides
 int g_expdec = -1;
 int expdec_mode() { if (g_expdec < 0) g_expdec = env_on("STRATA_EXPDEC") ? 1 : 0; return g_expdec; }
-int g_expdec_r = env_int_or("STRATA_EXPDEC_R", 1);          // gate/up rows per lane: 1, 2 (bench: R=1 wins on the 2080 Ti)
-int g_expdec_dr = env_int_or("STRATA_EXPDEC_DR", 4);        // down rows per lane: 1, 2, 4 (Q2_0: R=4 wins on both cards)
-int g_expdec_minb = env_int_or("STRATA_EXPDEC_MINB", STRATA_EXPDEC_MINB);   // gate/up __launch_bounds__ min blocks: 2 (<= 128 regs) or 4 (<= 64)
+// Lazily read after per-arch defaults (gfx103_extra.hpp) run in main(), while native_expert_set_expdec_params still overrides.
+int g_expdec_r = -1;          // gate/up rows per lane: 1, 2
+int g_expdec_dr = -1;         // down rows per lane: 1, 2, 4
+int g_expdec_minb = -1;       // gate/up __launch_bounds__ min blocks: 2 (<= 128 regs) or 4 (<= 64)
 int g_expdec_d20 = env_int_or("STRATA_EXPDEC_D20", 0);      // 1: EXPDEC also for the IQ4_NL down (bench: no gain, default kernel)
-// 1: EXPDEC for the down too (Q2_0; IQ4_NL with _D20).  Default 0: in the engine (nsys of a 131k decode on a 2080 Ti) the Q2_0 down
-// with EXPDEC was ~10% slower than the default kernel although the bench alone had it at 0.78.  Read at first use, so a per-architecture
-// default set at start (arch_defaults.cpp: gfx12) is seen; native_expert_set_expdec_params overrides.
 int g_expdec_down = -1;
 int expdec_down_on() { if (g_expdec_down < 0) g_expdec_down = env_int_or("STRATA_EXPDEC_DOWN", 0) != 0 ? 1 : 0; return g_expdec_down; }
-int g_expdec_rb = env_int_or("STRATA_EXPDEC_RB", 0);        // gate/up rows per block (0 = auto)
-int g_expdec_drb = env_int_or("STRATA_EXPDEC_DRB", 0);      // down rows per block (0 = auto)
-int g_expdec_minblk = env_int_or("STRATA_EXPDEC_MINBLK", 800);   // auto: the most rows per block that keep this many blocks
-int expdec_r() { return g_expdec_r == 2 ? 2 : 1; }
-int expdec_dr() { return g_expdec_dr == 1 || g_expdec_dr == 2 ? g_expdec_dr : 4; }
+int g_expdec_rb = -1;         // gate/up rows per block (0 = auto)
+int g_expdec_drb = -1;        // down rows per block (0 = auto)
+int g_expdec_minblk = -1;     // auto: the most rows per block that keep this many blocks
+void expdec_ensure_env() {
+    if (g_expdec_r < 0) g_expdec_r = env_int_or("STRATA_EXPDEC_R", 1);
+    if (g_expdec_dr < 0) g_expdec_dr = env_int_or("STRATA_EXPDEC_DR", 4);
+    if (g_expdec_minb < 0) g_expdec_minb = env_int_or("STRATA_EXPDEC_MINB", STRATA_EXPDEC_MINB);
+    if (g_expdec_rb < 0) g_expdec_rb = env_int_or("STRATA_EXPDEC_RB", 0);
+    if (g_expdec_drb < 0) g_expdec_drb = env_int_or("STRATA_EXPDEC_DRB", 0);
+    if (g_expdec_minblk < 0) g_expdec_minblk = env_int_or("STRATA_EXPDEC_MINBLK", 800);
+}
+int expdec_r() { expdec_ensure_env(); return g_expdec_r == 2 ? 2 : 1; }
+int expdec_dr() { expdec_ensure_env(); return g_expdec_dr == 1 || g_expdec_dr == 2 ? g_expdec_dr : 4; }
 
 bool expdec_gu_ok(const NativeExpertLayout& L) {
     const bool fmt = L.gu_type == 16 || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22;
@@ -5139,7 +5189,7 @@ bool expdec_gu_ok(const NativeExpertLayout& L) {
     return fmt && L.had_block == 0 && L.tail_off == 0 && L.n_embd == 32 * ED_XB && L.n_ff % 64 == 0 && L.n_ff > 0;
 }
 bool expdec_down_ok(const NativeExpertLayout& L) {
-    const bool iq_ok = (ED_HB == 16) && (L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 || L.d_type == 22) && strata::core::q4_opt_enabled();
+    const bool iq_ok = (ED_HB == 16) && (L.d_type == 12 || L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 || L.d_type == 22 || L.d_type == 23) && strata::core::q4_opt_enabled();
     const bool legacy_ok = (ED_HB == 20) && ((L.d_type == 20 && g_expdec_d20) || L.d_type == 42);
     return expdec_down_on() && L.had_block == 0 && L.tail_off == 0 && (iq_ok || legacy_ok) && L.n_ff == 32 * ED_HB && L.n_embd % 128 == 0 &&
            L.n_embd > 0;
@@ -5147,6 +5197,7 @@ bool expdec_down_ok(const NativeExpertLayout& L) {
 // rows per block: `knob` rounded up to the rows per pass, or (0) doubled from one pass while ceil(nrow / rb) x
 // cap_groups blocks stay >= g_expdec_minblk (cap_groups: the launch's group rows; every block row g >= n_groups returns)
 int expdec_rows_per_block(int nrow, int rpp, int64_t cap_groups, int knob) {
+    expdec_ensure_env();
     if (knob > 0) {
         int rb = (knob + rpp - 1) / rpp * rpp;
         return rb > nrow ? nrow : rb;
@@ -5196,6 +5247,7 @@ void expdec_note(const NativeExpertLayout& L, bool gu, bool taken, cudaStream_t 
                      gu ? "gate/up" : "down", ty, (long long) L.n_embd, (long long) L.n_ff);
         return;
     }
+    expdec_ensure_env();
     if (gu) {
         const int R = expdec_r(), rb = expdec_rows_per_block(2 * (int) L.n_ff, 16 * R, cap_groups, g_expdec_rb);
         std::fprintf(stderr, "strata expdec: CUDA%d gate/up type %d: expdec_gu_kernel R %d MINB %d, %d rows per block, grid %d x %lld "
@@ -5203,7 +5255,7 @@ void expdec_note(const NativeExpertLayout& L, bool gu, bool taken, cudaStream_t 
                      (long long) gy, (long long) cap_groups, cs != cudaStreamCaptureStatusNone ? ", captured into a graph" : "");
     } else {
         const int R = expdec_dr(), lanes = ty == 20 ? 8 : 16;
-        const bool is_d16 = L.n_ff == 32 * 16 && (ty == 16 || ty == 17 || ty == 18 || ty == 21 || ty == 22);
+        const bool is_d16 = L.n_ff == 32 * 16 && (ty == 12 || ty == 16 || ty == 17 || ty == 18 || ty == 21 || ty == 22 || ty == 23);
         const int rb = expdec_rows_per_block((int) L.n_embd, (256 / lanes) * R, cap_groups, g_expdec_drb);
         std::fprintf(stderr, "strata expdec: CUDA%d down type %d: %s R %d, %d rows per block, grid %d x %lld "
                              "(cap %lld groups)%s\n", dev, ty, is_d16 ? "expdec_down16_kernel" : "expdec_down_kernel",
@@ -5268,12 +5320,14 @@ bool expdec_down(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cu
     if (!expdec_mode() || g_old_kernels) return false;
     if (!expdec_down_ok(L)) { expdec_note(L, false, false, s, gy, cap_groups); return false; }
     expdec_note(L, false, true, s, gy, cap_groups);
-    if (L.n_ff == 32 * 16 && (L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 || L.d_type == 22)) {
+    if (L.n_ff == 32 * 16 && (L.d_type == 12 || L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 || L.d_type == 22 || L.d_type == 23)) {
         switch (L.d_type) {
+            case 12: expdec_down16_t<12>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
             case 16: expdec_down16_t<16>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
             case 17: expdec_down16_t<17>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
             case 18: expdec_down16_t<18>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
             case 21: expdec_down16_t<21>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
+            case 23: expdec_down16_t<23>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
             default: expdec_down16_t<22>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out); break;
         }
         return true;
@@ -9057,6 +9111,7 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
 void native_expert_set_expdec(int on) { g_expdec = on < 0 ? -1 : (on ? 1 : 0); }
 int native_expert_expdec() { return expdec_mode(); }
 void native_expert_set_expdec_params(const NativeExpertExpdecParams& p) {
+    expdec_ensure_env();
     if (p.gu_rows_per_lane > 0) g_expdec_r = p.gu_rows_per_lane;
     if (p.down_rows_per_lane > 0) g_expdec_dr = p.down_rows_per_lane;
     if (p.gu_min_blocks_per_sm > 0) g_expdec_minb = p.gu_min_blocks_per_sm;
@@ -9067,6 +9122,7 @@ void native_expert_set_expdec_params(const NativeExpertExpdecParams& p) {
     if (p.min_blocks > 0) g_expdec_minblk = p.min_blocks;
 }
 NativeExpertExpdecParams native_expert_expdec_params() {
+    expdec_ensure_env();
     NativeExpertExpdecParams p;
     p.gu_rows_per_lane = expdec_r();
     p.down_rows_per_lane = expdec_dr();

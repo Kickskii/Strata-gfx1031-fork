@@ -72,7 +72,7 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_PLE_BATCH", "1"},
         {"STRATA_HEAD_MIX_MULTI", "1"},
         {"STRATA_SMALL_UNR", "3"},
-        {"STRATA_GR_Q32_G", "2"},
+        {"STRATA_GR_Q32_G", "1"},
         {"STRATA_GR_Q8_PFS", "1"},
         {"STRATA_Q4_ARCH", "1"},
         {"STRATA_PF_IQ2S", "1"},
@@ -98,6 +98,8 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_MMVQ_ROW", "1"},
         {"STRATA_HC_Q8", "1"},
         {"STRATA_HC_DOWNINJ", "1"},
+        {"STRATA_HC_DOWNSK", "8"},
+        {"STRATA_HC_UPMIX16", "1"},
         {"STRATA_PF_SIDE_STREAM", "1"},
         {"STRATA_DENSE_I8", "1"},
         {"STRATA_DENSE_I8_F32O", "1"},
@@ -109,9 +111,9 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_TOPK_AUTO", "1"},
         {"STRATA_MULTI_BLOCK_ARGMAX", "1"},
         {"STRATA_EXPDEC_DOWN", "1"},
-        {"STRATA_EXPDEC_R", "2"},
+        {"STRATA_EXPDEC_R", "1"},
         {"STRATA_EXPDEC_DR", "4"},
-        {"STRATA_EXPDEC_MINB", "2"},
+        {"STRATA_EXPDEC_MINB", "4"},
     };
     if (!windows) {
         // On Windows AMD ROCclr, capturing STRATA_PCIE_SIDE=1 leaks ~115 MiB across graph widths 2-5

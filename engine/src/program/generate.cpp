@@ -5659,7 +5659,7 @@ int main(int argc, char** argv) {
                     {"STRATA_GDN_SPLIT", "1"},
                     {"STRATA_QFUSE", "1"},
                     {"STRATA_SMALL_UNR", "3"},
-                    {"STRATA_GR_Q32_G", "2"},
+                    {"STRATA_GR_Q32_G", "1"},
                     {"STRATA_GR_Q8_PFS", "1"},
                     {"STRATA_GDN_HEAD", "1"},
                     {"STRATA_GDN_PP", "2"},

@@ -6535,9 +6535,25 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 bool hdown_silu = false;
                 static const bool hc_downinj = [] { const char* e = std::getenv("STRATA_HC_DOWNINJ"); return e && e[0] == '1'; }();
+                static const int hc_downsk = [] {
+                    const char* e = std::getenv("STRATA_HC_DOWNSK");
+                    const int s = e ? std::atoi(e) : 0;
+                    return s >= 1 && s <= 31 ? s : 0;
+                }();
                 bool downinj = false;
 #if defined(__HIPCC__) || defined(STRATA_USE_HIP)
-                if (hc_downinj && m.f16_io && !xf16 && !hcd && !hdown && !inj_ready && ldx == D && !m.xn16_lo && !m.lo16_lo &&
+                if (hc_downsk > 0 && hc_downsk * (LR + HC) <= D && m.f16_io && !xf16 && !hcd && !hdown && !inj_ready &&
+                    ldx == D && !m.xn16_lo && !m.lo16_lo && wd->q8_scale == nullptr && wi->q8_scale == nullptr &&
+                    wd->kind == core::WeightKind::Bf16InF32 && wi->kind == core::WeightKind::Bf16InF32 &&
+                    wd->data && wi->data && wd->ne0 == D && wd->ne1 == LR && wi->ne0 == D && wi->ne1 == HC &&
+                    m.gemm.hc_down_sk(m.xn16, (const uint16_t*) wd->data, LR, (const uint16_t*) wi->data, HC, m.gated,
+                                      T, D, hc_downsk)) {
+                    gr_silu_inj_sk(m.gated, hc_downsk, m.lo16, inj_cur, T, m.cs);
+                    inj_ready = true;
+                    hdown_silu = true;
+                    downinj = true;
+                }
+                if (!downinj && (hc_downinj || hc_downsk > 0) && m.f16_io && !xf16 && !hcd && !hdown && !inj_ready && ldx == D && !m.xn16_lo && !m.lo16_lo &&
                     wd->q8_scale == nullptr && wi->q8_scale == nullptr &&
                     wd->kind == core::WeightKind::Bf16InF32 && wi->kind == core::WeightKind::Bf16InF32 &&
                     wd->data && wi->data && wd->ne0 == D && wd->ne1 == LR && wi->ne0 == D && wi->ne1 == HC) {
@@ -6653,6 +6669,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         upmixed = gr_upmix(m.lo16, (const uint16_t*) wu->data, use_r16 ? reinterpret_cast<const float*>(m.Rb16) : m.R,
                                            m.grs, (const float*) wn->data, mixed_out, m.mixed_bf, mixed_h_out, T, m.cs, use_r16);
                     }
+                }
+                static const bool hc_upmix16 = [] { const char* e = std::getenv("STRATA_HC_UPMIX16"); return e && e[0] == '1'; }();
+                if (!upmixed && hc_upmix16 && m.f16_io && T >= pf_switch_min_t() && wu->q8_scale == nullptr && !gr_unfused() &&
+                    !m.lo16_lo && !m.mixed_bf_lo && !use_r16 && wu->kind == core::WeightKind::Bf16InF32 && wu->data &&
+                    wu->ne0 == LR && wu->ne1 == D) {
+                    upmixed = gr_upmix16(m.lo16, (const uint16_t*) wu->data, m.R, m.grs, (const float*) wn->data,
+                                         mixed_out, m.mixed_bf, mixed_h_out, T, m.cs);
                 }
                 static const bool i8_upmix_env = [] {
                     const char* a = std::getenv("STRATA_DENSE_I8"), *b = std::getenv("STRATA_DENSE_I8_UPMIX");
