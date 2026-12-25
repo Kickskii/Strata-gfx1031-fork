@@ -102,6 +102,9 @@ public:
     struct Upmix { const float* R; const float* rs; const float* w; float* mixed; uint16_t* mixed16; uint16_t* mixed_h; int64_t n_embd; };
     void upmix_once(const Upmix& u) { upmix_ = u; upmix_set_ = true; upmixed_ = false; }
     bool take_upmixed() { const bool u = upmixed_; upmix_set_ = false; upmixed_ = false; return u; }
+    /// STRATA_PF_NOWIDEN: keep the next FP16-out product's output as FP16 halves at the start of each FP32 row.
+    void keep_f16_next() { keep_f16_ = true; }
+    bool kept_f16() const { return kept_f16_; }
     void set_f16_io(bool on) { f16_io_ = on; }
     /// Disable MXFP8 weight-pointer caching for the next bf16() call when W points to a reused scratch buffer.
     void set_bf16_nocache(bool nocache) { mxfp8_nocache_ = nocache; }
@@ -194,6 +197,7 @@ private:
     Upmix upmix_{};
     bool upmix_set_ = false;
     bool upmixed_ = false;
+    bool keep_f16_ = false, kept_f16_ = false;
     void* mxfp8_state_ = nullptr;     // CUDA 12.8+ sm_120+: cuBLASLt MXFP8 (VEC32_UE8M0) dense prefill state
 #ifdef STRATA_RTX30_CUDA
     void* ampere_i8_state_ = nullptr; // CUDA 12.8+ sm_86 (STRATA_RTX30_Q4=1 fast): cuBLASLt INT8 / 16F dense prefill state
@@ -237,7 +241,8 @@ private:
     void* mmq_buf_ = nullptr;
     bool mmq_failed_ = false;
     /// Y = X . W^T with FP16 out, written into Y's own rows and widened there (no buffer): prompt_f16() only.
-    void f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy);
+    void f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy,
+                     bool keep_f16 = false);
     bool mxfp8_nocache_ = false;
 };
 

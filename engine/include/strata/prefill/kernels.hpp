@@ -40,7 +40,7 @@ bool gr_upmix16(const uint16_t* lo16, const uint16_t* w_up, const float* R, cons
 bool gr_upmix_swz(int on);
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,
                       float* rs, uint16_t* xn16, int64_t T, void* stream, uint16_t* xn16_lo = nullptr,
-                      int64_t ldx = 0, bool f16img = false, bool r16 = false);
+                      int64_t ldx = 0, bool f16img = false, bool r16 = false, bool bo_f16 = false);
 /// CUDA (STRATA_PF_FUSE_COMBINE_WRITE, desktop sm_120 default on / =0 opt-out): returns whether the 1-block-per-token
 /// fused write / MoE-combine+write path is enabled on the current CUDA device.
 bool pf_fuse_combine_write_on();
@@ -156,12 +156,14 @@ void f32_to_r16(const float* src, uint16_t* dst, int64_t n, void* stream);
 void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate, float* beta, int64_t T, void* stream);
 /// The 4-tap causal conv + SiLU over the chunk (history [C][3] in, updated to the chunk's last three inputs), then
 /// the L2 norm of the q and k heads of every token.  h: [T, C].
-void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream);
+void widen16_rows(float* Y, int64_t n, int64_t ldy, int64_t T, void* stream);
+void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream,
+              bool qkv_f16 = false);
 /// The recurrence over the chunk, state in registers; y16[t] = rmsnorm(o) * gamma * sigmoid(z) in FP16 (what the
 /// out projection reads); y is FP32 scratch.
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
                     const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream,
-                    int64_t ld16 = 0);   // ld16: y16's row stride (0 = 6144; S23 STRATA_PF_PAD pads it)
+                    int64_t ld16 = 0, bool z_f16 = false);   // ld16: y16's row stride (0 = 6144; S23 STRATA_PF_PAD pads it)
 /// The kernels behind gdn_recurrence, for the parity test: 0 = the column-split kernels + the norm kernel (or the
 /// one-block-per-head kernel under STRATA_GDN_REC_HEADS), 1 = four lanes per column (no barrier per token) + the grid-stride norm, 2 = the
 /// one-block-per-head kernel (its fused norm rounds differently).  0 and 1 give the same bits.  On HIP, 0 and 1 run the opt-in
