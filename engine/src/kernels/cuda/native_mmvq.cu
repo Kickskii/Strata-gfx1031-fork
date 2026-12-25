@@ -3774,6 +3774,115 @@ void wave_launch(const void* weights, const void* x_q8_1, float* y, int n_in, in
 }
 #define STRATA_WAVE_MMVQ(...) \
     if (!g_wave_off) { wave_launch<__VA_ARGS__>(weights, x_q8_1, y, n_in, n_out, ncols, stream); launch_check(); return; }
+#elif defined(__HIPCC__)
+// Ported from Fork V2: STRATA_MMVQ_ROW=1 (opt-in, wave32 AMD; bitwise exact): one wavefront per R rows, zero LDS.
+int mmvq_row_env(const char* name, int dflt) {
+    const char* v = std::getenv(name);
+    return v != nullptr && v[0] != '\0' ? std::atoi(v) : dflt;
+}
+template<typename F, int NCOLS, int R, bool TS>
+__device__ __forceinline__ void mmvq_row_body(const typename F::Block* __restrict__ w, const Q81Block* __restrict__ x,
+                                              float* __restrict__ y, int n_in, int n_out, int row0, int lane) {
+    const int blocks_per_row = n_in / F::DIV;
+    const int x_stride = n_in / Q8K;
+    float tot[NCOLS][R];
+#pragma unroll
+    for (int v = 0; v < WARPS; ++v) {
+        const int tid = WARP * v + lane;
+        const int kqs = F::kqs(tid);
+        float tmp[NCOLS][R] = {};
+        for (int kbx = tid / F::T; kbx < blocks_per_row; kbx += F::BPI) {
+            const int kby = kbx * F::KBY;
+#pragma unroll
+            for (int i = 0; i < R; ++i) {
+                if (row0 + i < n_out) {
+                    const typename F::W wv = F::load(w + std::size_t(row0 + i) * blocks_per_row + kbx, kqs);
+#pragma unroll
+                    for (int j = 0; j < NCOLS; ++j) tmp[j][i] += F::apply(wv, x + std::size_t(j) * x_stride + kby, kqs);
+                }
+            }
+        }
+#pragma unroll
+        for (int j = 0; j < NCOLS; ++j)
+#pragma unroll
+            for (int i = 0; i < R; ++i) tot[j][i] = v == 0 ? tmp[j][i] : tot[j][i] + tmp[j][i];
+    }
+    if constexpr (TS) {
+        constexpr int V = NCOLS * R, P = s26ts::pow2_ceil(V);
+        float v[P];
+#pragma unroll
+        for (int k = 0; k < P; ++k) v[k] = k < V ? tot[k / R][k % R] : 0.0f;
+        const float sum = s26ts::tsum<P>(v, lane);
+        const int k = s26ts::tsum_token<P>(lane);
+        const int j = k / R, i = k % R;
+        if (lane == s26ts::tsum_lane<P>(k) && k < V && row0 + i < n_out) y[std::size_t(j) * n_out + row0 + i] = sum;
+        return;
+    }
+#pragma unroll
+    for (int j = 0; j < NCOLS; ++j)
+#pragma unroll
+        for (int i = 0; i < R; ++i) {
+            const float sum = warp_sum(tot[j][i]);
+            if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * n_out + row0 + i] = sum;
+        }
+}
+template<typename F, int NCOLS, int R, bool TS>
+__launch_bounds__(256)
+__global__ void native_mmvq_row_kernel(const typename F::Block* __restrict__ w, const Q81Block* __restrict__ x,
+                                       float* __restrict__ y, int n_in, int n_out) {
+    const int row0 = (int(blockIdx.x) * int(blockDim.y) + int(threadIdx.y)) * R;
+    if (row0 >= n_out) return;
+    mmvq_row_body<F, NCOLS, R, TS>(w, x, y, n_in, n_out, row0, int(threadIdx.x));
+}
+template<typename F, int NCOLS>
+void row_launch_n(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int r, int wv, cudaStream_t s) {
+    const auto* w = static_cast<const typename F::Block*>(weights);
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const bool ts = s26_tsum_on();
+    const unsigned blocks = unsigned((std::size_t(n_out) + std::size_t(r) * wv - 1) / (std::size_t(r) * wv));
+    const dim3 threads(WARP, unsigned(wv));
+#define STRATA_ROW_GO(R_) \
+    do { if (ts) native_mmvq_row_kernel<F, NCOLS, R_, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out); \
+         else native_mmvq_row_kernel<F, NCOLS, R_, false><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out); } while (0)
+    if (r == 1) STRATA_ROW_GO(1);
+    else if (r == 2) STRATA_ROW_GO(2);
+    else if constexpr (NCOLS <= 8) STRATA_ROW_GO(4);
+    else STRATA_ROW_GO(2);
+#undef STRATA_ROW_GO
+}
+template<typename F> struct RowTable { static constexpr int kind = 0, min_out = 1 << 30; };
+template<> struct RowTable<Q6KTraits> { static constexpr int kind = 2, min_out = 1024; };
+template<> struct RowTable<Q5KTraits> { static constexpr int kind = 1, min_out = 1024; };
+template<> struct RowTable<Q4KTraits> { static constexpr int kind = 1, min_out = 1024; };
+template<> struct RowTable<IQ4XSTraits> { static constexpr int kind = 1, min_out = 1024; };
+template<> struct RowTable<SmallTraits<Q40Block, 4>> { static constexpr int kind = 1, min_out = 4096; };
+template<typename F>
+bool row_launch(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {
+    static const int env_on = mmvq_row_env("STRATA_MMVQ_ROW", 0);
+    if (env_on == 0 || ncols < 1 || ncols > 8) return false;
+    const int kind = RowTable<F>::kind;
+    if (env_on < 2 && (kind == 0 || n_out < RowTable<F>::min_out)) return false;
+    static const int env_r = mmvq_row_env("STRATA_MMVQ_ROW_R", 0), env_w = mmvq_row_env("STRATA_MMVQ_ROW_W", 0);
+    int r = env_r > 0 ? env_r : (ncols <= (kind == 2 ? 3 : 2) ? 1 : 2);
+    while (r > 1 && r * ncols > 32) r >>= 1;
+    int wv = env_w > 0 ? env_w : 1;
+    wv = wv >= 8 ? 8 : wv >= 4 ? 4 : wv >= 2 ? 2 : 1;
+    const auto s = static_cast<cudaStream_t>(stream);
+    switch (ncols) {
+        case 1: row_launch_n<F, 1>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 2: row_launch_n<F, 2>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 3: row_launch_n<F, 3>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 4: row_launch_n<F, 4>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 5: row_launch_n<F, 5>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 6: row_launch_n<F, 6>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 7: row_launch_n<F, 7>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        case 8: row_launch_n<F, 8>(weights, x_q8_1, y, n_in, n_out, r, wv, s); break;
+        default: return false;
+    }
+    return true;
+}
+#define STRATA_WAVE_MMVQ(...) \
+    if (row_launch<__VA_ARGS__>(weights, x_q8_1, y, n_in, n_out, ncols, stream)) { launch_check(); return; }
 #else
 #define STRATA_WAVE_MMVQ(...)
 #endif

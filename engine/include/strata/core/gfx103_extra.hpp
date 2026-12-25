@@ -60,7 +60,7 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         // 8-12 GB gfx1031/gfx1032 keep that VRAM in the expert cache (+1,228 slots, +8.5% hit rate).
         {"STRATA_MMVF_ROWS", "1"},
         {"STRATA_ATTN_MERGE_V2", "1"},
-        {"STRATA_ATTN_V3", "1"},
+        // STRATA_ATTN_V3=1 is opt-in only on Wave32 HIP (INT8 KV only); leaving it on hung layer 1 on RX 6800M.
         {"STRATA_SELECT_LONG", "1"},
         {"STRATA_EXPERT_V2", "1"},
         {"STRATA_EXPERT_V2K", "1"},
@@ -74,15 +74,59 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_SMALL_UNR", "3"},
         {"STRATA_GR_Q32_G", "2"},
         {"STRATA_GR_Q8_PFS", "1"},
-        {"STRATA_PCIE_SIDE", "1"},
+        {"STRATA_Q4_ARCH", "1"},
+        {"STRATA_PF_IQ2S", "1"},
+        {"STRATA_PF_IQ3", "1"},
+        {"STRATA_PF_IQ_TJ", "1"},
+        {"STRATA_PF_NL", "1"},
+        {"STRATA_PF_NL_TJ", "1"},
+        {"STRATA_PF_NL_PERM", "1"},
+        {"STRATA_PF_Q4_WIDE", "1"},
+        {"STRATA_PF_Q2", "1"},
+        {"STRATA_PF_Q51", "1"},
+        {"STRATA_PF_NOWIDEN", "1"},
+        {"STRATA_QUANT_GATHER", "1"},
+        {"STRATA_MMQ_RESIDENT_SORT_NE", "1"},
+        {"STRATA_MTP_FUSE_HEAD_GR", "1"},
+        {"STRATA_GR_NORM_FAST", "1"},
+        {"STRATA_NORM_ROPE", "1"},
+        {"STRATA_HC_WIDE", "1"},
+        {"STRATA_HEAD_WIDE2", "1"},
+        {"STRATA_EXPERT_I8", "0"},
+        {"STRATA_SELECT_SIMT", "1"},
+        {"STRATA_EXP_MODE", "0"},
+        {"STRATA_MMVQ_ROW", "1"},
+        {"STRATA_HC_Q8", "1"},
+        {"STRATA_HC_DOWNINJ", "1"},
+        {"STRATA_PF_SIDE_STREAM", "1"},
+        {"STRATA_DENSE_I8", "1"},
+        {"STRATA_DENSE_I8_F32O", "1"},
+        {"STRATA_DENSE_I8_UPMIX", "1"},
+        {"STRATA_PREFILL_MMQ", "1"},
+        {"STRATA_PF_DIRECT", "1"},
+        {"STRATA_SPEC_COST", "0"},
+        {"STRATA_TOPK_STREAM", "1"},
+        {"STRATA_MULTI_BLOCK_ARGMAX", "1"},
+        {"STRATA_EXPDEC_DOWN", "1"},
+        {"STRATA_EXPDEC_R", "2"},
+        {"STRATA_EXPDEC_DR", "4"},
+        {"STRATA_EXPDEC_MINB", "2"},
     };
+    if (!windows) {
+        // On Windows AMD ROCclr, capturing STRATA_PCIE_SIDE=1 leaks ~115 MiB across graph widths 2-5
+        // and stalls capture/replay by 2-3x; GPU_ENABLE_PAL_SDMA=1 doubles width-1 replay latency.
+        t.push_back({"STRATA_PCIE_SIDE", "1"});
+    }
     if (strata::kernels::gfx_arch_is(gcn_arch, "gfx1030")) {
         t.push_back({"STRATA_Q8_PACKED", "1"});
         t.push_back({"STRATA_Q6_PACKED", "1"});
     }
     if (windows) {
-        t.push_back({"STRATA_VERIFY_ASYNC_LAUNCH", "1"});
-        t.push_back({"GPU_ENABLE_PAL_SDMA", "1"});
+        // STRATA_VERIFY_ASYNC_LAUNCH=1 caused 0x119 BSODs on RX 6800M (gfx1031) Windows WDDM;
+        // Fork V2 only enables it on gfx1151 (Strix Halo).
+        t.push_back({"STRATA_VERIFY_ASYNC_LAUNCH", "0"});
+        // On-device VRAM hit planning + pcie_frac 0.00 (+5.3 tok/s verified on RX 6800M).
+        t.push_back({"STRATA_VERIFY_DEVICE_HITS", "1"});
     }
     return t;
 }

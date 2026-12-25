@@ -18,6 +18,7 @@
 
 #ifdef STRATA_USE_HIP
 #include "wmma_gemm.h"
+#include "dense_i8.h"   // Fork V2: STRATA_DENSE_I8 (sdot4 128x128 W8A8 dense prompt GEMMs)
 #endif
 
 #include <cublas_v2.h>
@@ -87,6 +88,7 @@
 #endif
 #if defined(__HIPCC__) && defined(STRATA_ROCBLAS_AVAILABLE)
 #include "rocblas_tuning.hpp"
+#include "strata/core/rocblas_lib_hash.hpp"
 #include "strata/core/amd_community.hpp"
 #include <hip/hip_runtime_api.h>
 #include <rocblas/rocblas.h>
@@ -925,13 +927,17 @@ std::unique_ptr<RocBlasState> create_rocblas_state(void* stream) {
     }
     std::string arch(properties.gcnArchName);
     if (const auto suffix = arch.find(':'); suffix != std::string::npos) arch.resize(suffix);
+    const int mp = properties.multiProcessorCount;
     std::filesystem::path file(path);
     std::error_code ec;
     if (std::filesystem::is_directory(file, ec)) {
-        // the table of this card and this rocBLAS build (its version string, trailing dots dropped)
-        std::string tag(version);
-        while (!tag.empty() && tag.back() == '.') tag.pop_back();
-        file /= arch + "-rocblas-" + tag + ".txt";
+        // the table of this card and this rocBLAS build: per-device cache (tune_rocblas --to-cache), else mp-specific, else arch-specific
+        const std::string tag = strata::prefill::rocblas_tuning::version_tag(version);
+        const std::string own = strata::prefill::rocblas_tuning::cache_path(arch, mp, version, "");
+        const std::filesystem::path width = file / (arch + "-mp" + std::to_string(mp) + "-rocblas-" + tag + ".txt");
+        if (!own.empty() && std::filesystem::is_regular_file(own, ec)) file = own;
+        else if (std::filesystem::is_regular_file(width, ec)) file = width;
+        else file /= arch + "-rocblas-" + tag + ".txt";
     }
     // The community-made tables (strata/core/amd_community.hpp) load only with STRATA_AMD_COMMUNITY_TUNING on (the default).
     if (!strata::amd_community::rocblas_table_allowed(arch, version)) {
@@ -940,10 +946,21 @@ std::unique_ptr<RocBlasState> create_rocblas_state(void* stream) {
         return nullptr;
     }
     std::string error;
-    if (!state->table.load(file.string(), arch, version, error)) {
-        std::fprintf(stderr, "prefill gemm: %s (%s); rocBLAS's default kernels run\n", error.c_str(),
-                     file.string().c_str());
+    const std::string os_tag = strata::core::rocblas_fp::current_os_tag();
+    const std::string lib_hash =
+        strata::core::rocblas_fp::rocblas_lib_sha256_16(reinterpret_cast<const void*>(&rocblas_get_version_string));
+    const char* req_v2 = std::getenv("STRATA_REQUIRE_V2_TUNING");
+    const bool allow_v1_win = !(req_v2 != nullptr && req_v2[0] == '1');
+    if (!state->table.load(file.string(), arch, version, os_tag, lib_hash, allow_v1_win, error)) {
+        std::fprintf(stderr, "prefill gemm: [FALLBACK] %s (%s, runtime=%s os=%s lib=%s); rocBLAS's default kernels run\n",
+                     error.c_str(), file.string().c_str(), version, os_tag.c_str(), lib_hash.c_str());
         return nullptr;
+    }
+    if (state->table.mp() > 0 && state->table.mp() != mp) {
+        std::fprintf(stderr,
+                     "prefill gemm: the rocBLAS table was measured on a card with %d multiprocessors and this one has "
+                     "%d; its solutions are valid here but may not be the fastest\n",
+                     state->table.mp(), mp);
     }
     // rocBLAS loads its kernel library on the first product through a handle; a solution-index call before that
     // fails (rocblas_status_internal_error) although the index is valid.  One tiny default product opens it.
@@ -1095,6 +1112,9 @@ Gemm::~Gemm() {
 #endif
     for (void* e : side_ready_)
         if (e) (void) cudaEventDestroy((cudaEvent_t) e);
+#if defined(STRATA_USE_HIP)
+    if (i8_buf_) { strata_dense_i8_free(*static_cast<StrataDenseI8Buf*>(i8_buf_)); delete static_cast<StrataDenseI8Buf*>(i8_buf_); i8_buf_ = nullptr; }
+#endif
     for (void* e : side_free_)
         if (e) (void) cudaEventDestroy((cudaEvent_t) e);
     if (side_stream_) (void) cudaStreamDestroy((cudaStream_t) side_stream_);
@@ -2145,12 +2165,43 @@ bool Gemm::native_mmq(const uint16_t* X, int type, const void* W, float* Y, int6
     return true;
 }
 #endif
+bool Gemm::bf16_pair(const uint16_t* X, const uint16_t* W1, int64_t N1, const uint16_t* W2, int64_t N2, float* Y,
+                     int64_t T, int64_t K, int64_t ldy) {
+#if defined(__HIPCC__)
+    const int64_t N = N1 + N2;
+    if (!f16_io_ || T <= 0 || N1 <= 0 || N2 <= 0 || ldy < N || N * K > scratch_elems_) return false;
+    bf16_to_f16_rows<<<1024, 256, 0, (cudaStream_t) stream_>>>(W1, (__half*) scratch_, N1 * K);
+    bf16_to_f16_rows<<<64, 256, 0, (cudaStream_t) stream_>>>(W2, (__half*) scratch_ + N1 * K, N2 * K);
+    f16_inplace(X, scratch_, Y, T, N, K, ldy);
+    return true;
+#else
+    (void) X; (void) W1; (void) N1; (void) W2; (void) N2; (void) Y; (void) T; (void) K; (void) ldy;
+    return false;
+#endif
+}
+
 void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy) {
 #if defined(__HIPCC__)
     const float one = 1.0f, zero = 0.0f;
     bool done = false;
+#if defined(STRATA_USE_HIP)
+    // Fork V2 E947/E956/E957: sdot4 128x128 W8A8 int8 when W is scratch_ (overwritten in place with int8 rows).
+    if (W == scratch_ && strata_dense_i8_mode() == 1) {
+        if (i8_buf_ == nullptr) i8_buf_ = new StrataDenseI8Buf();
+        auto& b = *static_cast<StrataDenseI8Buf*>(i8_buf_);
+        static const bool dbg_nan_i8 = std::getenv("STRATA_DBG_NAN") != nullptr;
+        const bool f32o = strata_dense_i8_f32o_on() && !dbg_nan_i8;
+        const bool um = upmix_set_ && strata_dense_i8_upmix_on() && N == 4 * upmix_.n_embd && !dbg_nan_i8;
+        StrataUpmixArgs ua{};
+        if (um) ua = {upmix_.R, upmix_.rs, upmix_.w, upmix_.mixed, upmix_.mixed16, upmix_.mixed_h, upmix_.n_embd};
+        upmix_set_ = false;
+        done = strata_dense_i8_f16o(X, const_cast<uint16_t*>(W), Y, T, N, K, ldy, b, stream_, f32o && !um, um ? &ua : nullptr);
+        if (done && um) { upmixed_ = true; return; }
+        if (done && f32o) return;
+    }
+#endif
 #if defined(STRATA_ROCBLAS_AVAILABLE)
-    done = try_rocblas_f16o(rocblas_state_, X, W, Y, T, N, K, ldy);   // the table's kernel for this shape, if any
+    if (!done) done = try_rocblas_f16o(rocblas_state_, X, W, Y, T, N, K, ldy);   // the table's kernel for this shape, if any
 #endif
     if (!done) {
         ck(cublasGemmEx((cublasHandle_t) handle_, CUBLAS_OP_T, CUBLAS_OP_N, (int) N, (int) T, (int) K, &one, W,

@@ -35,6 +35,7 @@
 #include "strata/kernels/fused_gr.hpp"
 #include "strata/kernels/gr.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_nvfp4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -801,8 +802,9 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         // Populate format/context metadata on st_ so can_draft_slots() validates compatibility without allocating VRAM.
         st_ = QsaState{};
         st_.storage=qsa_storage_format();
-        st_.kv_int8 = qsa_kv_int8() && !qsa_kv_q4();
+        st_.kv_int8 = qsa_kv_int8() && !qsa_kv_q4() && !qsa_kv_nvfp4();
         st_.kv_q4 = qsa_kv_q4();
+        st_.kv_nvfp4 = qsa_kv_nvfp4();
         st_.kv_hybrid = false;
         st_.kv_rot = st_.kv_q4 || (st_.kv_int8 && qsa_kv_int8_rotate());
         st_.kv_mode = 0;
@@ -1957,6 +1959,8 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
         // stored in the state's own format (#293 appended rotated INT8 K/V as Q4_0, into pools INT8 never has)
         if (!no_batch_kv && st_.kv_q4)
             kv_append_q4_steps(st_.k_q4, st_.v_q4, st_.page_table, step, 4, T, kcur_, vcur_, s, kv_cs, &st_.host);
+        else if (!no_batch_kv && st_.kv_nvfp4)
+            kv_append_nvfp4_steps(st_.k_nvfp4, st_.v_nvfp4, st_.page_table, step, 4, T, kcur_, vcur_, s, kv_cs, &st_.host);
         else if (!no_batch_kv && st_.kv_int8)
             kv_append_q8_steps(st_.k_q, st_.v_q, st_.k_scale, st_.v_scale, st_.page_table, step, 4, kcur_, vcur_,
                                (int) (NKV * HD), T, s, kv_cs, &st_.host);
@@ -1968,6 +1972,9 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
                 if (st_.kv_q4)
                     kv_append_q4_step(st_.k_q4, st_.v_q4, st_.page_table, step + t * 4, kcur_ + t * NKV * HD,
                                       vcur_ + t * NKV * HD, s, kv_cs, &st_.host);
+                else if (st_.kv_nvfp4)
+                    kv_append_nvfp4_step(st_.k_nvfp4, st_.v_nvfp4, st_.page_table, step + t * 4, kcur_ + t * NKV * HD,
+                                         vcur_ + t * NKV * HD, s, kv_cs, &st_.host);
                 else if (st_.kv_int8)
                     kv_append_q8_step(st_.k_q, st_.v_q, st_.k_scale, st_.v_scale, st_.page_table, step + t * 4,
                                       kcur_ + t * NKV * HD, vcur_ + t * NKV * HD, s, kv_cs, &st_.host);
@@ -3490,7 +3497,7 @@ bool MtpDrafter::can_draft_slots(const BatchSlotDraft* items, int n_items, int n
         if (sl->head_ != head_ || sl->dhead_ != dhead_ || sl->dhead_type_ != dhead_type_ ||
             sl->dvocab_ != dvocab_ || sl->n_dvocab_ != n_dvocab_) return false;
         if (sl->st_.kv_hybrid || st_.kv_hybrid) return false;
-        if (sl->st_.kv_rot != st_.kv_rot || sl->st_.kv_q4 != st_.kv_q4 || sl->st_.kv_int8 != st_.kv_int8) return false;
+        if (sl->st_.kv_rot != st_.kv_rot || sl->st_.kv_q4 != st_.kv_q4 || sl->st_.kv_nvfp4 != st_.kv_nvfp4 || sl->st_.kv_int8 != st_.kv_int8) return false;
         const int a = it.keep - 1;
         if (sl->st_.max_cells - (it.pos0 + a + n_drafts) < 1) return false;
     }
@@ -3775,7 +3782,7 @@ bool MtpDrafter::record_front_slots(int T, const int32_t* tok_d, const int32_t* 
             else
                 kv_append_fp16_indirect(pools_d, step_d, 4, kcur_, vcur_, cur_stride, T, s, cs);
         } else if ((strata::core::r9700_q4_active() || strata::core::kqp_parallel_or_amd_batch()) && T >= 2 &&
-                   std::all_of(states, states + T, [](const QsaState* st) { return !st->kv_q4 && st->kv_int8; })) {
+                   std::all_of(states, states + T, [](const QsaState* st) { return !st->kv_q4 && !st->kv_nvfp4 && st->kv_int8; })) {
             for (int t0 = 0; t0 < T; t0 += kKvAppendMaxGroups) {
                 const int m = std::min(T - t0, kKvAppendMaxGroups);
                 KvAppendQ8Groups gq{};
@@ -3790,12 +3797,12 @@ bool MtpDrafter::record_front_slots(int T, const int32_t* tok_d, const int32_t* 
         } else {
             bool appended_q8_groups = false;
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_USE_SYCL)
-            if (T > 1 && T <= kKvAppendMaxGroups && !st_.kv_q4 && st_.kv_int8 && !st_.kv_hybrid) {
+            if (T > 1 && T <= kKvAppendMaxGroups && !st_.kv_q4 && !st_.kv_nvfp4 && st_.kv_int8 && !st_.kv_hybrid) {
                 KvAppendQ8Groups groups{};
                 bool grp_ok = true;
                 for (int t = 0; t < T && grp_ok; ++t) {
                     const QsaState& st = *states[t];
-                    if (!st.kv_int8 || st.kv_q4 || st.kv_hybrid) { grp_ok = false; break; }
+                    if (!st.kv_int8 || st.kv_q4 || st.kv_nvfp4 || st.kv_hybrid) { grp_ok = false; break; }
                     for (int j = 0; j < groups.ng; ++j) {
                         const auto& prev = groups.group[j];
                         if (prev.page_table == st.page_table || prev.k_q == st.k_q || prev.v_q == st.v_q ||
@@ -3825,6 +3832,9 @@ bool MtpDrafter::record_front_slots(int T, const int32_t* tok_d, const int32_t* 
                     if (st.kv_q4)
                         kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step_d + t * 4, kcur_ + (size_t) t * NKV * HD,
                                           vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
+                    else if (st.kv_nvfp4)
+                        kv_append_nvfp4_step(st.k_nvfp4, st.v_nvfp4, st.page_table, step_d + t * 4, kcur_ + (size_t) t * NKV * HD,
+                                             vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
                     else if (st.kv_int8)
                         kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, step_d + t * 4,
                                           kcur_ + (size_t) t * NKV * HD, vcur_ + (size_t) t * NKV * HD, s, cs, &st.host);
@@ -3891,7 +3901,7 @@ bool MtpDrafter::record_rest_slots(int T, int32_t* step_d, const int32_t* pos_d,
             const char* v = std::getenv("STRATA_QSA_SPLIT_ATTN");
             return v != nullptr && std::atoi(v) != 0;
         }();
-        const bool want_split = split_attn && !st_.kv_q4;
+        const bool want_split = split_attn && !st_.kv_q4 && !st_.kv_nvfp4;
         if (pools_d != nullptr) {
             const bool fused_ind = !want_split && bm_attn_scratch_ != nullptr && bm_attn_cap_ >= use_cap &&
                                    qsa_decode_attn_slots_indirect(qcur_, pools_d, kv_mode, kv_fp8, ident_, step_d,
@@ -4319,7 +4329,7 @@ bool MtpDrafter::draft_slots(const BatchSlotDraft* items, int n_items, std::stri
             states_acc[i] = st_i;
             keeps[i] = it.keep;
             if (it.keep > max_keep) max_keep = it.keep;
-            if (st_i->host.k_pool != nullptr || st_i->host.k_q != nullptr || st_i->host.k_q4 != nullptr)
+            if (st_i->host.k_pool != nullptr || st_i->host.k_q != nullptr || st_i->host.k_q4 != nullptr || st_i->host.k_nvfp4 != nullptr)
                 any_host_spill = true;
             if (st_i->kv_hybrid) any_kv_hybrid = true;
             if (i == 0) {
@@ -4328,7 +4338,7 @@ bool MtpDrafter::draft_slots(const BatchSlotDraft* items, int n_items, std::stri
             } else {
                 const bool fp8_i = strata::kernels::qsa_pools_fp8(qsa_attn_pools(*st_i));
                 any_kv_fp8 |= fp8_i;
-                if (st_i->kv_q4 != states_acc[0]->kv_q4 || st_i->kv_int8 != states_acc[0]->kv_int8 ||
+                if (st_i->kv_q4 != states_acc[0]->kv_q4 || st_i->kv_nvfp4 != states_acc[0]->kv_nvfp4 || st_i->kv_int8 != states_acc[0]->kv_int8 ||
                     st_i->kv_rot != states_acc[0]->kv_rot || fp8_i != kv_fp8) {
                     all_same_kv = false;
                 }

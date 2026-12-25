@@ -2068,7 +2068,10 @@ int hip_head_ops_arch() {
         if (cudaGetDeviceProperties(&p, dev) != cudaSuccess || p.warpSize != 32) {
             arch[dev] = 3;
         } else if (strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ||
-                   strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1101")) {
+                   strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1101") ||
+                   strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1030") ||
+                   strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1031") ||
+                   strata::kernels::gfx_arch_is(p.gcnArchName, "gfx1032")) {
             arch[dev] = 1;
         } else {
             arch[dev] = 2;

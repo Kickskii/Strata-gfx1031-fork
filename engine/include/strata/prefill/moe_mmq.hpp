@@ -79,11 +79,19 @@ struct Product {
     int64_t total_rows = 0, max_rows = 0;
     float* dst = nullptr;
     int64_t ld_dst = 0;
+    // FORK (gfx103x STRATA_PF_DIRECT=1): expert e's rows [0, w_split) start at w0[e] and [w_split, w_rows) at w1[e]
+    bool each = false;
+    int64_t w_split = 0;
+    const void* w0[kGatherGroupMax] = {};
+    const void* w1[kGatherGroupMax] = {};
     const float* y_scale = nullptr;     ///< NVFP4 w4a4: the per-row activation scales (fp4_activations)
     /// set: expert z's matrix starts at tab->p[z] (w and expert_bytes are not used for addressing).  CUDA only,
     /// and only where `tab_fits` said so.
     const WeightTab* tab = nullptr;
 };
+
+/// HIP, gfx103x, STRATA_PF_DIRECT=1: true when this weight type can read each expert from its own blob.
+bool direct_blobs(int ggml_type, bool down);
 
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
 class Context {

@@ -92,10 +92,12 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                           src/kernels/cuda/kv_q8.cu
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
+                          src/kernels/cuda/kv_nvfp4.cu
                           src/kernels/cuda/fused_gr.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
                           src/kernels/cuda/qsa_prompt_attn.cu
+                          src/kernels/cuda/qsa_prompt_attn_w32.cu
                           src/kernels/cuda/fused_gdn.cu
                           src/kernels/cuda/dequant_bf16.cu
                           src/kernels/cuda/qsa_select.cu
@@ -541,7 +543,7 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   add_library(strata_prefill STATIC src/prefill/gemm.cu src/prefill/kernels.cu src/prefill/prefill.cpp)
   if(STRATA_ENABLE_HIP)
     # #313: the RDNA3 WMMA GEMMs include hip_runtime.h: AMD builds only (a CUDA build never sees this file)
-    target_sources(strata_prefill PRIVATE src/prefill/wmma_gemm.cu)
+    target_sources(strata_prefill PRIVATE src/prefill/wmma_gemm.cu src/prefill/dense_i8.cu)
   endif()
   target_include_directories(strata_prefill PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
   target_link_libraries(strata_prefill PUBLIC strata_engine ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
@@ -830,6 +832,14 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     endif()
     if(TARGET hip_prefill_rocblas_gemm)
       set_tests_properties(hip_prefill_rocblas_gemm PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hip/nvfp4_rdna2.cpp")
+      add_executable(hip_nvfp4_rdna2 tests/hip/nvfp4_rdna2.cpp)
+      set_source_files_properties(tests/hip/nvfp4_rdna2.cpp PROPERTIES LANGUAGE HIP)
+      target_include_directories(hip_nvfp4_rdna2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      target_link_libraries(hip_nvfp4_rdna2 PRIVATE strata_kernels strata_core strata_hip_runtime)
+      add_test(NAME hip_nvfp4_rdna2 COMMAND hip_nvfp4_rdna2)
+      list(APPEND _strata_hip_tests hip_nvfp4_rdna2)
     endif()
   endif()
 

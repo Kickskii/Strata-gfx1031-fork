@@ -15,6 +15,9 @@
 #include "strata/kernels/dp4a.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_nvfp4.hpp"
+#include "nvfp4_rdna2.cuh"
+#include "nvfp4_kdec_lean.cuh"
 #if !defined(__HIPCC__)
 #include "qsa_attn_sm60.cuh"
 #endif
@@ -140,9 +143,32 @@ __device__ __forceinline__ void load8_q4(const QsaAttnPools& p, bool value, long
         for (int k = 0; k < 8; ++k) out[k] = (float) ((int)(bytes[k] >> 4) - 8) * d;
     }
 }
+__device__ __forceinline__ void load8_nvfp4(const QsaAttnPools& p, bool value, long long row, int d0, float* out) {
+    constexpr int bytes_per_head = (HD / 2) + (HD / KV_NVFP4_GROUP);
+    const uint8_t* base = (value ? p.v_nvfp4 : p.k_nvfp4) + row * bytes_per_head;
+    const uint32_t word = *reinterpret_cast<const uint32_t*>(base + (d0 >> 1));
+    const float sc = nvfp4::nvfp4_ue4m3_to_f32(base[(HD >> 1) + (d0 >> 4)]);
+#if defined(__HIP_DEVICE_COMPILE__) && defined(__AMDGCN__)
+    const nvfp4::kdec::Word8 k = nvfp4::kdec::kdec8_lean(word);
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const float2 f = __half22float2(nvfp4::u32_to_half2(k.v[j]));
+        out[2 * j + 0] = f.x * sc;
+        out[2 * j + 1] = f.y * sc;
+    }
+#else
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const float2 f = __half22float2(nvfp4::nvfp4_unpack2_half2(word >> (j * 8)));
+        out[2 * j + 0] = f.x * sc;
+        out[2 * j + 1] = f.y * sc;
+    }
+#endif
+}
 template <int KV_MODE>
 __device__ __forceinline__ void load8(const QsaAttnPools& p, bool value, long long row, int d0, float* out) {
     if constexpr (KV_MODE == 0) load8_f16(p, value, row, d0, out);
+    else if constexpr (KV_MODE == 4) load8_nvfp4(p, value, row, d0, out);
     else if constexpr (KV_MODE == 1) load8_q8<false>(p, value, row, d0, out);
     else if constexpr (KV_MODE == kKvModeFp8) load8_q8<true>(p, value, row, d0, out);
     else if constexpr (KV_MODE == 3) {
@@ -418,16 +444,23 @@ static_assert(sizeof(QsaAttnSlotPtrs64) + 256 <= 3840, "kernel parameter budget"
 
 template <int MODE>
 __device__ __forceinline__ QsaAttnPools unpack_attn_slot(const QsaAttnSlotPtrs& x, memory::KvFormat storage) {
-    QsaAttnPools p{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, x.pages
+    QsaAttnPools p{
+        .k_pool = (MODE == 0) ? (const uint16_t*) x.k : nullptr,
+        .v_pool = (MODE == 0) ? (const uint16_t*) x.v : nullptr,
+        .k_q = (MODE == 1 || MODE == kKvModeFp8 || MODE == 3) ? (const int8_t*) x.k : nullptr,
+        .v_q = (MODE == 1 || MODE == kKvModeFp8) ? (const int8_t*) x.v : nullptr,
+        .k_scale = (MODE == 1 || MODE == kKvModeFp8 || MODE == 3) ? x.ks : nullptr,
+        .v_scale = (MODE == 1 || MODE == kKvModeFp8) ? x.vs : nullptr,
+        .k_q4 = (MODE == 2) ? (const uint8_t*) x.k : nullptr,
+        .v_q4 = (MODE == 2 || MODE == 3) ? (const uint8_t*) x.v : nullptr,
+        .k_nvfp4 = (MODE == 4) ? (const uint8_t*) x.k : nullptr,
+        .v_nvfp4 = (MODE == 4) ? (const uint8_t*) x.v : nullptr,
+        .page_table = x.pages,
 #if defined(STRATA_KV_FP8)
-                   , MODE == kKvModeFp8
+        .fp8 = (MODE == kKvModeFp8),
 #endif
+        .storage = storage,
     };
-    p.storage=storage;
-    if constexpr (MODE == 0) { p.k_pool = (const uint16_t*) x.k; p.v_pool = (const uint16_t*) x.v; }
-    else if constexpr (MODE == 1 || MODE == kKvModeFp8) { p.k_q = (const int8_t*) x.k; p.v_q = (const int8_t*) x.v; p.k_scale = x.ks; p.v_scale = x.vs; }
-    else if constexpr (MODE == 2) { p.k_q4 = (const uint8_t*) x.k; p.v_q4 = (const uint8_t*) x.v; }
-    else { p.k_q = (const int8_t*) x.k; p.v_q4 = (const uint8_t*) x.v; p.k_scale = x.ks; }
     return p;
 }
 #if defined(__HIPCC__) || defined(STRATA_EXPERIMENTAL_SM60) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 700)
@@ -988,6 +1021,12 @@ __device__ __forceinline__ float load_v1(const QsaAttnPools& p, long long row, i
     } else if constexpr (KV_MODE == 1 || KV_MODE == kKvModeFp8) {
         const float sc = __half2float(__ushort_as_half(p.v_scale[row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP]));
         return q8_code<KV_MODE == kKvModeFp8>(p.v_q[row * HD + d]) * sc;
+    } else if constexpr (KV_MODE == 4) {
+        constexpr int bytes_per_head = (HD / 2) + (HD / KV_NVFP4_GROUP);
+        const uint8_t* vrow = p.v_nvfp4 + row * bytes_per_head;
+        const float sc = nvfp4::nvfp4_ue4m3_to_f32(vrow[(HD >> 1) + (d >> 4)]);
+        const float2 f = __half22float2(nvfp4::nvfp4_unpack2_half2(vrow[d >> 1]));
+        return ((d & 1) == 0 ? f.x : f.y) * sc;
     } else {   // modes 2 and 3: V is rotated Q4_0 (kv_q4.hpp); the caller rotates the output back
         constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
         const int b = d / QK4_0;
@@ -999,6 +1038,30 @@ __device__ __forceinline__ float load_v1(const QsaAttnPools& p, long long row, i
         const int nibble = (rem < 16) ? ((byte & 0x0F) - 8) : ((byte >> 4) - 8);
         return (float) nibble * dd;
     }
+}
+
+__device__ __forceinline__ void load_v4_nvfp4_kdec(const QsaAttnPools& p, long long r0, long long r1, long long r2, long long r3,
+                                                   int d, float& v0, float& v1, float& v2, float& v3) {
+    constexpr int bytes_per_head = (HD / 2) + (HD / KV_NVFP4_GROUP);
+    const uint8_t* row0 = p.v_nvfp4 + r0 * bytes_per_head;
+    const uint8_t* row1 = p.v_nvfp4 + r1 * bytes_per_head;
+    const uint8_t* row2 = p.v_nvfp4 + r2 * bytes_per_head;
+    const uint8_t* row3 = p.v_nvfp4 + r3 * bytes_per_head;
+    const uint32_t w = (uint32_t) row0[d >> 1] | ((uint32_t) row1[d >> 1] << 8) |
+                       ((uint32_t) row2[d >> 1] << 16) | ((uint32_t) row3[d >> 1] << 24);
+    const nvfp4::kdec::Word8 k = nvfp4::kdec::kdec8_lean(w);
+    const float s0 = nvfp4::nvfp4_ue4m3_to_f32(row0[(HD >> 1) + (d >> 4)]);
+    const float s1 = nvfp4::nvfp4_ue4m3_to_f32(row1[(HD >> 1) + (d >> 4)]);
+    const float s2 = nvfp4::nvfp4_ue4m3_to_f32(row2[(HD >> 1) + (d >> 4)]);
+    const float s3 = nvfp4::nvfp4_ue4m3_to_f32(row3[(HD >> 1) + (d >> 4)]);
+    const float2 f0 = __half22float2(nvfp4::u32_to_half2(k.v[0]));
+    const float2 f1 = __half22float2(nvfp4::u32_to_half2(k.v[1]));
+    const float2 f2 = __half22float2(nvfp4::u32_to_half2(k.v[2]));
+    const float2 f3 = __half22float2(nvfp4::u32_to_half2(k.v[3]));
+    v0 = ((d & 1) == 0 ? f0.x : f0.y) * s0;
+    v1 = ((d & 1) == 0 ? f1.x : f1.y) * s1;
+    v2 = ((d & 1) == 0 ? f2.x : f2.y) * s2;
+    v3 = ((d & 1) == 0 ? f3.x : f3.y) * s3;
 }
 
 template <int KV_MODE, int NC_ = 2, bool DPP_ = false, bool SWAP_XZ = false, int VC_ = 4>
@@ -1159,13 +1222,29 @@ __device__ __forceinline__ void attn_chunk_pre75_body(const float* STRATA_PDL_RE
     if (c + 4 <= n_here) {
         long long r0 = srow[c], r1 = srow[c + 1], r2 = srow[c + 2], r3 = srow[c + 3];
         if ((r0 | r1 | r2 | r3) >= 0) {
-            float v0 = load_v1<KV_MODE>(p, r0, t), v1 = load_v1<KV_MODE>(p, r1, t);
-            float v2 = load_v1<KV_MODE>(p, r2, t), v3 = load_v1<KV_MODE>(p, r3, t);
+            float v0, v1, v2, v3;
+#if defined(__HIP_DEVICE_COMPILE__) && defined(__AMDGCN__)
+            if constexpr (KV_MODE == 4) {
+                load_v4_nvfp4_kdec(p, r0, r1, r2, r3, t, v0, v1, v2, v3);
+            } else
+#endif
+            {
+                v0 = load_v1<KV_MODE>(p, r0, t); v1 = load_v1<KV_MODE>(p, r1, t);
+                v2 = load_v1<KV_MODE>(p, r2, t); v3 = load_v1<KV_MODE>(p, r3, t);
+            }
             for (; c + 8 <= n_here; c += 4) {
                 const long long nr0 = srow[c + 4], nr1 = srow[c + 5], nr2 = srow[c + 6], nr3 = srow[c + 7];
                 if ((nr0 | nr1 | nr2 | nr3) < 0) break;
-                const float nv0 = load_v1<KV_MODE>(p, nr0, t), nv1 = load_v1<KV_MODE>(p, nr1, t);
-                const float nv2 = load_v1<KV_MODE>(p, nr2, t), nv3 = load_v1<KV_MODE>(p, nr3, t);
+                float nv0, nv1, nv2, nv3;
+#if defined(__HIP_DEVICE_COMPILE__) && defined(__AMDGCN__)
+                if constexpr (KV_MODE == 4) {
+                    load_v4_nvfp4_kdec(p, nr0, nr1, nr2, nr3, t, nv0, nv1, nv2, nv3);
+                } else
+#endif
+                {
+                    nv0 = load_v1<KV_MODE>(p, nr0, t); nv1 = load_v1<KV_MODE>(p, nr1, t);
+                    nv2 = load_v1<KV_MODE>(p, nr2, t); nv3 = load_v1<KV_MODE>(p, nr3, t);
+                }
                 fold(c, v0); fold(c + 1, v1); fold(c + 2, v2); fold(c + 3, v3);
                 v0 = nv0; v1 = nv1; v2 = nv2; v3 = nv3;
             }
@@ -2287,6 +2366,8 @@ template <int KV_MODE, bool KV_FP8>
 __device__ __forceinline__ void load8_k_pipe(const QsaAttnPools& p, long long row, int d0, float* out) {
     if constexpr (KV_MODE == 0) {
         load8_f16(p, false, row, d0, out);
+    } else if constexpr (KV_MODE == 4) {
+        load8_nvfp4(p, false, row, d0, out);
     } else if constexpr (KV_MODE == 1) {
         load8_q8_pipe<KV_FP8>(p, row, d0, out);
     } else if constexpr (KV_MODE == 3) {
@@ -2306,6 +2387,12 @@ __device__ __forceinline__ float load_v1_pipe(const QsaAttnPools& p, long long r
         if constexpr (KV_FP8) return kv_fp8_to_f32((uint8_t) p.v_q[row * HD + d]) * sc;
 #endif
         return (float) p.v_q[row * HD + d] * sc;
+    } else if constexpr (KV_MODE == 4) {
+        constexpr int bytes_per_head = (HD / 2) + (HD / KV_NVFP4_GROUP);
+        const uint8_t* vrow = p.v_nvfp4 + row * bytes_per_head;
+        const float sc = nvfp4::nvfp4_ue4m3_to_f32(vrow[(HD >> 1) + (d >> 4)]);
+        const float2 f = __half22float2(nvfp4::nvfp4_unpack2_half2(vrow[d >> 1]));
+        return ((d & 1) == 0 ? f.x : f.y) * sc;
     } else {
         constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
         const int b = d / QK4_0;
@@ -2678,6 +2765,10 @@ inline void launch_pre75_pipe_batch(int kv_mode, bool fp8, bool pipe_kv, int ski
             launch_pdl(attn_chunk_kernel_pre75_pipe<1, kPre75PipeNc, kPre75PipeDpp, false, false>, grid, dim3(THREADS),
                        0, st, q, pools, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l, n_chunks,
                        cap, stride, skip_dead);
+    } else if (kv_mode == 4) {
+        launch_pdl(attn_chunk_kernel_pre75_pipe<4, kPre75PipeNc, kPre75PipeDpp, false, false>, grid, dim3(THREADS), 0,
+                   st, q, pools, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l, n_chunks, cap,
+                   stride, skip_dead);
     } else if (kv_mode == 3) {
         launch_pdl(attn_chunk_kernel_pre75_pipe<3, kPre75PipeNc, kPre75PipeDpp, false, false>, grid, dim3(THREADS), 0,
                    st, q, pools, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l, n_chunks, cap,
@@ -2710,6 +2801,10 @@ inline void launch_pre75_pipe_slots(int kv_mode, bool use64, bool fp8, bool pipe
                 launch_pdl(attn_chunk_slots64_pre75_pipe_kernel<1, kPre75PipeNc, kPre75PipeDpp, false>, grid,
                            dim3(THREADS), 0, st, q, compact, ids, steps, n_kv_heads, page_size, scale, part_acc,
                            part_m, part_l, n_chunks, cap, stride, skip_dead);
+        } else if (kv_mode == 4) {
+            launch_pdl(attn_chunk_slots64_pre75_pipe_kernel<4, kPre75PipeNc, kPre75PipeDpp, false>, grid,
+                       dim3(THREADS), 0, st, q, compact, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m,
+                       part_l, n_chunks, cap, stride, skip_dead);
         } else if (kv_mode == 3) {
             launch_pdl(attn_chunk_slots64_pre75_pipe_kernel<3, kPre75PipeNc, kPre75PipeDpp, false>, grid,
                        dim3(THREADS), 0, st, q, compact, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m,
@@ -2744,6 +2839,10 @@ inline void launch_pre75_pipe_slots(int kv_mode, bool use64, bool fp8, bool pipe
             launch_pdl(attn_chunk_slots_pre75_pipe_kernel<1, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
                        dim3(THREADS), 0, st, q, legacy, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m,
                        part_l, n_chunks, cap, stride, skip_dead);
+    } else if (kv_mode == 4) {
+        launch_pdl(attn_chunk_slots_pre75_pipe_kernel<4, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
+                   dim3(THREADS), 0, st, q, legacy, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l,
+                   n_chunks, cap, stride, skip_dead);
     } else if (kv_mode == 3) {
         launch_pdl(attn_chunk_slots_pre75_pipe_kernel<3, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
                    dim3(THREADS), 0, st, q, legacy, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l,
@@ -2784,6 +2883,10 @@ inline void launch_pre75_pipe_rows(int kv_mode, bool fp8, bool pipe_kv, int skip
             launch_pdl(attn_chunk_rows_pre75_pipe_kernel<1, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
                        dim3(THREADS), 0, st, q, rows, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m,
                        part_l, n_chunks, cap, stride, skip_dead);
+    } else if (kv_mode == 4) {
+        launch_pdl(attn_chunk_rows_pre75_pipe_kernel<4, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
+                   dim3(THREADS), 0, st, q, rows, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l,
+                   n_chunks, cap, stride, skip_dead);
     } else if (kv_mode == 3) {
         launch_pdl(attn_chunk_rows_pre75_pipe_kernel<3, kPre75PipeNc, kPre75PipeDpp, false, false>, grid,
                    dim3(THREADS), 0, st, q, rows, ids, steps, n_kv_heads, page_size, scale, part_acc, part_m, part_l,
@@ -2964,9 +3067,9 @@ bool lane_cell_attn() {
     return on;
 }
 
-// 0 fp16, 1 int8, 2 q4_0, 3 int8 K with q4_0 V
+// 0 fp16, 1 int8, 2 q4_0, 3 int8 K with q4_0 V, 4 nvfp4-g16
 int attn_kv_mode(const QsaAttnPools& p) {
-    return p.k_q4 != nullptr ? 2 : (p.k_q != nullptr && p.v_q4 != nullptr ? 3 : (p.k_q != nullptr ? 1 : 0));
+    return p.k_nvfp4 != nullptr ? 4 : p.k_q4 != nullptr ? 2 : (p.k_q != nullptr && p.v_q4 != nullptr ? 3 : (p.k_q != nullptr ? 1 : 0));
 }
 
 // The chunk kernels' KV_MODE for these pools: attn_kv_mode, except kKvModeFp8 for int8-layout pools holding E4M3 bytes
@@ -3320,7 +3423,8 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
 #define STRATA_ATTN_LC(M) launch_pdl(attn_chunk_kernel<M, true>, grid, dim3(THREADS), 0, st, q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride)
     if (lane_cell) {
-        if (kv_mode == 3) STRATA_ATTN_LC(3);
+        if (kv_mode == 4) STRATA_ATTN_LC(4);
+        else if (kv_mode == 3) STRATA_ATTN_LC(3);
         else if (kv_mode == 2) STRATA_ATTN_LC(2);
         else if (kv_mode == 1) STRATA_ATTN_LC(1);
         else STRATA_ATTN_LC(0);
@@ -3414,7 +3518,10 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
                                 n_chunks, (int) cap, stride);
     } else
 #endif
-    if (kv_mode == 3)
+    if (kv_mode == 4)
+        launch_pdl(STRATA_ATTN_CHUNK_SEL(4, pre), grid, dim3(THREADS), 0, st, q, pools, ids, steps, (int) s.n_head_kv,
+                   (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
+    else if (kv_mode == 3)
         launch_pdl(STRATA_ATTN_CHUNK_SEL(3, pre), grid, dim3(THREADS), 0, st, q, pools, ids, steps, (int) s.n_head_kv,
                    (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride);
     else if (kv_mode == 2)
@@ -3683,9 +3790,9 @@ bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const 
         const auto& p = pools.p[z];
         if (!use64) { legacy.p[z] = p; continue; }
         auto& d = compact.p[z];
-        d.k = kv_mode == 0 ? (const void*)p.k_pool : kv_mode == 2 ? (const void*)p.k_q4 : (const void*)p.k_q;
+        d.k = kv_mode == 0 ? (const void*)p.k_pool : kv_mode == 4 ? (const void*)p.k_nvfp4 : kv_mode == 2 ? (const void*)p.k_q4 : (const void*)p.k_q;
         d.v = kv_mode == 0 ? (const void*)p.v_pool
-            : (kv_mode == 1 || kv_mode == kKvModeFp8) ? (const void*)p.v_q : (const void*)p.v_q4;
+            : kv_mode == 4 ? (const void*)p.v_nvfp4 : (kv_mode == 1 || kv_mode == kKvModeFp8) ? (const void*)p.v_q : (const void*)p.v_q4;
         d.ks = p.k_scale; d.vs = p.v_scale; d.pages = p.page_table;
     }
     const dim3 grid((unsigned) n_chunks, (unsigned) s.n_head_kv, (unsigned) n_q);
@@ -3708,7 +3815,8 @@ bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const 
 #else
 #define STRATA_ATTN_SLOTS_PRE75(M) do { if (use64) launch_pdl(attn_chunk_slots64_pre75_kernel<M, 2, false>, grid, dim3(THREADS), 0, st, q, compact, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride); else launch_pdl(attn_chunk_slots_pre75_kernel<M, 2, false>, grid, dim3(THREADS), 0, st, q, legacy, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride); } while (0)
 #endif
-        if (kv_mode == 3) STRATA_ATTN_SLOTS_PRE75(3);
+        if (kv_mode == 4) STRATA_ATTN_SLOTS_PRE75(4);
+        else if (kv_mode == 3) STRATA_ATTN_SLOTS_PRE75(3);
         else if (kv_mode == 2) STRATA_ATTN_SLOTS_PRE75(2);
         else if (kv_mode == 1) STRATA_ATTN_SLOTS_PRE75(1);
 #if defined(STRATA_KV_FP8)
@@ -3755,12 +3863,14 @@ bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const 
         } else
 #endif
         if (lane_cell) {
-            if (kv_mode == 3) STRATA_ATTN_SLOTS(3, true);
+            if (kv_mode == 4) STRATA_ATTN_SLOTS(4, true);
+        else if (kv_mode == 3) STRATA_ATTN_SLOTS(3, true);
             else if (kv_mode == 2) STRATA_ATTN_SLOTS(2, true);
             else if (kv_mode == 1) STRATA_ATTN_SLOTS(1, true);
             else STRATA_ATTN_SLOTS(0, true);
         } else {
-            if (kv_mode == 3) STRATA_ATTN_SLOTS(3, false);
+            if (kv_mode == 4) STRATA_ATTN_SLOTS(4, false);
+        else if (kv_mode == 3) STRATA_ATTN_SLOTS(3, false);
             else if (kv_mode == 2) STRATA_ATTN_SLOTS(2, false);
             else if (kv_mode == 1) STRATA_ATTN_SLOTS(1, false);
 #if defined(STRATA_KV_FP8)
@@ -3790,7 +3900,7 @@ bool qsa_decode_attn_slots_indirect(const float* q, const QsaAttnPools* pools_d,
 #else
     if (n_q <= 0) return true;
     if (fp8 || kv_mode == kKvModeFp8) return false;
-    if (pools_d == nullptr || n_q > kQsaAttnMaxSlots || kv_mode < 0 || kv_mode > 3) return false;
+    if (pools_d == nullptr || n_q > kQsaAttnMaxSlots || kv_mode < 0 || kv_mode > 4) return false;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps) {
         return false;
     }
@@ -3822,7 +3932,8 @@ bool qsa_decode_attn_slots_indirect(const float* q, const QsaAttnPools* pools_d,
                steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, \
                stride)
 #endif
-        if (kv_mode == 3) STRATA_ATTN_INDIRECT_PRE75(3);
+        if (kv_mode == 4) STRATA_ATTN_INDIRECT_PRE75(4);
+        else if (kv_mode == 3) STRATA_ATTN_INDIRECT_PRE75(3);
         else if (kv_mode == 2) STRATA_ATTN_INDIRECT_PRE75(2);
         else if (kv_mode == 1) STRATA_ATTN_INDIRECT_PRE75(1);
         else STRATA_ATTN_INDIRECT_PRE75(0);
@@ -3834,12 +3945,14 @@ bool qsa_decode_attn_slots_indirect(const float* q, const QsaAttnPools* pools_d,
     launch_pdl(attn_chunk_slots_indirect_kernel<M, LC>, grid, dim3(THREADS), 0, st, q, pools_d, ids, steps, \
                (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride)
         if (lane_cell) {
-            if (kv_mode == 3) STRATA_ATTN_INDIRECT(3, true);
+            if (kv_mode == 4) STRATA_ATTN_INDIRECT(4, true);
+            else if (kv_mode == 3) STRATA_ATTN_INDIRECT(3, true);
             else if (kv_mode == 2) STRATA_ATTN_INDIRECT(2, true);
             else if (kv_mode == 1) STRATA_ATTN_INDIRECT(1, true);
             else STRATA_ATTN_INDIRECT(0, true);
         } else {
-            if (kv_mode == 3) STRATA_ATTN_INDIRECT(3, false);
+            if (kv_mode == 4) STRATA_ATTN_INDIRECT(4, false);
+            else if (kv_mode == 3) STRATA_ATTN_INDIRECT(3, false);
             else if (kv_mode == 2) STRATA_ATTN_INDIRECT(2, false);
             else if (kv_mode == 1) STRATA_ATTN_INDIRECT(1, false);
             else STRATA_ATTN_INDIRECT(0, false);
@@ -3933,7 +4046,8 @@ void qsa_decode_attn_batch_rows(const float* q, const QsaAttnPoolsRows& rows, co
 #else
 #define STRATA_ATTN_ROWS_PRE75(M) launch_pdl(attn_chunk_rows_pre75_kernel<M, 2, false>, grid, dim3(THREADS), 0, st, q, rows, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride)
 #endif
-        if (kv_mode == 3) STRATA_ATTN_ROWS_PRE75(3);
+        if (kv_mode == 4) STRATA_ATTN_ROWS_PRE75(4);
+        else if (kv_mode == 3) STRATA_ATTN_ROWS_PRE75(3);
         else if (kv_mode == 2) STRATA_ATTN_ROWS_PRE75(2);
         else if (kv_mode == 1) STRATA_ATTN_ROWS_PRE75(1);
 #if defined(STRATA_KV_FP8)
@@ -3947,7 +4061,8 @@ void qsa_decode_attn_batch_rows(const float* q, const QsaAttnPoolsRows& rows, co
     {
 #define STRATA_ATTN_ROWS(M) launch_pdl(attn_chunk_rows_kernel<M>, grid, dim3(THREADS), 0, st, q, rows, ids, steps, (int) s.n_head_kv, \
         (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) cap, stride)
-        if (kv_mode == 3) STRATA_ATTN_ROWS(3);
+        if (kv_mode == 4) STRATA_ATTN_ROWS(4);
+        else if (kv_mode == 3) STRATA_ATTN_ROWS(3);
         else if (kv_mode == 2) STRATA_ATTN_ROWS(2);
         else if (kv_mode == 1) STRATA_ATTN_ROWS(1);
 #if defined(STRATA_KV_FP8)
@@ -3978,9 +4093,10 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
         std::exit(1);
     }
     const int kv_mode = attn_kv_mode(pools);
-    if (kv_mode == 3 ? (!pools.k_scale || !pools.v_q4)
+    if (kv_mode == 4 ? (!pools.v_nvfp4)
+                     : (kv_mode == 3 ? (!pools.k_scale || !pools.v_q4)
                      : (kv_mode == 2 ? (!pools.v_q4) : (kv_mode == 1 ? (!pools.v_q || !pools.k_scale || !pools.v_scale)
-                                                                     : (!pools.k_pool || !pools.v_pool)))) {
+                                                                     : (!pools.k_pool || !pools.v_pool))))) {
         std::fprintf(stderr, "qsa_decode_attn: incomplete KV pools\n");
         std::exit(1);
     }
@@ -4023,7 +4139,10 @@ void qsa_decode_attn_step(const float* q, const QsaAttnPools& pools, const int32
                                 n_chunks, 0, 0);
     } else
 #endif
-    if (kv_mode == 3)
+    if (kv_mode == 4)
+        launch_pdl(STRATA_ATTN_CHUNK(4), grid, dim3(THREADS), 0, st, q, pools, ids, step, (int) s.n_head_kv,
+                   (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, 0, 0);
+    else if (kv_mode == 3)
         launch_pdl(STRATA_ATTN_CHUNK(3), grid, dim3(THREADS), 0, st, q, pools, ids, step, (int) s.n_head_kv,
                    (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, 0, 0);
     else if (kv_mode == 2)
@@ -4899,6 +5018,12 @@ __device__ __forceinline__ float load_v1_shared(const QsaAttnPools& p, long long
     } else if constexpr (KV_MODE == 1 || KV_MODE == kKvModeFp8) {
         const float sc = __half2float(__ushort_as_half(__ldg(p.v_scale + row * (HD / KV_Q8_GROUP) + d / KV_Q8_GROUP)));
         return q8_code<KV_MODE == kKvModeFp8>(__ldg(p.v_q + row * HD + d)) * sc;
+    } else if constexpr (KV_MODE == 4) {
+        constexpr int bytes_per_head = (HD / 2) + (HD / KV_NVFP4_GROUP);
+        const uint8_t* vrow = p.v_nvfp4 + row * bytes_per_head;
+        const float sc = nvfp4::nvfp4_ue4m3_to_f32(__ldg(vrow + (HD >> 1) + (d >> 4)));
+        const float2 f = __half22float2(nvfp4::nvfp4_unpack2_half2(__ldg(vrow + (d >> 1))));
+        return ((d & 1) == 0 ? f.x : f.y) * sc;
     } else {
         constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
         const int b = d / QK4_0;
@@ -5135,9 +5260,10 @@ bool qsa_decode_attn_verify_shared(const float* q, const QsaAttnPools& pools, co
         return false;
     }
     const int kv_mode = attn_kv_mode(pools);
-    if (kv_mode == 3 ? (!pools.k_scale || !pools.v_q4)
+    if (kv_mode == 4 ? (!pools.v_nvfp4)
+                     : (kv_mode == 3 ? (!pools.k_scale || !pools.v_q4)
                      : (kv_mode == 2 ? (!pools.v_q4) : (kv_mode == 1 ? (!pools.v_q || !pools.k_scale || !pools.v_scale)
-                                                                     : (!pools.k_pool || !pools.v_pool)))) {
+                                                                     : (!pools.k_pool || !pools.v_pool))))) {
         return false;
     }
     const int kmode = attn_kernel_mode(pools);   // kKvModeFp8 for fp8 pools: the int8 kernel has no FP8 code (#8089)
@@ -5151,7 +5277,11 @@ bool qsa_decode_attn_verify_shared(const float* q, const QsaAttnPools& pools, co
     const unsigned m_groups = (unsigned) ((n_q + kVerifyMGrp - 1) / kVerifyMGrp);
     const dim3 grid((unsigned) n_chunks, (unsigned) s.n_head_kv, m_groups);
     cudaStream_t st = (cudaStream_t) stream;
-    if (kv_mode == 3)
+    if (kv_mode == 4)
+        launch_pdl(attn_verify_shared_chunk_kernel<4>, grid, dim3(THREADS), 0, st, q, pools, shared_ids, d_shared_n,
+                   steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) n_q,
+                   stride);
+    else if (kv_mode == 3)
         launch_pdl(attn_verify_shared_chunk_kernel<3>, grid, dim3(THREADS), 0, st, q, pools, shared_ids, d_shared_n,
                    steps, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks, (int) n_q,
                    stride);
@@ -5499,9 +5629,10 @@ bool qsa_decode_attn_slots_cascade(const float* q, const QsaAttnSlotPools& pools
     for (int64_t z = 0; z < n_q; ++z) {
         const auto& p = pools.p[z];
         if (qsa_pools_fp8(p) || !p.page_table || attn_kv_mode(p) != kv_mode) return false;
-        if (kv_mode == 3 ? (!p.k_scale || !p.v_q4)
+        if (kv_mode == 4 ? (!p.v_nvfp4)
+                         : (kv_mode == 3 ? (!p.k_scale || !p.v_q4)
                          : (kv_mode == 2 ? (!p.v_q4) : (kv_mode == 1 ? (!p.v_q || !p.k_scale || !p.v_scale)
-                                                                     : (!p.k_pool || !p.v_pool)))) {
+                                                                     : (!p.k_pool || !p.v_pool))))) {
             return false;
         }
     }
@@ -5528,7 +5659,8 @@ bool qsa_decode_attn_slots_cascade(const float* q, const QsaAttnSlotPools& pools
                    d_cascade, (int) s.n_head_kv, (int) s.page_size, scale, part_acc, part_m, part_l, n_chunks,        \
                    (int) cap, g0, stride);                                                                             \
     } while (0)
-        if (kv_mode == 3) STRATA_ATTN_CASCADE_LAUNCH(3);
+        if (kv_mode == 4) STRATA_ATTN_CASCADE_LAUNCH(4);
+    else if (kv_mode == 3) STRATA_ATTN_CASCADE_LAUNCH(3);
         else if (kv_mode == 2) STRATA_ATTN_CASCADE_LAUNCH(2);
         else if (kv_mode == 1) STRATA_ATTN_CASCADE_LAUNCH(1);
         else STRATA_ATTN_CASCADE_LAUNCH(0);

@@ -13,12 +13,18 @@
 //
 //   cmake --build build-hip --target tune_rocblas
 //   ./build-hip/tune_rocblas --tuning-out tools/hip/<arch>-rocblas-<version>.txt
+//   ./build-hip/tune_rocblas --to-cache     # this card's own table, which the engine takes before a shipped one
+//
+// The header names the card's width (mp=N, HIP's multiProcessorCount: 40 on an RX 6900 XT, whose 80 CUs are 40
+// workgroup processors): an architecture covers cards of several widths, and where kernels are close the fastest one
+// follows the width (src/prefill/rocblas_tuning.hpp).
 //
 // Defaults: the engine's 14 FP16 dense shapes at T = 256 ... 16384 (--tokens); --case T,N,K,ldy adds one shape.
 #define ROCBLAS_BETA_FEATURES_API
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <rocblas/rocblas.h>
+#include "../../../engine/include/strata/core/rocblas_lib_hash.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,12 +32,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <random>
 #include <string>
 #include <vector>
+
+#include "../../../engine/src/prefill/rocblas_tuning.hpp"
 
 namespace {
 #define HIP_CHECK(call) do { const hipError_t e = (call); if (e != hipSuccess) { \
@@ -54,6 +63,10 @@ struct Options {
     std::string tuning_out;
     double min_gain = 1.05;
     bool explicit_shapes = false;
+    bool custom_tokens = false;
+    bool qwen4_only = false;
+    bool probe = false;
+    bool to_cache = false;
 };
 struct Err { double rel_l2 = 0, max_abs = 0; bool finite = true, ok = true; size_t padding_writes = 0; };
 struct Row { Shape s; bool tuned; int solution; float default_ms, best_ms; };
@@ -81,8 +94,11 @@ int positive(const std::string& s, const char* label) {
     return (int) v;
 }
 void usage(const char* p) {
-    std::printf("Usage: %s [--case T,N,K,ldy]... [--tokens T1,T2,...] [--min-gain 1.05] [--tuning-out PATH]\n", p);
-    std::printf("Defaults: the engine's 14 FP16 dense shapes (N K ldy as the engine calls them) at T = 256 ... 16384.\n");
+    std::printf("Usage: %s [--probe] [--qwen4] [--case T,N,K,ldy]... [--tokens T1,T2,...] [--min-gain 1.05] [--tuning-out PATH | --to-cache]\n", p);
+    std::printf("--probe prints GPU arch, mp, rocBLAS version, and cache path, then exits.\n");
+    std::printf("--qwen4 calibrates only Qwen4-35B-A3B (q4_lite) dense FP16 shapes at T = 256 ... 8192.\n");
+    std::printf("--to-cache writes <cache>/<arch>-mp<N>-rocblas-<version>.txt (STRATA_TUNING_CACHE, else LOCALAPPDATA/Strata/cache or ~/.cache/strata).\n");
+    std::printf("Defaults: Qwen4-35B-A3B (q4_lite) + Qwen3.8 dense FP16 shapes.\n");
 }
 Options options(int argc, char** argv) {
     Options o;
@@ -93,6 +109,8 @@ Options options(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "-h" || a == "--help") { usage(argv[0]); std::exit(0); }
+        else if (a == "--probe") o.probe = true;
+        else if (a == "--qwen4") o.qwen4_only = true;
         else if (a == "--case") {
             const auto f = csv(next());
             if (f.size() != 4) { std::fprintf(stderr, "--case expects T,N,K,ldy\n"); std::exit(2); }
@@ -101,22 +119,33 @@ Options options(int argc, char** argv) {
             o.shapes.push_back(s); o.explicit_shapes = true;
         } else if (a == "--tokens") {
             o.tokens.clear();
+            o.custom_tokens = true;
             for (const auto& x : csv(next())) o.tokens.push_back(positive(x, "token bucket"));
         } else if (a == "--min-gain") { o.min_gain = std::atof(next().c_str()); if (o.min_gain < 1.0) o.min_gain = 1.0; }
         else if (a == "--tuning-out") o.tuning_out = next();
+        else if (a == "--to-cache") o.to_cache = true;
         else { std::fprintf(stderr, "unknown option: %s\n", a.c_str()); usage(argv[0]); std::exit(2); }
     }
-    if (!o.explicit_shapes) {
-        // Qwen3.8-Flash-Next's dense FP16 products, prompt_f16() on (the hc read, GDN and QSA projections, the router
-        // and the shared expert).  N K ldy as the engine calls Gemm (STRATA_ROCBLAS_VERBOSE=1 lists every (T,N,K,ldy) it
-        // meets): ldy = N except ssm_alpha / ssm_beta, which bf16_proj writes interleaved into one buffer (ldy = 2 * 48 =
-        // 96) - a table row for 48 2560 48 never matches them.  The buckets go to 16384, the chunk `--prefill 16384`
-        // reads (on gfx1030 rocBLAS's own pick for the GDN gate, N=6144 K=2560, is 1.8x off its best at T=16384 only).
-        const int nkl[][3] = {{10240, 2560, 10240}, {12288, 2560, 12288}, {6144, 2560, 6144}, {2560, 6144, 2560},
-                              {2560, 640, 2560}, {2560, 2560, 2560}, {640, 2560, 640}, {512, 2560, 512},
-                              {128, 2560, 128}, {48, 2560, 96}, {320, 10240, 320}, {10240, 320, 10240},
-                              {4, 10240, 4}, {1, 2560, 1}};
-        for (const auto& p : nkl) for (int t : o.tokens) o.shapes.push_back({t, p[0], p[1], p[2]});
+    if (!o.explicit_shapes && !o.probe) {
+        if (o.qwen4_only && !o.custom_tokens) {
+            o.tokens = {256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192};
+        }
+        // Qwen4-35B-A3B (q4_lite, hidden=2048) dense FP16 products on prompt_f16()
+        const int nkl_qwen4[][3] = {{8192, 2048, 8192}, {4096, 2048, 4096}, {2048, 4096, 2048}, {256, 8192, 256},
+                                    {8192, 256, 8192}, {4, 8192, 4}, {512, 2048, 512}, {2048, 512, 2048}};
+        for (const auto& p : nkl_qwen4) for (int t : o.tokens) o.shapes.push_back({t, p[0], p[1], p[2]});
+        if (!o.qwen4_only) {
+            // Qwen3.8-Flash-Next's dense FP16 products, prompt_f16() on (the hc read, GDN and QSA projections, the router
+            // and the shared expert).  N K ldy as the engine calls Gemm (STRATA_ROCBLAS_VERBOSE=1 lists every (T,N,K,ldy) it
+            // meets): ldy = N except ssm_alpha / ssm_beta, which bf16_proj writes interleaved into one buffer (ldy = 2 * 48 =
+            // 96) - a table row for 48 2560 48 never matches them.  The buckets go to 16384, the chunk `--prefill 16384`
+            // reads (on gfx1030 rocBLAS's own pick for the GDN gate, N=6144 K=2560, is 1.8x off its best at T=16384 only).
+            const int nkl[][3] = {{10240, 2560, 10240}, {12288, 2560, 12288}, {6144, 2560, 6144}, {2560, 6144, 2560},
+                                  {2560, 640, 2560}, {2560, 2560, 2560}, {640, 2560, 640}, {512, 2560, 512},
+                                  {128, 2560, 128}, {48, 2560, 96}, {320, 10240, 320}, {10240, 320, 10240},
+                                  {4, 10240, 4}, {1, 2560, 1}};
+            for (const auto& p : nkl) for (int t : o.tokens) o.shapes.push_back({t, p[0], p[1], p[2]});
+        }
     }
     return o;
 }
@@ -156,7 +185,8 @@ Err compare(const std::vector<uint16_t>& ref, const std::vector<uint16_t>& got, 
 }  // namespace
 
 int main(int argc, char** argv) {
-    const Options o = options(argc, argv);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Options o = options(argc, argv);
     rocblas_handle h; RB_CHECK(rocblas_create_handle(&h));
     hipStream_t stream; HIP_CHECK(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
     RB_CHECK(rocblas_set_stream(h, stream));
@@ -164,7 +194,23 @@ int main(int argc, char** argv) {
     int device = 0; hipDeviceProp_t prop{};
     HIP_CHECK(hipGetDevice(&device)); HIP_CHECK(hipGetDeviceProperties(&prop, device));
     std::string arch(prop.gcnArchName); if (const auto c = arch.find(':'); c != std::string::npos) arch.resize(c);
-    std::printf("meta device_arch=%s rocblas_version=%s shapes=%zu min_gain=%.3f\n", arch.c_str(), ver, o.shapes.size(), o.min_gain);
+    const int mp = prop.multiProcessorCount;
+    const std::string ver_tag = strata::prefill::rocblas_tuning::version_tag(ver);
+    const std::string cache_file = strata::prefill::rocblas_tuning::cache_path(arch, mp, ver, "");
+    if (o.probe) {
+        std::printf("probe device_arch=%s mp=%d rocblas_version=%s version_tag=%s cache_path=%s\n",
+                    arch.c_str(), mp, ver, ver_tag.c_str(), cache_file.c_str());
+        HIP_CHECK(hipStreamDestroy(stream)); RB_CHECK(rocblas_destroy_handle(h));
+        return 0;
+    }
+    if (o.to_cache) {
+        o.tuning_out = cache_file;
+        if (o.tuning_out.empty()) { std::fprintf(stderr, "--to-cache: no cache directory (STRATA_TUNING_CACHE, HOME)\n"); return 2; }
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(o.tuning_out).parent_path(), ec);
+    }
+    std::printf("meta device_arch=%s mp=%d rocblas_version=%s shapes=%zu min_gain=%.3f\n", arch.c_str(), mp, ver,
+                o.shapes.size(), o.min_gain);
     hipEvent_t ea, eb; HIP_CHECK(hipEventCreate(&ea)); HIP_CHECK(hipEventCreate(&eb));
 
     std::vector<Row> rows;
@@ -270,7 +316,11 @@ int main(int argc, char** argv) {
         f << "# rocBLAS solution indices for the prompt path's FP16-out GEMMs; valid for this architecture and rocBLAS build only\n";
         f << "# rows: type N K ldy T solution   (type f16o: FP16 in, FP16 out, FP32 compute; Gemm::f16_inplace)\n";
         f << "# solution: rocBLAS's solution index, or `default` where its own choice measured best at that bucket\n";
-        f << "STRATA_ROCBLAS_TUNING_V1 " << arch << " " << ver << "\n";
+        const std::string os_tag = strata::core::rocblas_fp::current_os_tag();
+        const std::string lib_hash =
+            strata::core::rocblas_fp::rocblas_lib_sha256_16(reinterpret_cast<const void*>(&rocblas_get_version_string));
+        f << "STRATA_ROCBLAS_TUNING_V2 " << arch << " " << ver
+          << " os=" << os_tag << " lib=" << lib_hash << " mp=" << mp << "\n";
         size_t tuned = 0;
         for (const auto& r : rows) {
             f << "f16o " << r.s.n << " " << r.s.k << " " << r.s.ldy << " " << r.s.t << " ";

@@ -1235,6 +1235,17 @@ __global__ void gr_silu_kernel(const float* __restrict__ lo, uint16_t* __restric
     lo16[i] = h;
     if (lo16_lo) lo16_lo[i] = bf_lo(v, h);
 }
+// STRATA_HC_DOWNINJ=1: gr_silu over the LR down outputs of [down; inject] (row stride ld) and copy HC inject logits.
+__global__ void gr_silu_inj_kernel(const float* __restrict__ lo, int64_t ld, uint16_t* __restrict__ lo16,
+                                   float* __restrict__ inj, int64_t T) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= T * LR) return;
+    const int64_t t = i / LR, k = i % LR;
+    const float x = lo[t * ld + k] / (float) HC;
+    const float v = x / (1.0f + __expf(-x));
+    lo16[i] = act16(v);
+    if (k < HC) inj[t * HC + k] = lo[t * ld + LR + k];
+}
 __global__ void gr_silu4_kernel(const float4* __restrict__ lo, uint2* __restrict__ lo16, int64_t n4) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n4) return;
@@ -6000,6 +6011,11 @@ void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t*
     }
     gr_silu_kernel<<<blocks_for(T * LR), 256, 0, (cudaStream_t) stream>>>(lo, lo16, lo16_lo, T * LR);
     check("gr_silu");
+}
+void gr_silu_inj(const float* lo, int64_t ld, uint16_t* lo16, float* inj, int64_t T, void* stream) {
+    if (T <= 0) return;
+    gr_silu_inj_kernel<<<blocks_for(T * LR), 256, 0, (cudaStream_t) stream>>>(lo, ld, lo16, inj, T);
+    check("gr_silu_inj");
 }
 void gr_mix(const float* xn, const float* gated, float* mixed, uint16_t* mixed16, int64_t T, void* stream,
             uint16_t* mixed_h, uint16_t* mixed16_lo) {

@@ -131,6 +131,7 @@
 #include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/mrope.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/kv_nvfp4.hpp"
 #include "strata/kernels/kv_fp8.hpp"
 #include "strata/kernels/qsa.hpp"
 #include "strata/core/native_head.hpp"
@@ -5613,7 +5614,19 @@ int main(int argc, char** argv) {
             // Bitwise-exact decode/prefill/verify defaults for the RX 7900 XT (gfx1100) and the Navi 22 cards (gfx1031: RX 6700 XT, RX 6750 XT, RX 6700).
             set_rdna23_env("STRATA_ATTN_LANECELL", "0", rdna23_user_env.attn_lanecell);
             set_rdna23_env("STRATA_VERIFY_DEVICE_PLAN", "0", rdna23_user_env.verify_device_plan);
+#if defined(_WIN32)
+            if (strata::core::rdna23_is_navi22(card)) {
+                set_rdna23_env("STRATA_VERIFY_DEVICE_HITS", "1", rdna23_user_env.verify_device_hits);
+                if (!user_device_hits_env) {
+                    const char* dh_after = ::strata::program::RuntimeConfig::value("STRATA_VERIFY_DEVICE_HITS");
+                    auto_device_hits_env = (dh_after != nullptr && std::atoi(dh_after) != 0);
+                }
+            } else {
+                set_rdna23_env("STRATA_VERIFY_DEVICE_HITS", "0", rdna23_user_env.verify_device_hits);
+            }
+#else
             set_rdna23_env("STRATA_VERIFY_DEVICE_HITS", "0", rdna23_user_env.verify_device_hits);
+#endif
             set_rdna23_env("STRATA_B6_MMVQ_ROWS", "1", rdna23_user_env.b6_mmvq_rows);
             set_rdna23_env("STRATA_MTP_HIP_PRIO", "1", rdna23_user_env.mtp_hip_prio);
             set_rdna23_env("STRATA_FUSE_WAIT", "1", rdna23_user_env.fuse_wait);
@@ -5622,7 +5635,9 @@ int main(int argc, char** argv) {
             set_rdna23_env("STRATA_QFUSE_HC", "1", rdna23_user_env.qfuse_hc);
             set_rdna23_env("STRATA_GU_NT512", "1", rdna23_user_env.gu_nt512);
             set_default_env("STRATA_I8_DEFER", "1");
+#if !defined(_WIN32)
             set_default_env("STRATA_VERIFY_ASYNC_LAUNCH", "1");
+#endif
             // STRATA_ADAPT_OVERLAP places experts by wall-clock timing (which ones run on the CPU in Q8_K and which on the GPU in Q8_1): not under
             // STRATA_RDNA23_EXACT, whose placement follows the switch-off path's.
             if (!strata::core::rdna23_exact()) {
@@ -5714,8 +5729,15 @@ int main(int argc, char** argv) {
                 {"STRATA_FUSE_WAIT", "1"},
                 {"STRATA_FUSE_HITS", "1"},
             };
-            for (const auto& kv : kRdna2Perf)
-                if (rdna2_full || std::strcmp(kv[0], "STRATA_GR_RDNA") != 0) set_rdna2_default(kv[0], kv[1]);
+            for (const auto& kv : kRdna2Perf) {
+                if (!rdna2_full && std::strcmp(kv[0], "STRATA_GR_RDNA") == 0) continue;
+#if defined(_WIN32)
+                // On Windows AMD ROCclr, multi-stream fork/join graph capture (SH_STREAM=1, SIDE_MIXER=2)
+                // leaks ~115 MiB across graph widths 2-5 and stalls warm-up/replay (733 ms).
+                if (std::strcmp(kv[0], "STRATA_SH_STREAM") == 0 || std::strcmp(kv[0], "STRATA_SIDE_MIXER") == 0) continue;
+#endif
+                set_rdna2_default(kv[0], kv[1]);
+            }
 #if defined(STRATA_Q4_OPT)
             // FX-AMD-PERF (#10214, #10187): the cost-aware MTP window in the HIP Qwen4 (q4_lite) build, as on discrete RDNA3 (gfx11_extra.hpp): it only changes
             // which drafts are tried, every draft is verified.  RX 6700 XT, Compact, same prompts, decode 64 / 4K / 16K: 41.1 / 42.3 / 39.6 -> 44.1 / 47.0 / 44.5 tok/s,
@@ -5994,17 +6016,18 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (o.kv == "q4") o.kv = "q4_0";
+    if (o.kv == "fp4") o.kv = "nvfp4";
 #if defined(STRATA_KV_FP8)
     // --kv fp8 (lane Q4-KV, kv_fp8.hpp): the INT8 pools' layout with E4M3 bytes; the same process-wide switch every kernel reads
-    if (o.kv != "fp16" && o.kv != "bf16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4" && o.kv != "fp8") {
-        std::fprintf(stderr, "strata generate: --kv must be fp16, bf16, int8, fp8, q4_0 or k8v4\n");
+    if (o.kv != "fp16" && o.kv != "bf16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "nvfp4" && o.kv != "k8v4" && o.kv != "fp8") {
+        std::fprintf(stderr, "strata generate: --kv must be fp16, bf16, int8, fp8, nvfp4, q4_0 or k8v4\n");
         return 2;
     }
     strata::kernels::kv_set_fp8(o.kv == "fp8");
     strata::core::qsa_set_kv_int8(o.kv == "int8" || o.kv == "fp8");
 #else
-    if (o.kv != "fp16" && o.kv != "bf16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
-        std::fprintf(stderr, "strata generate: --kv must be fp16, bf16, int8, q4_0 or k8v4\n");
+    if (o.kv != "fp16" && o.kv != "bf16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "nvfp4" && o.kv != "k8v4") {
+        std::fprintf(stderr, "strata generate: --kv must be fp16, bf16, int8, nvfp4, q4_0 or k8v4\n");
         return 2;
     }
     strata::core::qsa_set_kv_int8(o.kv == "int8");
@@ -6013,6 +6036,7 @@ int main(int argc, char** argv) {
         strata::memory::kv_format(o.kv).value_or(o.kv == "fp8" ? strata::memory::KvFormat::Int8
                                                                : strata::memory::KvFormat::Fp16);
     strata::core::qsa_set_kv_q4(o.kv == "q4_0");   // PR #21: 4-bit codes after a Hadamard rotation (kv_q4.hpp)
+    strata::core::qsa_set_kv_nvfp4(o.kv == "nvfp4");   // --kv nvfp4 (kv_nvfp4.hpp): unrotated E2M1 + UE4M3FN scales
     // STRATA_KV_ROT=1: INT8 K/V through the Hadamard rotation --kv q4_0 already uses. Opt-in: first-token KL to
     // fp16 K/V improved on an NVFP4 pack (0.0066 -> 0.0051) but not on IQ2_XS (0.0022 -> 0.0054)
     const char* kv_rot = ::strata::program::RuntimeConfig::value("STRATA_KV_ROT");
@@ -6729,7 +6753,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: PCIe probe failed -> pcie_frac default %.2f\n", base);
         }
         const char* dh_env = ::strata::program::RuntimeConfig::value("STRATA_VERIFY_DEVICE_HITS");
-        if (user_device_hits_env && dh_env != nullptr && std::atoi(dh_env) != 0 && !pf_old && native_pack &&
+        if ((user_device_hits_env || auto_device_hits_env) && dh_env != nullptr && std::atoi(dh_env) != 0 && !pf_old && native_pack &&
             o.layer_split.empty() && o.batch <= 0 && o.peer_device < 0) {
             o.pcie_frac = 0.0;
             o.pcie_frac_auto = false;
@@ -9458,7 +9482,7 @@ int main(int argc, char** argv) {
         ki.n_qsa_layers = g.n_qsa_layers();
         ki.kv_bytes_per_cell_per_layer = strata::program::kve3_auto::kv_bytes_per_cell_per_layer(
             qs.n_head_kv, qs.head_dim,
-            strata::core::qsa_kv_q4(), strata::core::qsa_kv_hybrid(), strata::core::qsa_kv_int8());
+            strata::core::qsa_kv_q4() || strata::core::qsa_kv_nvfp4(), strata::core::qsa_kv_hybrid(), strata::core::qsa_kv_int8());
         ki.free_vram_before_sessions = (uint64_t) strata::core::device_free_bytes();
 
         // Price post-session fixed VRAM (native head + MTP/DFlash2 weights/state/bind + reserve + late alloc + owned prefill).
@@ -22463,7 +22487,7 @@ int main(int argc, char** argv) {
             const strata::kernels::QsaShapes qs = strata::core::qsa_shapes(g);
             return strata::program::kv_stream_telemetry::block_bytes(
                 qs.n_head_kv, qs.head_dim, qs.page_size,
-                strata::core::qsa_kv_q4(), strata::core::qsa_kv_hybrid(), strata::core::qsa_kv_int8());
+                strata::core::qsa_kv_q4() || strata::core::qsa_kv_nvfp4(), strata::core::qsa_kv_hybrid(), strata::core::qsa_kv_int8());
         }();
         auto kv_stream_read_map = [](const strata::kernels::KvStreamMap& m) {
             const strata::kernels::KvStreamCounters c = strata::kernels::kv_stream_counters(m);
@@ -35393,6 +35417,9 @@ int main(int argc, char** argv) {
                     if (st.kv_q4) {
                         const int64_t q4b = (int64_t) strata::kernels::kv_q4_bytes_per_head((int) qs.head_dim);
                         a = {{h ? st.host.k_q4 : st.k_q4, q4b}, {h ? st.host.v_q4 : st.v_q4, q4b}};
+                    } else if (st.kv_nvfp4) {
+                        const int64_t nb = (int64_t) strata::kernels::kv_nvfp4_bytes_per_head((int) qs.head_dim);
+                        a = {{h ? st.host.k_nvfp4 : st.k_nvfp4, nb}, {h ? st.host.v_nvfp4 : st.v_nvfp4, nb}};
                     } else if (st.kv_hybrid) {
                         const int64_t q4b = (int64_t) strata::kernels::kv_q4_bytes_per_head((int) qs.head_dim);
                         a = {{h ? st.host.k_q : st.k_q, kvb}, {h ? st.host.v_q4 : st.v_q4, q4b},
