@@ -44,6 +44,10 @@ public:
     /// HIP FP16 prompt path (STRATA_HC_DOWNINJ=1): Y = X . [W1; W2]^T in one f16_inplace product.
     bool bf16_pair(const uint16_t* X, const uint16_t* W1, int64_t N1, const uint16_t* W2, int64_t N2, float* Y,
                    int64_t T, int64_t K, int64_t ldy);
+    /// STRATA_HC_DOWNSK (HIP, gfx103x devices, the FP16 path): the [W1; W2] product of bf16_pair with K split in S
+    /// parts (P[S][T][N1 + N2], FP32 partial sums added by gr_silu_inj_sk).
+    bool hc_down_sk(const uint16_t* X, const uint16_t* W1, int64_t N1, const uint16_t* W2, int64_t N2, float* P,
+                    int64_t T, int64_t K, int S);
     /// true when bf16() runs its products through FP16 tensor cores here (Turing, STRATA_BF16_TC): where X may be FP16
     bool bf16_converts_x() const;
 

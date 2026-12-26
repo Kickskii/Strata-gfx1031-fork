@@ -72,7 +72,7 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_PLE_BATCH", "1"},
         {"STRATA_HEAD_MIX_MULTI", "1"},
         {"STRATA_SMALL_UNR", "3"},
-        {"STRATA_GR_Q32_G", "2"},
+        {"STRATA_GR_Q32_G", "1"},
         {"STRATA_GR_Q8_PFS", "1"},
         // STRATA_PCIE_SIDE, STRATA_VERIFY_ASYNC_LAUNCH, and GPU_ENABLE_PAL_SDMA stay opt-in:
         // enabling them by default caused a -22%..-29% MTP decode regression on discrete RDNA2.
@@ -100,6 +100,8 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_MMVQ_ROW", "1"},
         {"STRATA_HC_Q8", "1"},
         {"STRATA_HC_DOWNINJ", "1"},
+        {"STRATA_HC_DOWNSK", "8"},
+        {"STRATA_HC_UPMIX16", "1"},
         {"STRATA_PF_SIDE_STREAM", "1"},
         {"STRATA_DENSE_I8", "1"},
         {"STRATA_DENSE_I8_F32O", "1"},
@@ -111,9 +113,9 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_TOPK_AUTO", "1"},
         {"STRATA_MULTI_BLOCK_ARGMAX", "1"},
         {"STRATA_EXPDEC_DOWN", "1"},
-        {"STRATA_EXPDEC_R", "2"},
+        {"STRATA_EXPDEC_R", "1"},
         {"STRATA_EXPDEC_DR", "4"},
-        {"STRATA_EXPDEC_MINB", "2"},
+        {"STRATA_EXPDEC_MINB", "4"},
     };
     if (strata::kernels::gfx_arch_is(gcn_arch, "gfx1030")) {
         t.push_back({"STRATA_Q8_PACKED", "1"});

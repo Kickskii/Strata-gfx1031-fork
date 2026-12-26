@@ -33,6 +33,9 @@ bool gr_down_silu(const uint16_t* xn16, int64_t ldx, const uint16_t* wd, uint16_
 bool gr_norm_down_silu_r16(const uint16_t* R16, const float* rs, const float* w_norm, const uint16_t* wd, uint16_t* lo16, int64_t T, void* stream);
 bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
               float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream, bool r16 = false);
+/// STRATA_HC_UPMIX16 (HIP gfx103x, FP16 prompt path): fused HC up projection + gr_mix_r via v_dot2_f32_f16.
+bool gr_upmix16(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
+                float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream);
 /// The tests only: STRATA_UC_SWZ's block order off (0) / on (1), -1 = the environment; returns whether the current card takes it now
 bool gr_upmix_swz(int on);
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,
@@ -123,6 +126,8 @@ void gr_write_cvec_norm_rs(float* R, const float* bo, const float* inj, int64_t 
 void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t* lo16_lo = nullptr);
 /// STRATA_HC_DOWNINJ=1: gr_silu over the LR down outputs of [down; inject] (stride ld), copying HC inject logits to inj.
 void gr_silu_inj(const float* lo, int64_t ld, uint16_t* lo16, float* inj, int64_t T, void* stream);
+/// STRATA_HC_DOWNSK (HIP gfx103x): gr_silu_inj over the S split-K parts of Gemm::hc_down_sk (P[s][T][LR + HC]).
+void gr_silu_inj_sk(const float* P, int S, uint16_t* lo16, float* inj, int64_t T, void* stream);
 /// STRATA_PF_SIDE_STREAM=1: event the next gdn_recurrence's output norm waits on before reading z.
 void gdn_set_z_ready(void* event);
 /// The BF16-weight GEMMs' activation image (gr_* kernels, to_bf16) in FP16 instead of BF16, on the current device.
