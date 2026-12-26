@@ -118,7 +118,7 @@ Apples-to-apples runs using bare configs (no manual kernel flags; only `STRATA_R
 
 ### `32K → 512K` Needle Recall & Output Cleanliness (`0.1.96`, YaRN `2×`, `--kv nvfp4`)
 
-*(Tested with `--max-context 524288 --rope-scaling yarn --rope-scale 2.0 --yarn-orig-ctx 262144 --kv nvfp4 --kv-resident 20480 --vram-reserve-mib 1024`, Turn 1 `max_tokens=128` asking for the passphrase only; Turn 2 confirmed the passphrase again in a follow-up question. Speed/streaming metrics intentionally omitted for now.)*
+*(Tested with `--max-context 524288 --rope-scaling yarn --rope-scale 2.0 --yarn-orig-ctx 262144 --kv nvfp4 --kv-resident 20480 --vram-reserve-mib 1024`, Turn 1 `max_tokens=128` asking for the passphrase only; Turn 2 confirmed the passphrase again in a follow-up question. See the optimized uncapped layer-major prefill/decode table below.)*
 
 | Target | Prompt Tokens | Needle Depth | Found | Exact-Only | Lines | Words | Chars | Extra Chars / Lines | Gen Tok | Finish | Raw Output |
 |---|---:|---:|---|---|---:|---:|---:|---:|---:|---|---|
@@ -130,6 +130,21 @@ Apples-to-apples runs using bare configs (no manual kernel flags; only `STRATA_R
 
 - **5/5 (`10/10` across both turns)** exact needle hits up to `497,333` tokens (`2×` YaRN).
 - **Spotless output cleanliness at every depth:** no backticks, no preamble, no reasoning text (`reasoning_chars=0`), no leading/trailing whitespace or extra newlines — clean single-line `stop`.
+
+#### Long-Context Prefill & Decode with Uncapped Layer-Major (`0.1.96`, `8,192`-tok super-chunks)
+
+*(All runs use `--vram-reserve-mib 1024 --kv nvfp4 --kv-resident 20480` on RX 6800M. `32K–256K` ran at `--max-context 262144` comparing capped `@16K` default, `STRATA_SELECT_SIMT=2`, and uncapped `LM=1`; `512K` ran at `--max-context 524288 --rope-scaling yarn --rope-scale 2.0 --yarn-orig-ctx 262144` with a 200-token Turn 2 decode probe. The `n > 16384` `_WIN32` cap was removed in `7af2c5ab5`, so `LM` is now enabled automatically with zero env flags.)*
+
+| Depth (Tokens) | Ctx Mode | Capped `@16K` PP | `SIMT=2` PP | **Uncapped `LM` PP** | **Δ PP vs Capped** | **Uncapped `LM` Decode** | Exact |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `32K` (`30,265`) | `262K` | `1627.3` (`18.6s`) | `1613.8` | **`1692.0`** (`17.9s`) | **`+64.7` (`+4.0%`)** | `72.1 tok/s` *(13-tok T1)* | **True** |
+| `64K` (`61,122`) | `262K` | **`1672.8`** (`36.5s`) | `1658.4` | `1653.4` (`37.0s`) | `-19.4` (`-1.2%`) | `74.2 tok/s` *(13-tok T1)* | **True** |
+| `128K` (`126,423`) | `262K` | `1402.5` (`90.1s`) | `1396.9` | **`1597.5`** (`79.1s`) | **`+195.0` (`+13.9%`)** | `65.1 tok/s` *(13-tok T1)* | **True** |
+| `256K` (`244,993`) | `262K` | `1136.1` (`215.6s`) | `1133.3` | **`1507.1`** (`162.6s`) | **`+371.0` (`+32.7%`)** | `67.6 tok/s` *(13-tok T1)* | **True** |
+| **`512K` (`497,333`)** | **`512K` YaRN `2×`** | `801.7` (`620.4s`) | — | **`1322.6`** (`376.0s`) | **`+520.9` (`+65.0%`, `-4m 04s`!)** | **`58.6 tok/s`** *(200-tok T2; 13-tok T1: `42.4`)* | **True** |
+
+- `STRATA_SELECT_SIMT=2` was slightly slower than `SIMT=1` at every depth (`-2.8` to `-14.4 tok/s`), so `STRATA_SELECT_SIMT=1` stays default.
+- At `512K` (`497,333` tokens), Turn 2 cached `200`-token decode read `971.2 MiB` from pinned host RAM (`86.55%` KV VRAM hit, `80.3%` expert hit, `100/165` drafts accepted) and still hit `needle_ok=True` (`58.6 tok/s` vs `60.9 tok/s` before `LM=1`, within draft/hit variance).
 
 ### Historical `v2-0.1.75.2` Baseline (`0.1.79` Upstream vs V2 & 243K Needle Recall)
 
