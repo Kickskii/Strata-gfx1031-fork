@@ -56,3 +56,18 @@ cmake --build build-0196-gfx1031 --target strata strata-device
 - Zero driver crashes / BSODs; clean graceful shutdown (`rc=0`).
 - `0.1.96` binary size: `strata.exe` = `88,813,568 B` (vs `0.1.89` `88,499,200 B`).
 - `S23` layer-major prefill (`p3_code_8k`): `11811 tokens in 1 super-chunk(s)`, `5731 expert blobs streamed (6785.2 MB)`, `3801 resident`.
+
+### `32K → 512K` Needle Recall & Output Cleanliness (`0.1.96`, YaRN `2×`, `--kv nvfp4`)
+
+*(Tested with `--max-context 524288 --rope-scaling yarn --rope-scale 2.0 --yarn-orig-ctx 262144 --kv nvfp4 --kv-resident 20480 --vram-reserve-mib 1024`, Turn 1 `max_tokens=128` asking for the passphrase only; Turn 2 confirmed the passphrase again in a follow-up question. Speed/streaming metrics intentionally omitted for now.)*
+
+| Target | Prompt Tokens | Needle Depth | Found | Exact-Only | Lines | Words | Chars | Extra Chars / Lines | Gen Tok | Finish | Raw Output |
+|---|---:|---:|---|---|---:|---:|---:|---:|---:|---|---|
+| `32K` | `30,265` | `50%` | **True** | **True** | `1/1` | `1` | `27` | `0 / 0` | `13` | `stop` | `VERIFICATION-TAG-ALPHA-3107` |
+| `64K` | `61,122` | `50%` | **True** | **True** | `1/1` | `1` | `27` | `0 / 0` | `13` | `stop` | `VERIFICATION-TAG-OMEGA-4917` |
+| `128K` | `126,423` | `35%` | **True** | **True** | `1/1` | `1` | `27` | `0 / 0` | `13` | `stop` | `VERIFICATION-TAG-SIGMA-8324` |
+| `256K` | `253,866` | `65%` | **True** | **True** | `1/1` | `1` | `27` | `0 / 0` | `13` | `stop` | `VERIFICATION-TAG-KAPPA-7159` |
+| `512K` | `497,333` | `55%` | **True** | **True** | `1/1` | `1` | `27` | `0 / 0` | `13` | `stop` | `VERIFICATION-TAG-DELTA-6283` |
+
+- **5/5 (`10/10` across both turns)** exact needle hits up to `497,333` tokens (`2×` YaRN).
+- **Spotless output cleanliness at every depth:** no backticks, no preamble, no reasoning text (`reasoning_chars=0`), no leading/trailing whitespace or extra newlines — clean single-line `stop`.
