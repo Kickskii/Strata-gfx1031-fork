@@ -13982,10 +13982,9 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
         if (lm_env_explicit() || stage_count() != 1 || !impl_ || !impl_->g || !impl_->src || !impl_->cache || !impl_->host_res)
             return false;
         if (n < 2 * impl_->T) return false;
-#if defined(_WIN32)
-        // Windows WDDM: single-super-chunk layer-major excels up to ~16K (p3 ~1720 tok/s) but thrashes past 16K (p6 24K -> ~397 tok/s).
-        if (n > 16384) return false;
-#endif
+        // On 0.1.96+, lm_max_grp_staged (#10724/#10780) caps layer-major cleanly at 8192-token super-chunks
+        // (R in VRAM), eliminating the old 24K single-super-chunk WDDM thrash and giving +13.9% at 128K,
+        // +32.7% at 256K, and +65.0% at 512K on Windows gfx1031.
         const int64_t n_layers = impl_->g->n_layers;
         const int64_t n_expert = impl_->g->n_expert;
         const int64_t total = n_layers * n_expert;
