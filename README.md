@@ -1,328 +1,163 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
-    <img src="app/host/public/brand/strata-lockup-light.svg" alt="Strata" width="340">
+    <img src="app/host/public/brand/strata-lockup-light.svg" alt="Strata" width="320">
   </picture>
 </p>
 
-<h3 align="center">Run powerful AI on your own computer.</h3>
-<p align="center">Chat, code and work with images, locally.</p>
+<h2 align="center">Strata-gfx1031-fork (Windows / AMD RDNA2 Hybrid Fork)</h2>
 
 <p align="center">
-  <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
-  <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
-  <a href="#help">Help</a> · <a href="#support-strata">Support</a>
+  <a href="#how-to-run"><b>How to Run (`StrataLauncher.exe`)</b></a> ·
+  <a href="#test-system-specs--memory-bandwidth">System Specs</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#what-this-fork-changes">What Changed</a> ·
+  <a href="#credits--lineage">Credits &amp; Lineage</a> ·
+  <a href="docs/GFX1031_FORK.md">Full Technical Docs</a> ·
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license" align="center"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Niko1221/Strata/releases/latest"><img src="https://img.shields.io/github/v/release/Niko1221/Strata?label=download&color=0ab887" alt="Download Strata"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Niko1221/Strata" alt="MIT license"></a>
-  <a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=fff" alt="Sponsor Strata on GitHub Sponsors"></a>
-  <a href="https://buymeacoffee.com/strataengine"><img src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?logo=buymeacoffee&logoColor=000" alt="Support Strata on Buy Me a Coffee"></a>
-</p>
+Standalone RDNA2 (`gfx1030` / `gfx1031` / `gfx1032`) fork of Strata tuned for **Windows 11 (`WDDM`), AMD Radeon RX 6000 GPUs (prebuilt for `RX 6800 / 6800 XT / 6900 XT`, `RX 6700 XT / 6750 XT / 6800M`, and `RX 6600 / 6650 XT`; tested on `RX 6800M` `gfx1031`), and 256K (`262144`) context with system-RAM 4-bit KV streaming**.
 
-<p align="center"><sub><b>English</b> · <a href="docs/lang/README.zh-CN.md">简体中文</a> · <a href="docs/lang/README.ja.md">日本語</a> · <a href="docs/lang/README.de.md">Deutsch</a> · <a href="docs/lang/README.fr.md">Français</a> · <a href="docs/lang/README.es.md">Español</a> · <a href="docs/lang/README.pt-BR.md">Português</a> · <a href="docs/lang/README.pl.md">Polski</a></sub></p>
+> [!WARNING]
+> **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and do **not** run this fork's multi-arch RDNA2 engine, `EXPDEC`, `--kv nvfp4`, or RDNA2 settings.
+>
+> **Launch directly from [`bin/`](bin/) using [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe)** (or [`bin/launch_fork.bat`](bin/launch_fork.bat) for CLI). Do not manually open `amd_comgr.dll.zip` / `strata.exe.zip` or run `strata.exe` standalone — `StrataLauncher.exe` unpacks compressed runtime binaries, auto-installs missing Python packages, and configures everything automatically.
 
-**Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
+This fork builds directly on [`jstamagal/Strata-gfx1030`](https://github.com/jstamagal/Strata-gfx1030)'s RDNA2 kernel work and integrates **`EXPDEC 2048x512`** and **`--kv nvfp4`** from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata), alongside Windows `GSQ-RCO` fixes, prebuilt Windows HIP binaries in [`bin/`](bin/), and the native GUI launcher **`bin/StrataLauncher.exe`**. It is maintained independently for Windows/RDNA2 experiments and is not intended to be merged upstream into `Strata-gfx1030`.
 
-## Models
+---
 
-<details>
-<summary><img src="docs/media/models/deepseek.svg" width="22" alt="" align="middle"> &nbsp;<b>DeepSeek-V4.1-Flash-1214</b></summary>
+---
 
-| Provider | Choices |
-| --- | --- |
-| **ISTA-DASLab · GSQ-RCO** | IQ1\_S (1.50 bpw, 96.71 GiB), IQ1\_M (1.75 bpw, 112.73 GiB), IQ2\_XXS (2.00 bpw, 129.27 GiB) |
+## Current Release on `main`: **`0.1.96` (`v0.2.44`)** — `gfx1031` Windows HIP
 
-Built-in companions: **DSpark-3 MoE drafter** (7.92 GiB, adaptive on by default), **Engram table** (IQ4\_NL GGUF 103.0 GiB, Q8\_0 GGUF, or official 1214 MXFP8 safetensors 189.1 GiB), and **Vision** (`mmproj-Q8_0` 0.48 GiB / `mmproj-BF16` 0.91 GiB).
+`main` is now rebased onto upstream **`Niko1221/Strata@464a7bde8` (`v0.2.44` / engine `0.1.96`)** with all verified RDNA2 decode, prefill, and WDDM stability optimizations baked in as defaults (zero manual kernel flags required). The legacy Fork V2 (`0.1.75.2`) tree is preserved intact on branch [**`v2-0.1.75.2`**](https://github.com/Kickskii/Strata-gfx1031-fork/tree/v2-0.1.75.2) (`273191b5b`), and the clean source-only port lives on `gfx1031-port-0196` (`892e928ca`).
 
-Runs directly from GGUF on **12 GiB+ graphics cards** across NVIDIA, AMD, Intel Arc, and Apple Silicon with automatic RAM overflow and a hot-expert VRAM pool.
+- **Prebuilt `0.1.96` binaries in `bin/`:** `strata.exe.zip` (`25.85 MB` zip / `88.8 MB` raw, `gfx1031`, `-DSTRATA_PREFILL_MMQ=ON`) and `strata-device.exe`. `StrataLauncher.exe`, `strata-vision*.exe`, `bin/rocm/`, and `bin/tests/` are carried over from `v2-0.1.75.2` while the launcher redesign is in progress.
+- **Recommended Windows WDDM flags:** `--vram-reserve-mib 1024`, `--kv nvfp4`. Do **not** use `--kv int8` or `STRATA_VERIFY_ASYNC_LAUNCH=1` on RX 6800M.
+- **Rebuild flag note:** Always pass `-DSTRATA_PREFILL_MMQ=ON` to CMake when building from source.
+- **New docs:** [**`docs/GFX1031_WINDOWS_PORT.md`**](docs/GFX1031_WINDOWS_PORT.md) · [**`docs/GFX1031_CHANGES_VS_V2.md`**](docs/GFX1031_CHANGES_VS_V2.md)
 
-[DeepSeek-V4.1-Flash-1214 model card](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) · [ISTA-DASLab GSQ-RCO GGUF](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF)
+### Verified Bare-Config `Pack2` Benchmark (`262K` ctx, `--kv nvfp4`, `--vram-reserve-mib 1024`, 2K pre-warm)
 
-</details>
+| Engine / Run | Avg Uncached PP | Avg Decode | Resident Expert Cache |
+|---|---:|---:|---|
+| `Fork V2` (`0.1.75.2`, `S19` ctrl) | `1218.25 tok/s` | `92.45 tok/s` | `5885` slots |
+| `0.1.89` (`S20`, bare config) | **`1277.60 tok/s`** | `93.15 tok/s` | `5534` slots (`6.09 GiB`) |
+| **`0.1.96` (`S23`, MMQ + Windows LM)** | **`1274.17 tok/s`** | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** |
 
-<details>
-<summary><img src="docs/media/models/meta.svg" width="22" alt="" align="middle"> &nbsp;<b>Meta Muse-Glimmer 1.5 30B</b></summary>
+*(The sections below document the full Fork V2 `0.1.75.2` lineage, hardware specs, historical `0.1.79` vs V2 comparisons, and 243K needle-in-a-haystack verification — kept intact for reference.)*
 
-| Provider | Choices |
-| --- | --- |
-| **ISTA-DASLab · recommended** | GSQ-RCO IQ2\_XS (10.23 GiB), IQ2\_S (10.99 GiB), IQ3\_XXS (11.76 GiB), IQ3\_S (12.52 GiB) |
-| **Unsloth** | NVFP4 (15.24 GiB), UD-Q4\_K\_XL (14.61 GiB), UD-IQ4\_XS, UD-Q5\_K\_XL, UD-Q6\_K\_XL, Q8\_0, BF16 |
-| **Meta** | INT4-Q4\_K (14.61 GiB) |
+## Credits & Lineage
 
-Built-in sidecars: **DFlash-2 drafter** (1.53 GiB) and **Vision** (1.91 GiB).
+| Project | Contribution & Role |
+|---|---|
+| **[`Niko1221/Strata`](https://github.com/Niko1221/Strata)** | Core Strata engine (`0.1.75.2`), QSA attention, pinned host-RAM expert & KV streaming, PLE table streaming, MTP speculative decoding |
+| **[`jstamagal/Strata-gfx1030`](https://github.com/jstamagal/Strata-gfx1030)** | RDNA2 (`gfx103x`) fork base: 59 RDNA2 kernel switches, `STRATA_PREFILL_MMQ`, `STRATA_DENSE_I8`, and community RDNA2 PR stack ([`docs/RDNA2.md`](docs/RDNA2.md), [`docs/UPSTREAM_PRS.md`](docs/UPSTREAM_PRS.md)) |
+| **[`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata)** | **`EXPDEC 2048x512`** fused MoE decode kernels (`expdec_gu_kernel`, `expdec_down16_kernel`) and **`--kv nvfp4`** (unrotated E2M1 + UE4M3FN group-16 RDNA2 KV compression & gather kernels) |
+| **`Kickskii/Strata-gfx1031-fork`** | Ported `fgroo/NoTensorStrata` `EXPDEC` & `--kv nvfp4` (with `STRATA_MTP_KV=nvfp4`) onto the `Strata-gfx1030` RDNA2 stack, added `GSQ-RCO` mixed-quant decode support, fixed Windows build/runtime bugs, validated 243K RAM-KV needle recall, and added **`bin/StrataLauncher.exe`** + prebuilt `gfx1031` runtime in **`bin/`** |
 
-Fits 11–32 GiB graphics cards across NVIDIA, AMD, Intel Arc, and Apple Silicon, and starts on smaller cards with RAM overflow.
+---
 
-[ISTA-DASLab GSQ-RCO GGUF](https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF) · [Unsloth GGUF](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF) · [Meta GGUF](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)
+## How to Run
 
-</details>
+Everything you need to run is inside **[`bin/`](bin/)** (multi-arch `gfx1030;gfx1031;gfx1032` `strata.exe`, `strata-device.exe`, `tune_rocblas.exe`, `strata-vision.exe`, `strata-vision-hip.exe`, ROCm `10.2.0a20260930` / hipBLASLt `1.5.0` DLLs, `gfx1030/gfx1031/gfx1032` `.kpack` + Tensile libraries, parity tests, and `StrataLauncher.exe`). **Just double-click [`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat) or `bin\StrataLauncher.exe`:**
 
-<details>
-<summary><img src="docs/media/models/mistral.svg" width="22" alt="" align="middle"> &nbsp;<b>Mistral 5 NemoChonk Nano</b></summary>
+1. Clone this repository (or download the ready-to-run archive from **[Releases](https://github.com/Kickskii/Strata-gfx1031-fork/releases)**) and double-click **[`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat)** (or **[`bin\StrataLauncher.exe`](bin/StrataLauncher.exe)**).
+2. **Select a preset:** `Fast (RDNA2 Hybrid Default)` for maximum throughput or `Strict (No Experimental / Exact)`, plus any individual KV / kernel / host-pinning toggles.
+3. **Prepare or auto-fill your model files:** Click **`Prepare GGUF...`** if starting from a raw HuggingFace `*-00001-of-00002.gguf` shard, or click **`Auto-Detect...`** on an already-prepared folder to populate `--pack`, Trunk GGUF (`--native` / `--native-dense-gguf`), `--expert-profile`, and `--mtp` draft folder (then set `--ple-gguf` to your `ngram` shard-2 file).
+4. **Automatic Python dependency check:** `strata.exe --serve` talks over stdio while [`terminal/serve/server.py`](terminal/serve/server.py) serves the Web UI and `/v1/chat/completions`. As long as Python 3.10+ is installed on Windows, **`StrataLauncher.exe` automatically checks and installs any missing `terminal\requirements.txt` packages** (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`) when clicking **`Start Server`** or **`Prepare GGUF...`** (falling back cleanly to `terminal\.venv` if system Python isn't writable), or you can click **`Setup .venv`** upfront.
+5. Click **`Start Server`** (`amd_comgr.dll.zip` and `strata.exe.zip` are extracted automatically on first run if cloned from Git). When status turns **`READY http://127.0.0.1:8179/v1`**, click **`Open Chat UI`** or connect any OpenAI-compatible client to `http://127.0.0.1:8179/v1`.
 
-| Pack | Size | Made for |
-| --- | --- | --- |
-| **Strata Ultra** | 47.22 GiB | Full quality (47 GiB VRAM + RAM) |
-| **Strata Compact** | 35.53 GiB | Smaller setups (40 GiB VRAM + RAM) |
+*(CLI alternative once Python is configured: `bin\launch_fork.bat my_config.json 8179`. For `gfx1030` / `gfx1032` GPUs without a shipped `bin\gfx*-rocblas-*.txt` table, **`StrataLauncher.exe`** warns automatically and offers a one-click **`Tune rocBLAS`** button — or run `bin\tune_rocblas.bat --to-cache` from CLI. Hardware parity tests: `bin\tests\run_tests.bat`. Full walkthrough: **[docs/LAUNCHER_GUIDE.md](docs/LAUNCHER_GUIDE.md)**.)*
 
-Optional sidecars: **DMTP-5 drafter** (1.00 GiB) and **Vision** (1.62 GiB).
+> **Note on compressed binaries in Git:** Because GitHub rejects files over `100 MiB`, Git-checked-in [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`), [`bin/strata.exe.zip`](bin/strata.exe.zip) (`48.26 MiB`), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](bin/tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped and extracted automatically by `StrataLauncher.exe`, `launch_fork.bat`, `tests\run_tests.bat`, and [`bin/unpack_comgr.bat`](bin/unpack_comgr.bat). The **[GitHub Release](https://github.com/Kickskii/Strata-gfx1031-fork/releases)** zip contains all binaries already unpacked and ready to run.
 
-Starts on an 8 GiB graphics card with RAM or SSD overflow, and runs faster with more memory.
+---
 
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata) · [Engine guide](docs/NEMOCHONK.md)
+## Test System Specs & Memory Bandwidth
 
-</details>
+All benchmarks in this repository were measured directly on the following laptop hardware (clean OS boot, Windows 11 IoT Enterprise LTSC Build `26300`, AMD Adrenalin `32.0.21045.29003`):
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen4-35B-A3B</b></summary>
+| Component | Spec & Directly Measured Bandwidth |
+|---|---|
+| **GPU (`gfx1031`)** | **AMD Radeon RX 6800M** — 20 WGPs (40 CUs), 12 GiB GDDR6 (`11,474 MiB` Windows WDDM budget), 192-bit bus; **Measured VRAM `hipMemcpyDtoD` bandwidth: `321.46 GB/s`** *(96 MiB Infinity Cache on chip)* |
+| **PCIe Link** | **Measured pinned `hipMemcpy` H->D / D->H:** **`7.03 GB/s` / `7.13 GB/s`** *(engine PCIe probe: `7.0 GB/s` -> `pcie_frac 0.19`)* |
+| **CPU** | **AMD Ryzen 9 5980HX** — 8 physical cores / 16 logical threads, `16 MiB` L3 cache, AVX2 |
+| **System RAM** | **32 GiB Dual-Channel DDR4 SO-DIMM (`2x Crucial CT16G4SFD832A.C16FN`, `31.4 GiB` usable)** — SMBIOS rated **`3200 MT/s`** / configured **`3600 MT/s`** (`51.2 GB/s` / `57.6 GB/s` theoretical 128-bit dual-channel peak); **Measured 8-thread AVX2 Read: `46.24 GB/s` · `memcpy` Copy: `42.40 GB/s` · STREAM Triad: `29.58 GB/s`** |
+| **Model Under Test** | **`Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS`** (`q4_lite` geometry, `trunk40-GSQ-RCO-IQ3_XXS.gguf`, 160M-row BF16 PLE ngram table, `mtp-rt-blk40` draft head `--spec 3 --spec-min-p 0.5`, `--max-context 262144`) |
 
-| Pack | Size | Made for |
-| --- | --- | --- |
-| **Strata Compact** | 11.49 GB | 12 GiB graphics card |
-| **Strata Balanced** | 22.64 GB | 24 GiB graphics card |
-| **Strata Ultra** | 28.08 GB | 32 GiB graphics card |
+---
 
-**Unsloth:** UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS.
+## Benchmarks
 
-Every pack starts on a 6 GiB graphics card or a Mac with 16 GiB, and runs faster with more memory.
+### Upstream `Strata main` (`0.1.79`) vs `Strata-gfx1031-fork`
 
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
+*(Upstream `0.1.79` `STRATA_RDNA23` was locally unlocked to recognize `RX 6800M` / `gfx1031` for `RDNA23` modes; `main0179_fast` also sets `KEEP_PCIE=1` and `NO_PF_SHARE=1` because upstream `RDNA23` without them halved 8-core RX 6800M prefill.)*
 
-</details>
+| Engine / Preset | KV Mode | Avg Uncached Prefill | `p2` (2.1K) | `p3` (11.8K) | `p6` (24.1K RAM KV) | Avg Decode | `p4` (12K Cached) | `p5` (Thinking Low) | `p6` (24K RAM KV) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`Strata main` (`0.1.79`)** default | `q4_0` | 623.67 tok/s | 546.0 | 758.0 | 787.0 | 84.68 tok/s | 84.8 | 103.6 | 85.9 |
+| **`Strata main` (`0.1.79`)** `RDNA23` strict | `q4_0` | 657.23 tok/s | 589.8 | 813.1 | 817.2 | 83.33 tok/s | 95.4 | 94.9 | 80.1 |
+| **`Strata main` (`0.1.79`)** `RDNA23` tuned | `q4_0` | 641.92 tok/s | 567.7 | 785.4 | 809.5 | 82.28 tok/s | 84.4 | 93.8 | 87.9 |
+| **`Strata-gfx1031-fork` (`Strict`)** | **`nvfp4`** | **1088.17 tok/s** | 865.1 | 1427.6 | 1384.4 | **97.42 tok/s** | 100.5 | 118.6 | 104.0 |
+| **`Strata-gfx1031-fork` (`nvfp4` base)** | **`nvfp4`** | **1102.50 tok/s** | 936.2 | 1423.6 | 1377.8 | **102.67 tok/s** | 105.9 | 122.5 | **112.6** |
+| **`Strata-gfx1031-fork` (`MMQ+I8+nvfp4`)** | **`nvfp4`** | **1182.72 tok/s** | 964.4 | **1544.6** | **1517.2** | **101.13 tok/s** | 100.4 | **126.0** | 108.7 |
+| **`Strata-gfx1031-fork` (`Fast` initial)** | **`nvfp4`** | 1178.80 tok/s | 967.2 | 1540.9 | 1512.4 | 97.95 tok/s | 102.3 | 124.8 | 92.5 |
+| **`Strata-gfx1031-fork` (`Fast` + `EXPDEC_DOWN`, `MTP_HEAD_PROXY=0`, Large Pages)** | **`nvfp4`** | **1347.50 tok/s** | 1053.5 | **1809.5** | **1798.8** | **104.98 tok/s** | **108.8** | **125.6** | 112.0 |
+| **`Strata-gfx1031-fork` (`Fast` Default: `EXPDEC_DOWN` + 2-bit MTP Proxy + Large Pages)** | **`nvfp4`** | **1345.17 tok/s** | **1081.1** | 1798.2 | 1780.6 | **106.05 tok/s** | 108.3 | 120.7 | **117.8** |
 
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.8-Flash-Next</b></summary>
+- **Up to `+116.1%` (`2.16x`) faster average uncached prefill** vs upstream `Strata main` (`623.67 -> 1347.50 tok/s`, peaking at **`1809.5 tok/s`** at 11.8K tokens and **`1798.8 tok/s`** at 24.1K) and **`+74.5%`** even under non-experimental `Strict` mode.
+- **Up to `+25.2%` faster average decode** (`84.68 -> 106.05 tok/s` in the default `Fast` preset; `104.98 tok/s` with `MTP_HEAD_PROXY=0`), **`+37.1%`** faster 24K RAM-KV decode (`85.9 -> 117.8 tok/s`), and **`126.0 tok/s`** peak thinking decode.
+- **Exact verified output:** `STRATA_ROUTE_TAIL_SKIP=0` (no skipped tail experts), no verifier head screening, and uniform expert profile; MTP speculative decoding verifies every candidate draft token against the exact full verifier head.
 
-| Provider | Choices |
-| --- | --- |
-| **ISTA-DASLab · recommended** | Q2\_0, IQ2\_XS, IQ3\_XXS, IQ3\_S. [Coder: IQ1\_M](docs/MODELS.md#coder) for coding. |
-| **Unsloth** | UD-IQ4\_XS, UD-Q4\_K\_XL, UD-Q5\_K\_XL, UD-Q6\_K\_XL, Q8\_0 |
-| **Gyro · agentionai** | [Gyro-S, Gyro-M](https://huggingface.co/agentionai/Qwen3.8-Flash-Next-Gyro-GGUF). Lower memory use but slower. |
-| **Other options** | [Swift 1.5](docs/MODELS.md#swift-15), [NVFP4](docs/NVFP4.md), [OrcaRouter](docs/ORCA.md) |
+### 243K Context & System-RAM KV Needle-in-a-Haystack (`--kv-resident 20480`)
 
-[Compare sizes, memory needs and compatibility](docs/MODELS.md).
+| Configuration | `long_64k` (61.5K) | `long_128k` (127.1K) | `long_243k` (242.8K) | `long_243k_decode` (+200 gen) | KV VRAM Hit / RAM Read | Exact Needle Recall |
+|---|---:|---:|---:|---:|---:|---|
+| **`Strata main` (`0.1.79` default `q4_0`, 4 KB pages)** | 764.8 / 68.3 | 752.1 / 59.7 | 713.0 / 71.6 | 66.0 tok/s | 88.76% / 785.7 MiB | **4 / 4 (`True`)** |
+| **`Fast` + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 4 KB pages)** (`nvfp4`) | 1741.9 / 68.4 | **1680.4** / 66.5 | **1522.6** / 62.3 | **77.7 tok/s** | 89.06% / 744.6 MiB | **4 / 4 (`True`)** |
+| **`Fast` + `EXPDEC_DOWN` (`MTP_HEAD_PROXY=0`, 2 MiB Large Pages)** (`nvfp4`) | **1758.2 / 73.1** | 1673.0 / 66.1 | 1518.5 / 65.1 | 75.1 tok/s | 89.05% / 781.3 MiB | **4 / 4 (`True`)** |
+| **`Fast` Default (`2 MiB Large Pages` + `EXPDEC_DOWN` + 2-bit MTP Proxy)** (`nvfp4`) | 1742.8 / 69.3 | 1650.0 / 66.9 | 1506.3 / 65.9 | 77.5 tok/s | 88.71% / 770.5 MiB | **4 / 4 (`True`)** |
 
-</details>
+- **Long-context (`64K–243K`) vs upstream `0.1.79`:** Uncached prefill averages **`1633.03–1649.9 tok/s` vs `743.3 tok/s`** (**`2.22x`**, cutting 243K prefill time from `341.0s` down to `160.4s`), and `+200` 243K decode improves from `66.0` to **`77.5–77.7 tok/s` (`+17.4%`)**.
 
-<details>
-<summary><img src="docs/media/models/hunyuan.svg" width="22" alt="" align="middle"> &nbsp;<b>Tencent Hy4-Flash</b></summary>
+Raw JSON captures, `bench_ab.py`, and sanitized example configs: [`docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/`](docs/bench-results/2026-12-13-rx6800m-gfx1031-qwen4-gsq-rco/).
 
-| Pack | Your RAM | Graphics card |
-| --- | --- | --- |
-| **SQ-64** | 64 GiB | 8, 12 or 16 GiB |
-| **SQ-96** | 96 GiB | 8 or 12 GiB |
-| **SQ-128** | 128 GiB | 8 or 12 GiB |
+---
 
-The number in the name is the RAM the pack is made for.
+## What This Fork Changes
 
-[Hy4-Flash packs on Hugging Face](https://huggingface.co/strata-engine/Hy4-Flash-Strata)
+1. **Ported `--kv nvfp4` from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata) (`fdb619f`, `2cb002e`):** Unrotated E2M1 + UE4M3FN group-16 RDNA2 KV compression (`144 B/head`, `576 B/cell`), skipping `fwht256_inplace_cuda`, plus `STRATA_MTP_KV=nvfp4` speculative draft support and `qsa_prompt_attn_rdna2` guard. Verified `0 / 4096` quantizer row diffs and `0 / 40960` gather diffs vs CPU reference.
+2. **Ported `EXPDEC 2048x512` from [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata) (`fdb619f`):** Fused RDNA2 sparse MoE decode kernels (`Split<23>::apply_u`, `S27<12>::apply_u`, `EdGrid`, `expdec_gu_kernel`, `expdec_down16_kernel`) in [`iq_kernels.cu`](engine/src/kernels/cuda/iq_kernels.cu). Verified `0` differing outputs via `expdec_bench.exe`.
+3. **Windows + `GSQ-RCO-IQ3_XXS` Fixes (`c90232d`):** Expanded `STRATA_D_FMTS` (`16, 17, 22, 29`) for mixed `GSQ-RCO` down-quants, defaulted `STRATA_SH_STREAM=0` on Windows for `--kv-resident` WDDM safety, parenthesized `(std::min)` in `pool.cpp` against Windows SDK `min` macro collisions, and quoted ROCm flags in [`build_windows.bat`](terminal/tools/hip/build_windows.bat).
+4. **Native GUI Launcher (`bin/StrataLauncher.exe`) & 2 MiB Large Pages Helper (`641a9ff`):** Added [`tools/win_launcher/StrataLauncher.cs`](tools/win_launcher/StrataLauncher.cs) for one-click presets (`Fast` / `Strict`), model preparation (`Prepare GGUF...`) & auto-detect, all KV/kernel toggles, `.venv` setup helper, live logs, and a one-click **`Large Pages (Admin)`** helper ([`bin/enable_large_pages.bat`](bin/enable_large_pages.bat) / [`bin/enable_large_pages.ps1`](bin/enable_large_pages.ps1)) that grants `SeLockMemoryPrivilege` without needing `lanmanserver`.
+5. **RDNA2 Wave32 Prompt Attention, DPP Reductions, 80-Row rocBLAS, `EXPDEC_DOWN`, & 2-bit MTP Draft Proxy (`440861b`..`641a9ff`):** Added Wave32 NVFP4 FDOT2 prompt attention (`qsa_prompt_attn_w32.cu`), DPP warp reductions in `native_mmvq.cu`, 80-row calibrated `gfx1031` rocBLAS tuning (`bin/gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`), refactored `expdec_down16_kernel` (`EXPDEC_DOWN=1`, `DR=4`), parameterized the 2-bit MTP draft head proxy for `n_in=2048` + `gfx1031`, and empirically confirmed `--kv-resident 20480` outperforms `36864` on 12 GiB cards.
 
-</details>
+Full file-by-file breakdown & all environment toggles: **[`docs/GFX1031_FORK.md`](docs/GFX1031_FORK.md)**.
 
-<details>
-<summary><img src="docs/media/models/ling.svg" width="22" alt="" align="middle"> &nbsp;<b>Ling 3.2 Air</b></summary>
+---
 
-| Pack | Size | Made for |
-| --- | --- | --- |
-| **SQ-96** | 80.88 GiB | 96 GiB+ RAM or 128 GiB unified memory |
+## Building from Source
 
-Optional sidecars: **MTP drafter** (0.92 GiB) and **Vision** (0.81 GiB).
+Requires Visual Studio 2022 Build Tools (`Desktop development with C++`), `CMake >= 3.24`, `Ninja`, `Git`, and `Python >= 3.10` (`build_windows.bat` defaults to `gfx1030;gfx1031;gfx1032` and fetches AMD TheRock ROCm `10.2.0a20260930` wheels automatically into `.rocm-win`):
 
-One pack runs on every supported computer, placing experts on the graphics card, in RAM, or on the SSD as needed.
-
-[Ling-3.2-Air packs on Hugging Face](https://huggingface.co/strata-engine/Ling-3.2-Air-Strata)
-
-</details>
-
-<details>
-<summary><img src="docs/media/models/qwen.svg" width="22" alt="" align="middle"> &nbsp;<b>Qwen3.6-35B-A3B · Ornith-1.5-35B-A3B</b></summary>
-
-**Unsloth:** UD-Q4_K_XL, UD-Q6_K_XL, Q8_0. These are the currently documented packs for this model.
-
-**Ornith AI (MIT):** Q4_K_M, Q5_K_M, Q6_K, Q8_0. The same architecture and engine path as Qwen3.6-35B-A3B. Catalog entry from eSPiYa's patch.
-
-[Model guide and compatibility](docs/QWEN36.md) · [Ornith sizes and setup](docs/MODELS.md#ornith-15-35b-a3b)
-
-</details>
-
-<details>
-<summary><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/models/thinking-machines-white.png"><img src="docs/media/models/thinking-machines.png" height="22" alt="Thinking Machines" align="middle"></picture> &nbsp;<b>Inkling 2 Mini</b></summary>
-
-| Provider | Choices |
-| --- | --- |
-| **Strata** | SQ-20 (19.37 GB), SQ-15 (14.35 GB), SQ-10 (10.47 GB) |
-| **GSQ-RCO** | IQ3\_S (11.43 GB) |
-| **Unsloth** | UD-Q4\_K\_XL (17.63 GB) |
-
-SQ-20 is made for a 24 GiB graphics card, SQ-15 for 16 GiB and SQ-10 for 12 GiB. A 4 GiB card is enough to start.
-
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Inkling-2-Mini-Strata) · [GSQ-RCO GGUF file](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) · [Unsloth GGUF files](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
-
-</details>
-
-<a id="the-other-sizes"></a>
-
-Not sure what fits? [Choose a model for your computer](docs/MODELS.md#pick-by-memory).
-
-## Install
-
-<a id="option-a-the-strata-app"></a>
-
-### Desktop app
-
-**[Download Strata for Windows, Linux or Mac →](https://github.com/Niko1221/Strata/releases/latest)**
-
-Install the app, choose a model, and start chatting. There is one installer for each system. On first start the app
-downloads the engine for your graphics card. [Help with the installer](docs/INSTALL.md#the-app).
-
-<sub>Files: `Strata-0.2.44-windows-x64-setup.exe` · `Strata-0.2.44-linux-x86_64.AppImage` · `Strata-0.2.44-macos-arm64.dmg`</sub>
-
-<p align="center">
-  <img src="docs/media/app-chat.png" width="900" alt="Strata desktop app with a chat and live code preview side by side">
-  <br><sub>Chat, files and a live preview in one window.</sub>
-</p>
-
-<a id="option-b-the-terminal-one-line"></a>
-
-### Terminal app
-
-Prefer the terminal? Install Strata, then run **`strata launch`**.
-
-<details open>
-<summary><b>Install commands</b></summary>
-
-**Linux / Mac**
-
-```sh
-curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh
+```bat
+:: Defaults to STRATA_HIP_ARCHS=gfx1030;gfx1031;gfx1032 (override for single-arch build)
+set STRATA_NO_VISION=1
+set STRATA_NO_SPLIT=1
+set STRATA_CMAKE_EXTRA=-DSTRATA_GEOMETRY=q4_lite -DSTRATA_PREFILL_MMQ=ON
+terminal\tools\hip\build_windows.bat
 ```
 
-**Windows PowerShell**
+To rebuild `bin\StrataLauncher.exe`: run `tools\win_launcher\build_launcher.bat`.
 
-```powershell
-irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex
-```
+---
 
-On Windows, open a new terminal afterwards. Then:
+## Additional Documentation
 
-```sh
-strata launch
-```
-
-Follow the prompts to download and start a model. [Terminal guide](docs/TERMINAL_LAUNCH.md).
-
-</details>
-
-<p align="center">
-  <img src="docs/media/terminal-monitor.png" width="900" alt="Strata terminal app showing model activity, speed, memory and recent requests">
-  <br><sub>Watch your model and hardware while it runs.</sub>
-</p>
-
-<a id="build-from-source"></a>
-
-[Build from source](docs/SOURCE_INSTALL.md) · [Docker](docs/DOCKER.md) · [Full install guide](docs/INSTALL.md)
-
-<a id="what-you-need"></a>
-
-## Hardware
-
-| Supported hardware | Guide |
-| --- | --- |
-| **NVIDIA GeForce RTX 20 / 30 / 40 / 50 series** · Windows & Linux | [NVIDIA setup](docs/INSTALL.md#what-you-need) |
-| **NVIDIA GTX 10 (Pascal), Tesla P40, Tesla V100** · Windows & Linux | [Older NVIDIA GPUs](docs/OLDER_GPUS.md) · [V100](docs/NVIDIA_V100.md) |
-| **AMD Radeon RX 9060 / 9070 & AI PRO R9700 (RDNA 4), RX 7600 / 7700 / 7800 / 7900 (RDNA 3)** · Windows & Linux | [AMD setup](docs/AMD_HIP.md) |
-| **AMD Radeon RX 6700 / 6800 / 6900 (RDNA 2)** · Windows & Linux | [RX 6000 setup](docs/AMD_HIP.md#rdna2-gfx1030) |
-| **AMD Ryzen AI Max · Strix Halo** · Windows & Linux | [Strix Halo setup](docs/STRIX_HALO.md) |
-| **Intel Arc Pro B70 / B-Series** · [Maxsun](https://www.maxsun.com/) · Windows & Linux | [Intel setup](docs/INTEL_ARC.md) |
-| **Apple Silicon · M1 or newer** · macOS | [Mac setup](docs/MAC.md) |
-| **NVIDIA DGX Spark** · Linux ARM64 | [DGX Spark setup](docs/DGX_SPARK_LINUX.md) |
-
-<a id="using-it"></a>
-
-## Tools
-
-**Claude Code · Codex CLI · OpenCode · oh-my-pi · pi.dev · Hermes Agent · OpenClaw**, and more through the OpenAI- and Anthropic-compatible APIs.
-
-Run **`strata connect`** to see setup instructions for your tool. [Connection guide](docs/TERMINAL_LAUNCH.md#connect-your-apps-strata-connect).
-
-<a id="guides"></a>
-<a id="how-fast-is-it"></a>
-<a id="how-does-it-work"></a>
-<a id="something-went-wrong"></a>
-
-## Help
-
-[All guides](docs) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a bug](https://github.com/Niko1221/Strata/issues/new/choose) ·
-[Benchmarks](docs/COMMUNITY_BENCHMARKS.md) · [How it works](docs/HOW_IT_WORKS.md) · [Contribute](.github/CONTRIBUTING.md)
-
-## Sponsors of Strata
-
-<!-- Sponsor logos: one centred row with room for five, each 130 px wide. Add the next sponsor after Olares, with &nbsp;&nbsp;&nbsp;&nbsp; between two logos. -->
-<p align="center">
-  <a href="https://heylinger.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/sponsors/linger-logo-white.svg"><img src="docs/media/sponsors/linger-logo-color.svg" alt="Linger" title="Linger" width="130" align="middle"></picture></a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://www.maxsun.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/sponsors/maxsun-logo-white.png"><img src="docs/media/sponsors/maxsun-logo-color.png" alt="Maxsun" title="Maxsun" width="140" align="middle"></picture></a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://www.olares.com/one"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/sponsors/olares-logo-white.svg"><img src="docs/media/sponsors/olares-logo-color.svg" alt="Olares" title="Olares" width="130" align="middle"></picture></a>
-</p>
-
-## Support Strata
-
-**Help keep local AI open to everyone.** A GitHub sponsorship or a coffee helps fund development and testing on more hardware.
-
-<a href="https://github.com/sponsors/Niko1221"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors: sponsor Strata" height="48"></a>
-<a href="https://buymeacoffee.com/strataengine"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee: support Strata" height="48"></a>
-
-### Loyal supporters
-
-Thank you to everyone who supports Strata.
-
-<!-- supporters:start (generated from the public GitHub sponsors: one row per level, the biggest supporters first and largest; private sponsors are not listed) -->
-<a href="https://github.com/codeconduit-official"><img src="https://images.weserv.nl/?url=github.com/codeconduit-official.png&w=240&h=240&fit=cover&mask=circle&output=png" width="120" height="120" alt="codeconduit-official" title="codeconduit-official"></a>
-
-<a href="https://github.com/kod88vn"><img src="https://images.weserv.nl/?url=github.com/kod88vn.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="kod88vn" title="kod88vn"></a>
-<a href="https://github.com/router0mail"><img src="https://images.weserv.nl/?url=github.com/router0mail.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="router0mail" title="router0mail"></a>
-<a href="https://github.com/kingdonb"><img src="https://images.weserv.nl/?url=github.com/kingdonb.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="kingdonb" title="kingdonb"></a>
-<a href="https://github.com/Daisame"><img src="https://images.weserv.nl/?url=github.com/Daisame.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="Daisame" title="Daisame"></a>
-<a href="https://github.com/monta42"><img src="https://images.weserv.nl/?url=github.com/monta42.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="monta42" title="monta42"></a>
-<a href="https://github.com/sudocarlos"><img src="https://images.weserv.nl/?url=github.com/sudocarlos.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="sudocarlos" title="sudocarlos"></a>
-<a href="https://github.com/dronemapper-io"><img src="https://images.weserv.nl/?url=github.com/dronemapper-io.png&w=160&h=160&fit=cover&mask=circle&output=png" width="80" height="80" alt="dronemapper-io" title="dronemapper-io"></a>
-
-<a href="https://github.com/ryan4yin"><img src="https://images.weserv.nl/?url=github.com/ryan4yin.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="ryan4yin" title="ryan4yin"></a>
-<a href="https://github.com/themactep"><img src="https://images.weserv.nl/?url=github.com/themactep.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="themactep" title="themactep"></a>
-<a href="https://github.com/macintog"><img src="https://images.weserv.nl/?url=github.com/macintog.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="macintog" title="macintog"></a>
-<a href="https://github.com/vizv"><img src="https://images.weserv.nl/?url=github.com/vizv.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="vizv" title="vizv"></a>
-<a href="https://github.com/seoulworker"><img src="https://images.weserv.nl/?url=github.com/seoulworker.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="seoulworker" title="seoulworker"></a>
-<a href="https://github.com/jaceknoga"><img src="https://images.weserv.nl/?url=github.com/jaceknoga.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="jaceknoga" title="jaceknoga"></a>
-<a href="https://github.com/dacendale"><img src="https://images.weserv.nl/?url=github.com/dacendale.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="dacendale" title="dacendale"></a>
-<a href="https://github.com/rbravo7054"><img src="https://images.weserv.nl/?url=github.com/rbravo7054.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="rbravo7054" title="rbravo7054"></a>
-<a href="https://github.com/jackyini"><img src="https://images.weserv.nl/?url=github.com/jackyini.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="jackyini" title="jackyini"></a>
-<a href="https://github.com/moruku36"><img src="https://images.weserv.nl/?url=github.com/moruku36.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="moruku36" title="moruku36"></a>
-<a href="https://github.com/hrkgk"><img src="https://images.weserv.nl/?url=github.com/hrkgk.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="hrkgk" title="hrkgk"></a>
-<a href="https://github.com/chaitanyaprem"><img src="https://images.weserv.nl/?url=github.com/chaitanyaprem.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="chaitanyaprem" title="chaitanyaprem"></a>
-<a href="https://github.com/kazoob"><img src="https://images.weserv.nl/?url=github.com/kazoob.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="kazoob" title="kazoob"></a>
-<a href="https://github.com/ProPatte"><img src="https://images.weserv.nl/?url=github.com/ProPatte.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="ProPatte" title="ProPatte"></a>
-<a href="https://github.com/gladkos"><img src="https://images.weserv.nl/?url=github.com/gladkos.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="gladkos" title="gladkos"></a>
-<a href="https://github.com/rafaelcpalmeida"><img src="https://images.weserv.nl/?url=github.com/rafaelcpalmeida.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="rafaelcpalmeida" title="rafaelcpalmeida"></a>
-<a href="https://github.com/sourcy"><img src="https://images.weserv.nl/?url=github.com/sourcy.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="sourcy" title="sourcy"></a>
-<a href="https://github.com/Airton2Junior"><img src="https://images.weserv.nl/?url=github.com/Airton2Junior.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="Airton2Junior" title="Airton2Junior"></a>
-<a href="https://github.com/Pyros32"><img src="https://images.weserv.nl/?url=github.com/Pyros32.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="Pyros32" title="Pyros32"></a>
-<a href="https://github.com/estokes"><img src="https://images.weserv.nl/?url=github.com/estokes.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="estokes" title="estokes"></a>
-<a href="https://github.com/dauphinas365"><img src="https://images.weserv.nl/?url=github.com/dauphinas365.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="dauphinas365" title="dauphinas365"></a>
-<a href="https://github.com/deepthinker2001"><img src="https://images.weserv.nl/?url=github.com/deepthinker2001.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="deepthinker2001" title="deepthinker2001"></a>
-<a href="https://github.com/Baztan64"><img src="https://images.weserv.nl/?url=github.com/Baztan64.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="Baztan64" title="Baztan64"></a>
-<a href="https://github.com/GillesN-68"><img src="https://images.weserv.nl/?url=github.com/GillesN-68.png&w=112&h=112&fit=cover&mask=circle&output=png" width="56" height="56" alt="GillesN-68" title="GillesN-68"></a>
-<!-- supporters:end -->
-
-All supporters and how to support Strata: [SUPPORTERS.md](SUPPORTERS.md)
-
-[MIT license](LICENSE) · [Credits and model licenses](docs/HOW_IT_WORKS.md#credits) · [Privacy](docs/SAFETY.md)
-
-<a id="option-c-let-your-ai-set-it-up"></a>
-
-<sub>For AI tools and automated readers: <a href="AGENTS.md">technical reference</a> · <a href="docs/AI_SETUP.md">setup instructions</a>.</sub>
-
-**Sponsorships, hardware partnerships or collaborations:** [niko.veit@outlook.com](mailto:niko.veit@outlook.com).
-
+- **[bin/README.md](bin/README.md)** & **[docs/LAUNCHER_GUIDE.md](docs/LAUNCHER_GUIDE.md)** — `StrataLauncher.exe` setup, persistent settings, model file selector, and verification tests
+- **[docs/GFX1031_FORK.md](docs/GFX1031_FORK.md)** — Complete changes, strict vs fast toggles, Windows build & large-page setup
+- **[docs/RDNA2.md](docs/RDNA2.md)** & **[docs/UPSTREAM_PRS.md](docs/UPSTREAM_PRS.md)** — Base RDNA2 switch breakdown & community PR credits
+- **[docs/](docs/README.md)** — General Strata architecture and model documentation ([MIT License](LICENSE))
