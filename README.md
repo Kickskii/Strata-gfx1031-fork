@@ -1,4 +1,4 @@
-<p align="center">
+﻿<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
     <img src="app/host/public/brand/strata-lockup-light.svg" alt="Strata" width="320">
@@ -100,18 +100,23 @@ Apples-to-apples runs using bare configs (no manual kernel flags; only `STRATA_R
 | `0.1.89` (`S20`, yesterday) | **`1277.60 tok/s`** | `93.15 tok/s` | `5534` slots (`6.09 GiB`) | Previous port branch |
 | `0.1.89` (`S21`, today) | `1265.47 tok/s` | `92.97 tok/s` | `5534` slots (`6.09 GiB`) | Same-day noise check |
 | `0.1.96` (`S22`, MMQ, no LM) | `1236.62 tok/s` | `92.27 tok/s` | `5623` slots (`6.19 GiB`) | Before restoring `_WIN32` `spill_lm_auto()` |
-| `0.1.96` (`S23`, MMQ + LM capped `@16K`) | `1274.17 tok/s` | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** | Best decode (`+196` slots vs `0.1.89`) |
-| **`0.1.96` (`S24`, MMQ + uncapped LM)** | **`1279.80 tok/s`** | `91.93 tok/s` | `5704` slots (`6.28 GiB`) | **Current `main` binary · best avg PP & `p6 24K` (`1769.4` PP / `96.3` dec)** |
+| `0.1.96` (`S23`, MMQ + LM capped `@16K`) | `1274.17 tok/s` | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** | Best decode (`+196` slots vs `0.1.89`, `2 MiB` LP) |
+| `0.1.96` (`S24`, MMQ + uncapped LM) | `1279.80 tok/s` | `91.93 tok/s` | `5704` slots (`6.28 GiB`) | Current `main` binary · `p6 24K`: **`1769.4` PP / `96.3` dec** |
+| `0.1.96` (`S25`, uncapped LM, V2 `EXPDEC R=2/MINB=2`) | `1303.30 tok/s` | `90.55 tok/s` | `5997` pin pairs | Legacy V2 `EXPDEC` regressed decode (`p6` `82.0`); kept `R=1/MINB=4` |
+| `0.1.96` (`S26`, `--vram-reserve-mib 512` → `960`*) | `1287.88 tok/s` | `93.92 tok/s` | `6054` pin pairs | `qwen4_kind.py:621` WDDM floor clamped `512 → 960` · `p4` dec **`104.1`** |
+| **`0.1.96` (`S27`, uncapped LM, Admin / `2 MiB` LP)** | **`1303.72 tok/s`** | `93.67 tok/s` | `5997` pin pairs | **Peak `0.1.96` avg PP (`+7.0%` vs V2 `S19`) · `p5` `706.1 / 117.7`** |
 
-| Case | `0.1.96 S23` PP | `0.1.89 S20` PP | `Fork V2 S19` PP | `0.1.96 S23` Dec | `0.1.89 S20` Dec | `Fork V2 S19` Dec |
+*\*`0.1.96`'s `terminal/serve/qwen4_kind.py:621` enforces a `960 MiB` Windows WDDM reserve floor (`wddm_reserve_floor_mib`) on 12 GB discrete GPUs, clamping `--vram-reserve-mib 512` up to `960` (`+57` ranked pairs vs `1024 MiB`). All `S23–S27` logs confirmed `large pages (2097152 B, 22 pieces)` active.*
+
+| Case | `0.1.96 S23` PP / Dec | `0.1.96 S24` PP / Dec | `0.1.96 S25` (`R=2`) PP / Dec | `0.1.96 S26` (`960`*) PP / Dec | `0.1.96 S27` (`LP`) PP / Dec | `Fork V2 S19` PP / Dec |
 |---|---:|---:|---:|---:|---:|---:|
-| `p1_short_direct` | **`103.7`** | `99.1` | `97.6` | `72.7` (`65/111`) | `79.1` (`82/109`) | `71.8` (`75/109`) |
-| `p2_prose_2k` | `975.8` | **`981.6`** | `933.6` | **`91.4`** (`112/167`) | `89.7` (`111/163`) | `90.6` (`116/155`) |
-| `p3_code_8k` | `1781.9` | **`1782.9`** | `1636.3` | `93.1` (`137/181`) | `90.3` (`139/189`) | **`97.0`** (`145/187`) |
-| `p4_cached_followup` | **`155.9`** | `142.0` | `151.0` | **`99.4`** (`107/127`) | `92.7` (`103/140`) | `93.2` (`112/144`) |
-| `p5_thinking_low` | **`675.6`** | `668.8` | `646.8` | **`114.4`** (`234/268`) | `112.1` (`232/263`) | `110.5` (`233/270`) |
-| `p6_ram_kv_24k` | `1663.4` | **`1677.1`** | `1656.4` | **`96.1`** (`77/85`) | `95.0` (`76/81`) | `91.6` (`74/82`) |
-| **Average** | `1274.17` | **`1277.60`** | `1218.25` | **`94.52`** | `93.15` | `92.45` |
+| `p1_short_direct` | **`103.7`** / `72.7` | `102.0` / `75.3` | `97.2` / `77.8` | `99.2` / `72.3` | `100.7` / **`81.1`** | `97.6` / `71.8` |
+| `p2_prose_2k` | `975.8` / `91.4` | `924.5` / `93.8` | **`994.8`** / `90.3` | `963.7` / **`95.3`** | `991.1` / `88.8` | `933.6` / `90.6` |
+| `p3_code_8k` | **`1781.9`** / `93.1` | `1780.6` / **`96.6`** | `1777.3` / `94.9` | `1764.7` / `90.5` | `1771.4` / `93.1` | `1636.3` / `97.0` |
+| `p4_cached_followup` | **`155.9`** / `99.4` | `152.2` / `93.8` | `144.9` / `88.1` | `147.7` / **`104.1`** | `154.2` / `97.7` | `151.0` / `93.2` |
+| `p5_thinking_low` | `675.6` / `114.4` | `644.7` / `95.8` | `688.3` / `110.2` | `682.1` / `109.1` | **`706.1`** / **`117.7`** | `646.8` / `110.5` |
+| `p6_ram_kv_24k` | `1663.4` / `96.1` | **`1769.4`** / **`96.3`** | `1752.8` / `82.0` | `1741.1` / `92.2` | `1746.3` / `83.6` | `1656.4` / `91.6` |
+| **Average** | `1274.17` / **`94.52`** | `1279.80` / `91.93` | `1303.30` / `90.55` | `1287.88` / `93.92` | **`1303.72`** / `93.67` | `1218.25` / `92.45` |
 
 - Zero driver crashes / BSODs; clean graceful shutdown (`rc=0`).
 - `S23` layer-major prefill (`p3_code_8k`): `11811 tokens in 1 super-chunk(s)`, `5731 expert blobs streamed (6785.2 MB)`, `3801 resident`.
