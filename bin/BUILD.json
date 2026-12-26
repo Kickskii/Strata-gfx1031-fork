@@ -1,44 +1,34 @@
 {
- "source": "prebuilt",
- "backend": "hip",
- "platform": "windows-x64",
- "version": "0.1.96",
- "upstream_tag": "v0.2.44",
- "upstream_base": "Niko1221/Strata@464a7bde8c67caf98a65a971fa8bc9856720941c",
- "branch": "main",
- "port_branch": "gfx1031-port-0196",
- "port_commit": "b308d9ef0ee348fc38e0482f3c00b02e6b04c955",
- "legacy_v2_branch": "v2-0.1.75.2",
- "legacy_v2_commit": "273191b5b308d97cb22b4b5d3c736329fe7fe9fb",
- "archs": [
-  "gfx1031"
- ],
- "cmake_flags": [
-  "-DSTRATA_GEOMETRY=q4_lite",
-  "-DSTRATA_PREFILL_MMQ=ON",
-  "-DSTRATA_ENABLE_HIP=ON",
-  "-DSTRATA_NATIVE_EXPERTS=ON",
-  "-DSTRATA_PORTABLE=ON"
- ],
- "rocm": "10.2.0a20260930",
- "rocblas": "5.8.0.efafc1c1",
- "rocblas_tuning": "gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt",
- "hipblaslt_version": 100500,
- "sha256": {
-  "strata.exe": "cd52559d4c1d308505324b48db9cdadcae5def44dd08207460c79c8e48968336",
-  "strata.exe.zip": "298ab110d3ef5398b2a75e23147b8b9394cd2385b374a7157bc05bd4b738b3dd",
-  "strata-device.exe": "68bf0d8e52f9978af8e683052b09f278dec6b82d3d305184e7e452a0c6bfd7c8"
- },
- "vision": "gpu",
- "vision_cpu": "strata-vision.exe",
- "vision_gpu": "strata-vision-hip.exe",
- "vision_archs": [
-  "gfx1030",
-  "gfx1031",
-  "gfx1032"
- ],
- "vision_note": "Carried over from v2-0.1.75.2 (not rebuilt in 0.1.96)",
- "lib_dirs": [
-  "rocm/bin"
- ]
+  "source": "prebuilt",
+  "backend": "hip",
+  "platform": "windows-x64",
+  "version": "0.1.96",
+  "upstream_tag": "v0.2.44",
+  "upstream_commit": "464a7bde8c67caf98a65a971fa8bc9856720941c",
+  "archs": [
+    "gfx1030",
+    "gfx1031",
+    "gfx1032"
+  ],
+  "rocm": "10.2.0a20260930",
+  "rocblas": "5.8.0.efafc1c1",
+  "hipblaslt_version": 100500,
+  "prefill_mmq": true,
+  "vision": "gpu",
+  "vision_cpu": "strata-vision.exe",
+  "vision_gpu": "strata-vision-hip.exe",
+  "vision_archs": [
+    "gfx1030",
+    "gfx1031",
+    "gfx1032"
+  ],
+  "lib_dirs": [
+    "rocm/bin"
+  ],
+  "sha256": {
+    "strata.exe": "d4676ced79daf2fbca9089fa3f8d4a36dd9347946698c56ae237baca36db7d03",
+    "strata-device.exe": "a98ddd00f10507524dbadbdb3344d9fce0449a199017175deeafcfd1381ba603",
+    "StrataLauncher.exe": "53d39a97b6828b3b3d38923b76baab456a0c89a12171078ada1d7ef164ac27fc"
+  },
+  "note": "strata-vision*.exe and bin/tests/ carried over from v2-0.1.75.2."
 }

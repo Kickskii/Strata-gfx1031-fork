@@ -13,12 +13,32 @@ for %%I in ("%HERE%\..\..") do set "ROOT=%%~fI"
 
 if not exist "%ROOT%\bin" mkdir "%ROOT%\bin"
 
-"%CSC%" /nologo /optimize+ /target:winexe /out:"%ROOT%\bin\StrataLauncher.exe" ^
+REM Ship the OFL faces beside the exe so Fonts.cs can load them at runtime.
+if not exist "%ROOT%\bin\fonts" mkdir "%ROOT%\bin\fonts"
+copy /Y "%HERE%\fonts\*.ttf" "%ROOT%\bin\fonts\" >nul
+
+"%CSC%" /nologo /optimize+ /codepage:65001 /target:winexe /out:"%ROOT%\bin\StrataLauncher.exe" ^
     /reference:System.dll ^
     /reference:System.Drawing.dll ^
     /reference:System.Windows.Forms.dll ^
     /reference:System.Web.Extensions.dll ^
-    "%HERE%\StrataLauncher.cs" || exit /b %ERRORLEVEL%
+    "%HERE%\StrataLauncher.cs" ^
+    "%HERE%\src\Theme.cs" ^
+    "%HERE%\src\Fonts.cs" ^
+    "%HERE%\src\Ui.cs" ^
+    "%HERE%\src\LogPanel.cs" ^
+    "%HERE%\src\HardwareArt.cs" ^
+    "%HERE%\src\MachineGraph.cs" ^
+    "%HERE%\src\ExpertHexMap.cs" ^
+    "%HERE%\src\ConsoleWidgets.cs" ^
+    "%HERE%\src\ConsoleHardwarePane.cs" ^
+    "%HERE%\src\ModelCard.cs" ^
+    "%HERE%\src\GuideCard.cs" ^
+    "%HERE%\src\LargePages.cs" ^
+    "%HERE%\src\WizardPaint.cs" ^
+    "%HERE%\src\GettingStartedScreen.cs" ^
+    "%HERE%\src\GettingStartedScreenPaint.cs" ^
+    "%HERE%\src\LaunchedScreen.cs" || exit /b %ERRORLEVEL%
 
 echo Built "%ROOT%\bin\StrataLauncher.exe" successfully.
 exit /b 0

@@ -23,7 +23,7 @@ Windows 11 (`WDDM`) RDNA2 fork of Strata rebased onto **upstream [`Niko1221/Stra
 > [!WARNING]
 > **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream stock release builds and do **not** run this fork's `0.1.96` `gfx1031` engine, `EXPDEC`, `--kv nvfp4`, or baked RDNA2 defaults.
 >
-> **Launch via [`bin/launch_fork.bat`](bin/launch_fork.bat)** (CLI) or [`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat) / [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) *(note: `StrataLauncher.exe` and `strata-vision*.exe` are currently carried over from `v2-0.1.75.2` while the launcher redesign is in progress)*. Always pass **`--vram-reserve-mib 1024`** and **`--kv nvfp4`**. Do **not** use `--kv int8` (`STRATA_ATTN_V3` disabled; hung layer 1 on RX 6800M) or `STRATA_VERIFY_ASYNC_LAUNCH=1` (previously caused `0x119 VIDEO_SCHEDULER_INTERNAL_ERROR` BSODs on RX 6800M Windows WDDM).
+> **Launch via [`bin/launch_fork.bat`](bin/launch_fork.bat)** (CLI) or [`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat) / [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) *(updated `StrataLauncher.exe` built for `0.1.96` with `/codepage:65001` UTF-8 & live HW detection; `strata-vision*.exe` carried over from `v2-0.1.75.2`)*. Always pass **`--vram-reserve-mib 1024`** and **`--kv nvfp4`**. Do **not** use `--kv int8` (`STRATA_ATTN_V3` disabled; hung layer 1 on RX 6800M) or `STRATA_VERIFY_ASYNC_LAUNCH=1` (previously caused `0x119 VIDEO_SCHEDULER_INTERNAL_ERROR` BSODs on RX 6800M Windows WDDM).
 
 ---
 
@@ -68,9 +68,9 @@ Everything needed to run is inside **[`bin/`](bin/)** (`0.1.96` `gfx1031` `strat
    ```
    `launch_fork.bat` automatically sets `STRATA_NO_PRESET=1`, `PYTHONUTF8=1`, and points `STRATA_ROCBLAS_TUNING` at `bin\gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`. OpenAI-compatible API serves at `http://127.0.0.1:8179/v1`.
 
-*(GUI launcher note: [`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat) and [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) work for selecting models and starting the server — full walkthrough in [`docs/LAUNCHER_GUIDE.md`](docs/LAUNCHER_GUIDE.md) — and are still the `v2-0.1.75.2` build while the launcher redesign is being finalized. Hardware parity tests from V2: `bin\tests\run_tests.bat`. Tuning for other cards: `bin\tune_rocblas.bat --to-cache`.)*
+*(GUI launcher note: [`Launch Strata (GUI).bat`](Launch%20Strata%20(GUI).bat) and [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) work for selecting models and starting the server — full walkthrough in [`docs/LAUNCHER_GUIDE.md`](docs/LAUNCHER_GUIDE.md) — and are updated for **`0.1.96` (`v0.2.44`)** with live GPU/VRAM/RAM detection, `/codepage:65001` UTF-8 encoding, `STRATA_GFX103_DEFAULTS` / `STRATA_PREFILL_LAYER_MAJOR` toggles, auto-YaRN at `512K`, and WDDM safety guards. Hardware parity tests from V2: `bin\tests\run_tests.bat`. Tuning for other cards: `bin\tune_rocblas.bat --to-cache`.)*
 
-> **Compressed binaries in Git:** Because GitHub rejects files over `100 MiB`, [`bin/strata.exe.zip`](bin/strata.exe.zip) (`24.65 MiB` zip / `88,814,080 B` raw), [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](bin/tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped and extracted automatically by `bin\launch_fork.bat`, `StrataLauncher.exe`, and `bin\unpack_comgr.bat`. SHA-256 checksums are recorded in [`bin/BUILD.json`](bin/BUILD.json).
+> **Compressed binaries in Git:** Because GitHub rejects files over `100 MiB`, [`bin/strata.exe.zip`](bin/strata.exe.zip) (`63.22 MiB` zip / `225,866,752 B` raw, multi-arch `gfx1030;gfx1031;gfx1032`), [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](bin/tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped and extracted automatically by `bin\launch_fork.bat`, `StrataLauncher.exe`, and `bin\unpack_comgr.bat`. SHA-256 checksums are recorded in [`bin/BUILD.json`](bin/BUILD.json).
 
 ---
 
