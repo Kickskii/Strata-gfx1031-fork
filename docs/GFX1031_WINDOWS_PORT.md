@@ -1,0 +1,58 @@
+# Strata `0.1.96` (`v0.2.44`) — Windows x64 HIP (`gfx1031` / RX 6800M)
+
+Windows RDNA2 (`gfx1031`) port rebased onto upstream **`Niko1221/Strata@464a7bde8` (`v0.2.44` / engine `0.1.96`)**, with all verified RDNA2 decode, prefill, and WDDM stability optimizations baked in as defaults (zero manual kernel flags required).
+
+- **Branch:** `gfx1031-port-0196` on [`Kickskii/Strata-gfx1031-fork`](https://github.com/Kickskii/Strata-gfx1031-fork)
+- **Upstream Base:** `Niko1221/Strata@464a7bde8c67caf98a65a971fa8bc9856720941c` (`v0.2.44`, engine `0.1.96`)
+- **Code Tip Before Docs:** `43c7bf3c84be77655405b89af797f7d87edfa537`
+- **Target GPU:** AMD Radeon RX 6800M (`gfx1031`, 12 GB VRAM, Windows 11 WDDM)
+- **Tested Runtime:** ROCm `10.2.0a20260930` / rocBLAS `5.8.0.efafc1c1` + `gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt` (80 rows, 63 solutions)
+- **Full Changelog vs Fork V2 (`0.1.75.2`) & `0.1.89`:** see [GFX1031_CHANGES_VS_V2.md](GFX1031_CHANGES_VS_V2.md)
+
+## Quick Start (Recommended Windows WDDM Flags)
+- Pass `--vram-reserve-mib 1024` and `--kv nvfp4`.
+- Set `STRATA_ROCBLAS_TUNING` to the directory containing `gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`.
+- Do **not** use `--kv int8` on this port (`STRATA_ATTN_V3=1` is disabled by default because it hung layer 1 on RX 6800M Wave32 HIP).
+- Do **not** enable `STRATA_VERIFY_ASYNC_LAUNCH=1` unless explicitly testing (previously caused `0x119 VIDEO_SCHEDULER_INTERNAL_ERROR` on RX 6800M Windows WDDM).
+
+## Building on Windows (`gfx1031`)
+`STRATA_PREFILL_MMQ=ON` is **required** to compile the MMQ and RDNA2 prompt kernels (`moe_mmq.cu`, `moe_q4.cu`, `ggml_cuda_host.cu`). Leaving it `OFF` drops prefill to the FP16 fallback path (`744.8 tok/s` avg on `Pack2`).
+
+```bat
+cmake -G Ninja -S engine -B build-0196-gfx1031 -DCMAKE_BUILD_TYPE=Release ^
+  -DSTRATA_GEOMETRY=q4_lite -DSTRATA_PREFILL_MMQ=ON ^
+  -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DSTRATA_BUILD_TESTS=OFF ^
+  -DSTRATA_BUILD_SPLIT=OFF ^
+  -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DCMAKE_HIP_ARCHITECTURES=gfx1031 ^
+  -DCMAKE_C_COMPILER=%ROCM_F%/lib/llvm/bin/clang.exe ^
+  -DCMAKE_CXX_COMPILER=%ROCM_F%/lib/llvm/bin/clang++.exe ^
+  -DCMAKE_HIP_COMPILER=%ROCM_F%/lib/llvm/bin/clang++.exe ^
+  -DCMAKE_HIP_COMPILER_ROCM_ROOT=%ROCM_F% ^
+  -DCMAKE_PREFIX_PATH=%ROCM_F% ^
+  -DCMAKE_HIP_FLAGS="\"--rocm-path=%ROCM_F%\" \"--rocm-device-lib-path=%ROCM_F%/lib/llvm/amdgcn/bitcode\""
+cmake --build build-0196-gfx1031 --target strata strata-device
+```
+
+## Verified Bare-Config Benchmark (`Pack2`, `262K` ctx, `--kv nvfp4`, `--vram-reserve-mib 1024`, 2K pre-warm)
+| Run | Avg Uncached PP | Avg Decode | Resident Expert Cache |
+|---|---:|---:|---|
+| `Fork V2` (`0.1.75.2`, `S19` ctrl) | `1218.25 tok/s` | `92.45 tok/s` | `5885` slots |
+| `0.1.89` (`S20`, yesterday) | **`1277.60 tok/s`** | `93.15 tok/s` | `5534` slots (`6.09 GiB`) |
+| `0.1.89` (`S21`, today noise check) | `1265.47 tok/s` | `92.97 tok/s` | `5534` slots (`6.09 GiB`) |
+| `0.1.96` (`S22`, MMQ, no layer-major) | `1236.62 tok/s` | `92.27 tok/s` | `5623` slots (`6.19 GiB`) |
+| **`0.1.96` (`S23`, MMQ + Windows LM)** | **`1274.17 tok/s`** | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** |
+
+### Per-Case Breakdown (`S23` `0.1.96` vs `S20` `0.1.89` vs `Fork V2`)
+| Case | `0.1.96 S23` PP | `0.1.89 S20` PP | `Fork V2` PP | `0.1.96 S23` Dec | `0.1.89 S20` Dec | `Fork V2` Dec |
+|---|---:|---:|---:|---:|---:|---:|
+| `p1_short_direct` | **`103.7`** | `99.1` | `97.6` | `72.7` (`65/111`) | `79.1` (`82/109`) | `71.8` (`75/109`) |
+| `p2_prose_2k` | `975.8` | **`981.6`** | `933.6` | **`91.4`** (`112/167`) | `89.7` (`111/163`) | `90.6` (`116/155`) |
+| `p3_code_8k` | `1781.9` | **`1782.9`** | `1636.3` | `93.1` (`137/181`) | `90.3` (`139/189`) | **`97.0`** (`145/187`) |
+| `p4_cached_followup` | **`155.9`** | `142.0` | `151.0` | **`99.4`** (`107/127`) | `92.7` (`103/140`) | `93.2` (`112/144`) |
+| `p5_thinking_low` | **`675.6`** | `668.8` | `646.8` | **`114.4`** (`234/268`) | `112.1` (`232/263`) | `110.5` (`233/270`) |
+| `p6_ram_kv_24k` | `1663.4` | **`1677.1`** | `1656.4` | **`96.1`** (`77/85`) | `95.0` (`76/81`) | `91.6` (`74/82`) |
+| **Average** | `1274.17` | **`1277.60`** | `1218.25` | **`94.52`** | `93.15` | `92.45` |
+
+- Zero driver crashes / BSODs; clean graceful shutdown (`rc=0`).
+- `0.1.96` binary size: `strata.exe` = `88,813,568 B` (vs `0.1.89` `88,499,200 B`).
+- `S23` layer-major prefill (`p3_code_8k`): `11811 tokens in 1 super-chunk(s)`, `5731 expert blobs streamed (6785.2 MB)`, `3801 resident`.
