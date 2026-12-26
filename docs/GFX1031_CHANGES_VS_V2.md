@@ -1,19 +1,22 @@
-# Changes vs Fork V2 (`0.1.75.2`) & `0.1.89` (`gfx1031-port-0189`)
+﻿# Changes vs Fork V2 (`0.1.75.2`) & `0.1.89` (`gfx1031-port-0189`)
 
 Branch `gfx1031-port-0196` rebases the `gfx1031` Windows HIP port onto **upstream `Niko1221/Strata@464a7bde8` (`v0.2.44` / engine `0.1.96`)**. Both `main` (`273191b5b`, Fork V2 daily driver) and `gfx1031-port-0189` (`37302126d`) are untouched.
 
 ---
 
 ## Headline Performance (`Pack2`, `262144` ctx, `--kv nvfp4`, `--vram-reserve-mib 1024`, 2K pre-warm)
-| Metric | Fork V2 (`0.1.75.2`, `S19` ctrl) | `0.1.89` (`S20`) | **`0.1.96` (`S23`, bare config)** | vs Fork V2 | vs `0.1.89` |
+| Metric | Fork V2 (`0.1.75.2`, `S19` ctrl) | `0.1.89` (`S20`) | `0.1.96` (`S23`, cap `@16K`) | **`0.1.96` (`S27`, uncapped LM, `2 MiB` LP)** | vs Fork V2 |
 |---|---:|---:|---:|---:|---:|
-| **Avg Uncached Prefill** | `1218.25 tok/s` | `1277.60 tok/s` | **`1274.17 tok/s`** | **`+55.92` (`+4.6%`)** | `-3.43` (noise) |
-| **Avg Decode** | `92.45 tok/s` | `93.15 tok/s` | **`94.52 tok/s`** | **`+2.07` (`+2.2%`)** | **`+1.37` (`+1.5%`)** |
-| Resident Expert Slots | `5885` | `5534` (`6.09 GiB`) | **`5730` (`6.31 GiB`)** | `-155` | **`+196` (`+0.22 GiB`)** |
-| `p3_code_8k` PP | `1636.3 tok/s` | `1782.9 tok/s` | **`1781.9 tok/s`** | **`+145.6 tok/s`** | `-1.0 tok/s` |
-| `p4_cached_followup` Dec | `93.2 tok/s` | `92.7 tok/s` | **`99.4 tok/s`** | **`+6.2 tok/s`** | **`+6.7 tok/s`** |
-| `p5_thinking_low` Dec | `110.5 tok/s` | `112.1 tok/s` | **`114.4 tok/s`** | **`+3.9 tok/s`** | **`+2.3 tok/s`** |
-| `p6_ram_kv_24k` Dec | `91.6 tok/s` | `95.0 tok/s` | **`96.1 tok/s`** | **`+4.5 tok/s`** | **`+1.1 tok/s`** |
+| **Avg Uncached Prefill** | `1218.25 tok/s` | `1277.60 tok/s` | `1274.17 tok/s` | **`1303.72 tok/s`** | **`+85.47` (`+7.0%`)** |
+| **Avg Decode** | `92.45 tok/s` | `93.15 tok/s` | **`94.52 tok/s`** | `93.67 tok/s` | **`+1.22` (`+1.3%`)** |
+| Resident Expert Slots | `5885` | `5534` (`6.09 GiB`) | **`5730` (`6.31 GiB`)** | `5997` pin pairs (`2 MiB` LP) | — |
+| `p3_code_8k` PP | `1636.3 tok/s` | `1782.9 tok/s` | **`1781.9 tok/s`** | `1771.4 tok/s` | **`+135.1 tok/s`** |
+| `p4_cached_followup` Dec | `93.2 tok/s` | `92.7 tok/s` | **`99.4 tok/s`** | `97.7 tok/s` | **`+4.5 tok/s`** |
+| `p5_thinking_low` Dec | `110.5 tok/s` | `112.1 tok/s` | `114.4 tok/s` | **`117.7 tok/s`** | **`+7.2 tok/s`** |
+| `p6_ram_kv_24k` Dec | `91.6 tok/s` | `95.0 tok/s` | **`96.1 tok/s`** | `83.6 tok/s` *(S24: `96.3`)* | — |
+
+- Follow-up `0.1.96` sweeps (`2 MiB` Large Pages verified active in `S23–S27`): `S24` uncapped LM `1279.80 / 91.93`, `S25` legacy V2 `EXPDEC R=2, MINB=2` `1303.30 / 90.55` (decode regression vs `R=1, MINB=4`), `S26` `--vram-reserve-mib 512` (clamped to `960 MiB` by `terminal/serve/qwen4_kind.py:621`) `1287.88 / 93.92`, `S27` elevated Admin `1303.72 / 93.67`.
+- The gap vs. the historical `Fork V2` `1347.50 / 104.98` table row is explained by `0.1.96`'s `960 MiB` Windows WDDM reserve floor (`wddm_reserve_floor_mib`) vs `512 MiB` in V2 (`~500–580` extra VRAM expert slots).
 
 ---
 
