@@ -24,6 +24,7 @@ Branch `gfx1031-port-0196` rebases the `gfx1031` Windows HIP port onto **upstrea
 4. `cb1ca26c0` — `STRATA_DEQUANT_WIDE=1` + `STRATA_PF_IQ_TJ=20` / `STRATA_PF_NL_TJ=20`.
 5. `da3a6159e` — Wired `STRATA_PF_NOWIDEN=1` (`keep_f16_next()` / `kept_f16()` + direct FP16 GDN/HC readers).
 6. `43c7bf3c8` — Kept `spill_lm_auto()` layer-major enabled on `_WIN32` (capped at `n <= 16384`), keeping upstream's `lm_hip` guard on non-Windows.
+7. `7af2c5ab5` — Removed the obsolete `_WIN32` `n > 16384` cap in `spill_lm_auto()` (with `0.1.96`'s `8192`-token super-chunks, `p6_ram_kv_24k` jumped to **`1769.4` PP / `96.3` dec** and avg PP hit **`1279.80 tok/s`** in `S24`).
 
 ---
 

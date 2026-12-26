@@ -7,7 +7,7 @@
  "upstream_base": "Niko1221/Strata@464a7bde8c67caf98a65a971fa8bc9856720941c",
  "branch": "main",
  "port_branch": "gfx1031-port-0196",
- "port_commit": "892e928ca41d383f97f5f5132becab024c1b5061",
+ "port_commit": "b308d9ef0ee348fc38e0482f3c00b02e6b04c955",
  "legacy_v2_branch": "v2-0.1.75.2",
  "legacy_v2_commit": "273191b5b308d97cb22b4b5d3c736329fe7fe9fb",
  "archs": [
@@ -25,8 +25,8 @@
  "rocblas_tuning": "gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt",
  "hipblaslt_version": 100500,
  "sha256": {
-  "strata.exe": "bac3823e8a2034f8131b154d7a7c9b34cce130253183c6cf06e881ccf3452930",
-  "strata.exe.zip": "e0359f0c5722c3981c0a89a4846f19534f09f5d080ff57766554bf4044fd01d2",
+  "strata.exe": "cd52559d4c1d308505324b48db9cdadcae5def44dd08207460c79c8e48968336",
+  "strata.exe.zip": "298ab110d3ef5398b2a75e23147b8b9394cd2385b374a7157bc05bd4b738b3dd",
   "strata-device.exe": "68bf0d8e52f9978af8e683052b09f278dec6b82d3d305184e7e452a0c6bfd7c8"
  },
  "vision": "gpu",

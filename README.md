@@ -100,7 +100,8 @@ Apples-to-apples runs using bare configs (no manual kernel flags; only `STRATA_R
 | `0.1.89` (`S20`, yesterday) | **`1277.60 tok/s`** | `93.15 tok/s` | `5534` slots (`6.09 GiB`) | Previous port branch |
 | `0.1.89` (`S21`, today) | `1265.47 tok/s` | `92.97 tok/s` | `5534` slots (`6.09 GiB`) | Same-day noise check |
 | `0.1.96` (`S22`, MMQ, no LM) | `1236.62 tok/s` | `92.27 tok/s` | `5623` slots (`6.19 GiB`) | Before restoring `_WIN32` `spill_lm_auto()` |
-| **`0.1.96` (`S23`, MMQ + Windows LM)** | **`1274.17 tok/s`** | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** | **New all-time high decode (`+196` slots vs `0.1.89`)** |
+| `0.1.96` (`S23`, MMQ + LM capped `@16K`) | `1274.17 tok/s` | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** | Best decode (`+196` slots vs `0.1.89`) |
+| **`0.1.96` (`S24`, MMQ + uncapped LM)** | **`1279.80 tok/s`** | `91.93 tok/s` | `5704` slots (`6.28 GiB`) | **Current `main` binary · best avg PP & `p6 24K` (`1769.4` PP / `96.3` dec)** |
 
 | Case | `0.1.96 S23` PP | `0.1.89 S20` PP | `Fork V2 S19` PP | `0.1.96 S23` Dec | `0.1.89 S20` Dec | `Fork V2 S19` Dec |
 |---|---:|---:|---:|---:|---:|---:|
@@ -164,7 +165,7 @@ Apples-to-apples runs using bare configs (no manual kernel flags; only `STRATA_R
 
 ### Baked `gfx1031` Optimizations & WDDM Fixes (vs Fork V2 `0.1.75.2`)
 - **Decode:** `nvfp4_kdec_lean.cuh` (`v_perm` NVFP4 unpack in `qsa_decode_attn.cu`), multi-block argmax on `gfx103x` (`0.115 → 0.021 ms`), `STRATA_EXPDEC_R=1` / `STRATA_EXPDEC_MINB=4` with lazy `expdec_ensure_env()` and `Q4_K`/`IQ4_XS` `expdec_down16_kernel`, `STRATA_GR_Q32_G=1`, `STRATA_EXP_MODE=0`, `STRATA_MMVQ_ROW=1`, `STRATA_HC_Q8=1`, `STRATA_TOPK_AUTO=1`, and Windows `STRATA_VERIFY_DEVICE_HITS=1` (auto `pcie_frac = 0.00`).
-- **Prefill:** `STRATA_DEQUANT_WIDE=1` (16-byte coalesced stores for `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS`), `STRATA_PF_IQ_TJ=20` / `STRATA_PF_NL_TJ=20`, `STRATA_PF_NOWIDEN=1` (`keep_f16_next()` / `kept_f16()` + direct FP16 GDN/HC readers), `z_side` GDN gate overlap on `m.sh_s`, `STRATA_HC_DOWNSK=8` + `STRATA_HC_UPMIX16=1`, and Windows `spill_lm_auto()` cap (`if (n > 16384) return false;`).
+- **Prefill:** `STRATA_DEQUANT_WIDE=1` (16-byte coalesced stores for `Q4_K`/`Q5_K`/`Q6_K`/`IQ4_XS`), `STRATA_PF_IQ_TJ=20` / `STRATA_PF_NL_TJ=20`, `STRATA_PF_NOWIDEN=1` (`keep_f16_next()` / `kept_f16()` + direct FP16 GDN/HC readers), `z_side` GDN gate overlap on `m.sh_s`, `STRATA_HC_DOWNSK=8` + `STRATA_HC_UPMIX16=1`, and uncapped Windows `spill_lm_auto()` (uses `0.1.96`'s `8192`-token super-chunks across all long prompts).
 - **Stability:** `STRATA_VERIFY_ASYNC_LAUNCH=0` on Windows, `STRATA_ATTN_V3` removed from defaults (`--kv nvfp4` only), `STRATA_PCIE_SIDE` / `GPU_ENABLE_PAL_SDMA` / `STRATA_SH_STREAM` / `STRATA_SIDE_MIXER` kept off on Windows, null-checks for `um.mixed` (`dense_i8.cu`) and `mixed` (`gr_upmix16_kernel`).
 
 Full commit lineage and technical breakdown: **[`docs/GFX1031_CHANGES_VS_V2.md`](docs/GFX1031_CHANGES_VS_V2.md)**.

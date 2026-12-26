@@ -40,7 +40,8 @@ cmake --build build-0196-gfx1031 --target strata strata-device
 | `0.1.89` (`S20`, yesterday) | **`1277.60 tok/s`** | `93.15 tok/s` | `5534` slots (`6.09 GiB`) |
 | `0.1.89` (`S21`, today noise check) | `1265.47 tok/s` | `92.97 tok/s` | `5534` slots (`6.09 GiB`) |
 | `0.1.96` (`S22`, MMQ, no layer-major) | `1236.62 tok/s` | `92.27 tok/s` | `5623` slots (`6.19 GiB`) |
-| **`0.1.96` (`S23`, MMQ + Windows LM)** | **`1274.17 tok/s`** | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** |
+| `0.1.96` (`S23`, MMQ + LM capped `@16K`) | `1274.17 tok/s` | **`94.52 tok/s`** | **`5730` slots (`6.31 GiB`)** |
+| **`0.1.96` (`S24`, MMQ + uncapped LM)** | **`1279.80 tok/s`** | `91.93 tok/s` | `5704` slots (`6.28 GiB`) · `p6 24K`: **`1769.4` PP / `96.3` dec** |
 
 ### Per-Case Breakdown (`S23` `0.1.96` vs `S20` `0.1.89` vs `Fork V2`)
 | Case | `0.1.96 S23` PP | `0.1.89 S20` PP | `Fork V2` PP | `0.1.96 S23` Dec | `0.1.89 S20` Dec | `Fork V2` Dec |
