@@ -1940,6 +1940,9 @@ void Gemm::f16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_
 
 void Gemm::f16_impl(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy,
                     float beta, bool from_native) {
+    const bool want_f16 = keep_f16_;
+    keep_f16_ = false;
+    kept_f16_ = false;
     if (T <= 0 || N <= 0) return;
     if (ldy <= 0) ldy = N;
 #if defined(__HIPCC__)
@@ -1957,7 +1960,11 @@ void Gemm::f16_impl(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, i
     }
 #endif
 #if defined(__HIPCC__)
-    if (f16_io_ && beta == 0.0f) { f16_inplace(X, W, Y, T, N, K, ldy); return; }
+    if (f16_io_ && beta == 0.0f) {
+        kept_f16_ = want_f16 && std::getenv("STRATA_DBG_NAN") == nullptr;
+        f16_inplace(X, W, Y, T, N, K, ldy, kept_f16_);
+        return;
+    }
 #endif
     const float alpha = 1.0f;
 #if defined(__HIPCC__) && defined(STRATA_HIPBLASLT_AVAILABLE)
@@ -2331,7 +2338,8 @@ bool Gemm::bf16_pair(const uint16_t* X, const uint16_t* W1, int64_t N1, const ui
 #endif
 }
 
-void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy) {
+void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy,
+                       bool keep_f16) {
 #if defined(__HIPCC__)
     const float one = 1.0f, zero = 0.0f;
     bool done = false;
@@ -2341,13 +2349,13 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
         if (i8_buf_ == nullptr) i8_buf_ = new StrataDenseI8Buf();
         auto& b = *static_cast<StrataDenseI8Buf*>(i8_buf_);
         static const bool dbg_nan_i8 = std::getenv("STRATA_DBG_NAN") != nullptr;
-        const bool f32o = strata_dense_i8_f32o_on() && !dbg_nan_i8;
+        const bool f32o = strata_dense_i8_f32o_on() && !keep_f16 && !dbg_nan_i8;
         const bool um = upmix_set_ && strata_dense_i8_upmix_on() && N == 4 * upmix_.n_embd && !dbg_nan_i8;
         StrataUpmixArgs ua{};
         if (um) ua = {upmix_.R, upmix_.rs, upmix_.w, upmix_.mixed, upmix_.mixed16, upmix_.mixed_h, upmix_.n_embd};
         upmix_set_ = false;
         done = strata_dense_i8_f16o(X, const_cast<uint16_t*>(W), Y, T, N, K, ldy, b, stream_, f32o && !um, um ? &ua : nullptr);
-        if (done && um) { upmixed_ = true; return; }
+        if (done && um) { upmixed_ = true; kept_f16_ = false; return; }
         if (done && f32o) return;
     }
 #endif
@@ -2361,6 +2369,7 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
            "cublasGemmEx f16 out");
     }
     static const bool dbg_nan = std::getenv("STRATA_DBG_NAN") != nullptr;
+    if (keep_f16) return;   // STRATA_PF_NOWIDEN: consumer reads FP16 halves directly
     widen_rows_f16<<<(unsigned) T, 256, 0, (cudaStream_t) stream_>>>(Y, N, ldy, dbg_nan ? 1 : 0);
     if (dbg_nan) {   // debug only: a sync per GEMM
         unsigned long long bad = 0, zero_count = 0;
@@ -2372,7 +2381,7 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
         }
     }
 #else
-    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
+    (void) X; (void) W; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) keep_f16;
 #endif
 }
 
@@ -2405,6 +2414,9 @@ __global__ void f16_to_bf16_inplace_r9700_kernel(uint16_t* __restrict__ p, int64
 
 void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float* Y, int64_t T, int64_t N, int64_t K,
                   int64_t ldy, float beta, int64_t ldx, const uint16_t* X_bf16) {
+    const bool want_f16 = keep_f16_;
+    keep_f16_ = false;
+    kept_f16_ = false;
 #ifdef STRATA_USE_HIP
     // S23 (opt-in STRATA_PF_PAD=1, with STRATA_PF_GEMM=1 on chunks of STRATA_PF_SWITCH_MIN_T+ tokens): the weight
     // dequantized into the scratch with row stride K + 64 halves, so no 4 KB-multiple stride camps on the memory
@@ -2941,6 +2953,7 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
         return;
     }
     strata::kernels::dequant_f16(ggml_type, W_blocks, 0, N, K, scratch_, stream_);
+    keep_f16_ = want_f16;
     f16_impl(X, scratch_, Y, T, N, K, ldy, beta, true);
 }
 
