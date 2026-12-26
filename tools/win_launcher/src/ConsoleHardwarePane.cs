@@ -48,7 +48,7 @@ namespace StrataLauncher
         public int ExpertTotal;
         public double UptimeS;
         public string Driver = "";
-        public string EngineVersion = "Strata 0.1.96";
+        public string EngineVersion = "NoTensorStrata 0.1.96";
         public string DeviceClass = "";
         public string ArenaInfo = "";
         public string LargePages = "";

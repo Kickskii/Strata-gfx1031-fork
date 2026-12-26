@@ -37,7 +37,6 @@ namespace StrataLauncher
             int wizardStepArg = -1;
             int setupTabArg = -1;
             string launchedTab = "";
-            string launchedTheme = "";
             bool hexActive = false;
             for (int i = 0; i < args.Length; i++)
             {
@@ -63,14 +62,12 @@ namespace StrataLauncher
                 { int st; if (int.TryParse(args[++i], out st)) setupTabArg = st; }
                 else if (string.Equals(args[i], "--launched-tab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     launchedTab = args[++i];
-                else if (string.Equals(args[i], "--launched-theme", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                    launchedTheme = args[++i];
             }
 
             string deviceNorm = "";
             if (string.Equals(deviceClass, "laptop", StringComparison.OrdinalIgnoreCase)) deviceNorm = "Laptop";
             else if (string.Equals(deviceClass, "desktop", StringComparison.OrdinalIgnoreCase)) deviceNorm = "Desktop";
-            using (var form = new LauncherForm(smokeUi, testConfig, screenshotPath, expandOpt, deviceNorm, screenArg, wizardFolder, launchedTab, launchedTheme, hexActive, wizardStepArg, setupTabArg))
+            using (var form = new LauncherForm(smokeUi, testConfig, screenshotPath, expandOpt, deviceNorm, screenArg, wizardFolder, launchedTab, hexActive, wizardStepArg, setupTabArg))
             {
                 Application.Run(form);
                 if (form.ExitCode != 0) return form.ExitCode;
@@ -291,7 +288,6 @@ namespace StrataLauncher
         private readonly string _screenArg;
         private readonly string _wizardFolderArg;
         private readonly string _launchedTabArg;
-        private readonly string _launchedThemeArg;
         private readonly bool _hexActiveArg;
         private readonly int _wizardStepArg;
         private readonly int _setupTabArg;
@@ -349,7 +345,7 @@ namespace StrataLauncher
         private static readonly Color AccentBlue = Theme.Storage;
         private static readonly Color AccentRed = Theme.Err;
 
-        public LauncherForm(bool smokeUi, string testConfig, string screenshotPath, bool expandOpt, string deviceClassArg, string screenArg, string wizardFolderArg = "", string launchedTabArg = "", string launchedThemeArg = "", bool hexActiveArg = false, int wizardStepArg = -1, int setupTabArg = -1)
+        public LauncherForm(bool smokeUi, string testConfig, string screenshotPath, bool expandOpt, string deviceClassArg, string screenArg, string wizardFolderArg = "", string launchedTabArg = "", bool hexActiveArg = false, int wizardStepArg = -1, int setupTabArg = -1)
         {
             _smokeUi = smokeUi;
             _testConfig = testConfig;
@@ -358,7 +354,6 @@ namespace StrataLauncher
             _screenArg = screenArg ?? "";
             _wizardFolderArg = wizardFolderArg ?? "";
             _launchedTabArg = launchedTabArg ?? "";
-            _launchedThemeArg = launchedThemeArg ?? "";
             _hexActiveArg = hexActiveArg;
             _wizardStepArg = wizardStepArg;
             _setupTabArg = setupTabArg;
@@ -366,7 +361,7 @@ namespace StrataLauncher
             _repoRoot = ResolveRepoRoot(_binDir);
             _stateFile = Path.Combine(_binDir, "launcher_state.json");
 
-            Text = "Strata RDNA2 Launcher (gfx103x Hybrid Fork)";
+            Text = "NoTensorStrata RDNA2 Launcher (gfx103x Hybrid Fork)";
             Size = new Size(1280, 855);
             MinimumSize = new Size(1100, 745);
             StartPosition = FormStartPosition.CenterScreen;
@@ -515,7 +510,6 @@ namespace StrataLauncher
                 else if (_cmbDeviceClass.SelectedIndex == 2) dc = MachineGraph.DeviceClass.Laptop;
                 _graph.Class = dc;
                 _graph.Invalidate();
-                if (_launched != null) { _launched.Graph.Class = dc; _launched.Graph.Invalidate(); }
             };
             _cmbDeviceClass.SelectedIndex = 0;
             _graphCard.Controls.Add(_graph);
@@ -599,7 +593,7 @@ namespace StrataLauncher
                 _launchStrip.SetBounds(14, 12, Math.Max(120, w - 28), 34);
                 _lblCliPreview.SetBounds(24, 60, Math.Max(60, w - 48), 36);
             };
-            tips.SetToolTip(_btnStart, "Start the local Strata server with the current settings.");
+            tips.SetToolTip(_btnStart, "Start the local NoTensorStrata server with the current settings.");
             tips.SetToolTip(_btnStop, "Stop the running server.");
             tips.SetToolTip(_btnOpenUi, "Open the chat UI in your browser.");
 
@@ -1091,12 +1085,65 @@ namespace StrataLauncher
             _launched.CopyLogRequested += delegate { if (_logBox != null) _logBox.CopyAll(); };
             _launched.ClearLogRequested += delegate { ClearAllLogs(); };
             _launched.SetupRequested += delegate { ShowScreen(1); };
+            _launched.BenchRequested += delegate { OpenBenchDialog(); };
+            _launched.ShareRequested += delegate { OpenShareCardDialog(null); };
         }
 
         private void ClearAllLogs()
         {
             if (_logBox != null) _logBox.Clear();
             if (_launched != null) _launched.ClearLog();
+        }
+
+        private void OpenBenchDialog()
+        {
+            string host = _tbHost.Text.Trim();
+            if (host.Length == 0 || host == "0.0.0.0") host = "127.0.0.1";
+            int port = (int)_nudPort.Value;
+            string model = DeriveModelName();
+            string gpu = _graph != null && !string.IsNullOrEmpty(_graph.GpuLabel) ? _graph.GpuLabel : "AMD Radeon GPU";
+            if (!string.IsNullOrEmpty(_detectedVramText)) gpu += " · " + _detectedVramText;
+            if (!string.IsNullOrEmpty(_detectedArch)) gpu += " · " + _detectedArch;
+            string cpu = _graph != null && !string.IsNullOrEmpty(_graph.CpuLabel) ? _graph.CpuLabel : "";
+            if (_detectedTotalRamGib > 0) cpu += (cpu.Length > 0 ? " · " : "") + string.Format("{0:0.0} GiB RAM", _detectedTotalRamGib);
+
+            using (var dlg = new BenchDialog(host, port, model, gpu))
+            {
+                dlg.ShowDialog(this);
+                if (dlg.LastResult != null)
+                    OpenShareCardDialog(dlg.LastResult);
+            }
+        }
+
+        private void OpenShareCardDialog(BenchCardResult bench)
+        {
+            string model = DeriveModelName();
+            string gpu = _graph != null && !string.IsNullOrEmpty(_graph.GpuLabel) ? _graph.GpuLabel : "AMD Radeon GPU";
+            if (!string.IsNullOrEmpty(_detectedVramText)) gpu += " · " + _detectedVramText;
+            if (!string.IsNullOrEmpty(_detectedArch)) gpu += " · " + _detectedArch;
+            string cpu = _graph != null && !string.IsNullOrEmpty(_graph.CpuLabel) ? _graph.CpuLabel : "";
+            if (_detectedTotalRamGib > 0) cpu += (cpu.Length > 0 ? " · " : "") + string.Format("{0:0.0} GiB RAM", _detectedTotalRamGib);
+
+            double? dec = _bestDecodeSeen > 0 ? (double?)_bestDecodeSeen : null;
+            double? pre = _bestPrefillSeen > 0 ? (double?)_bestPrefillSeen : null;
+            var data = new ShareCardData
+            {
+                Model = string.IsNullOrWhiteSpace(model) ? "Qwen4-35B-A3B" : model,
+                Gpu = gpu,
+                Cpu = cpu,
+                Build = "0.1.96 · RDNA2",
+                DateText = DateTime.Now.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                Site = "NOTENSORSTRATA · LOCAL MOE",
+                BestDecode = dec,
+                BestPrefill = pre,
+                Bench = bench
+            };
+            using (var dlg = new ShareCardDialog(data))
+            {
+                dlg.ShowDialog(this);
+                if (dlg.RunBenchRequested)
+                    BeginInvoke(new Action(OpenBenchDialog));
+            }
         }
 
         private void InitializeScreens()
@@ -1147,10 +1194,6 @@ namespace StrataLauncher
             _launched.SeedPreviewHistory(93.2);
             _launched.SetLiveTelemetry(4, 1f, "11.28 GiB · 2.50 GiB/s", 1f, "5269 exp · 5.80 GiB");
             _launched.SetRunning(true);
-            _launched.Graph.DetectedClass = _graph.DetectedClass;
-            _launched.Graph.GpuLabel = _graph.GpuLabel;
-            _launched.Graph.CpuLabel = _graph.CpuLabel;
-            _launched.Graph.Class = _graph.Class;
             AppendLog("[preview] Launched screen preview — server is not actually running.");
             AppendLog("[launch] Started PID=4242 config=" + Path.Combine(_binDir, "active_launch_config.json"));
             AppendLog("[server] Loading weights and warming kernels on gfx1031...");
@@ -1201,8 +1244,6 @@ namespace StrataLauncher
             _launched.SetConsoleSnapshot(snap);
             _launched.SetHardwareSnapshot(BuildPreviewHardware());
             if (_hexActiveArg) _launched.SeedActiveHexPreview(0.45f);
-            if (string.Equals(_launchedThemeArg, "blueprint", StringComparison.OrdinalIgnoreCase))
-                _launched.SetTheme(true);
             if (!string.IsNullOrEmpty(_launchedTabArg))
             {
                 string lt = _launchedTabArg.Trim().ToLowerInvariant();
@@ -1258,7 +1299,7 @@ namespace StrataLauncher
                 ExpertTotal = 14400,
                 UptimeS = 73,
                 Driver = "ROCm / ADL2",
-                EngineVersion = "Strata 0.1.96",
+                EngineVersion = "NoTensorStrata 0.1.96",
                 DeviceClass = _graph.Class == MachineGraph.DeviceClass.Desktop ? "Desktop" : "Laptop",
                 ArenaInfo = ((int)_nudArenaPin.Value) + " GiB pinned",
                 LargePages = _lpActive ? "2 MiB active" : "4 KB (off)"
@@ -1328,7 +1369,7 @@ namespace StrataLauncher
                         var hr = js.DeserializeObject(heatJson) as Dictionary<string, object>;
                         if (hr != null && hr.ContainsKey("rank"))
                         {
-                            var arr = hr["rank"] as ArrayList;
+                            var arr = JsonList(hr["rank"]);
                             if (arr != null && arr.Count > 0)
                             {
                                 ranks = new int[arr.Count];
@@ -1388,11 +1429,16 @@ namespace StrataLauncher
             return Convert.ToString(v);
         }
 
+        private static System.Collections.IList JsonList(object v)
+        {
+            return v as System.Collections.IList;
+        }
+
         private static double[] JsonDoubleArray(Dictionary<string, object> d, string key)
         {
             object v;
             if (d == null || !d.TryGetValue(key, out v) || v == null) return new double[0];
-            var list = v as ArrayList;
+            var list = JsonList(v);
             if (list == null) return new double[0];
             var res = new double[list.Count];
             for (int i = 0; i < list.Count; i++)
@@ -1414,7 +1460,7 @@ namespace StrataLauncher
             var live = root.ContainsKey("live") ? root["live"] as Dictionary<string, object> : null;
             var totals = root.ContainsKey("totals") ? root["totals"] as Dictionary<string, object> : null;
             var hist = root.ContainsKey("history") ? root["history"] as Dictionary<string, object> : null;
-            var reqArr = root.ContainsKey("requests") ? root["requests"] as ArrayList : null;
+            var reqArr = root.ContainsKey("requests") ? JsonList(root["requests"]) : null;
             var hw = root.ContainsKey("hardware") ? root["hardware"] as Dictionary<string, object> : null;
             var hwStatic = root.ContainsKey("hardware_static") ? root["hardware_static"] as Dictionary<string, object> : null;
 
@@ -1487,7 +1533,7 @@ namespace StrataLauncher
                     {
                         Time = tm,
                         Id = JsonString(r, "id", "r_" + (reqArr.Count - i)),
-                        Note = JsonString(r, "stop_reason", ""),
+                        Note = JsonString(r, "finish", JsonString(r, "stop_reason", "")),
                         Slot = "s" + JsonLong(r, "slot", 0),
                         Endpoint = ep,
                         PromptTokens = pTok,
@@ -1570,7 +1616,7 @@ namespace StrataLauncher
                 ExpertTotal = snap.ExpertTotal,
                 UptimeS = snap.UptimeS,
                 Driver = hwStatic != null ? JsonString(hwStatic, "driver", "ADL2") : "ADL2",
-                EngineVersion = eng != null && !string.IsNullOrEmpty(JsonString(eng, "version", "")) ? "Strata " + JsonString(eng, "version", "") : "Strata 0.1.96",
+                EngineVersion = eng != null && !string.IsNullOrEmpty(JsonString(eng, "version", "")) ? "NoTensorStrata " + JsonString(eng, "version", "") : "NoTensorStrata 0.1.96",
                 DeviceClass = _graph.Class == MachineGraph.DeviceClass.Desktop ? "Desktop" : (_graph.Class == MachineGraph.DeviceClass.Laptop ? "Laptop" : (_graph.DetectedClass ?? "")),
                 ArenaInfo = ((int)_nudArenaPin.Value) + " GiB pinned",
                 LargePages = _lpActive ? "2 MiB active" : "4 KB (off)"
@@ -1580,7 +1626,7 @@ namespace StrataLauncher
                 var gpuNames = new Dictionary<int, string>();
                 if (hwStatic != null && hwStatic.ContainsKey("gpus"))
                 {
-                    var sGpus = hwStatic["gpus"] as ArrayList;
+                    var sGpus = JsonList(hwStatic["gpus"]);
                     if (sGpus != null)
                         foreach (var sgObj in sGpus)
                         {
@@ -1591,7 +1637,7 @@ namespace StrataLauncher
                 var gpuHists = new Dictionary<int, Dictionary<string, object>>();
                 if (hist != null && hist.ContainsKey("gpus"))
                 {
-                    var hGpus = hist["gpus"] as ArrayList;
+                    var hGpus = JsonList(hist["gpus"]);
                     if (hGpus != null)
                         foreach (var hgObj in hGpus)
                         {
@@ -1599,7 +1645,7 @@ namespace StrataLauncher
                             if (hg != null) gpuHists[(int)JsonLong(hg, "index", 0)] = hg;
                         }
                 }
-                var gpus = hw["gpus"] as ArrayList;
+                var gpus = JsonList(hw["gpus"]);
                 if (gpus != null)
                 {
                     foreach (var gObj in gpus)
@@ -3704,7 +3750,7 @@ namespace StrataLauncher
             }
             if (_serverProc != null && !_serverProc.HasExited)
             {
-                AlertUser("Stop the running Strata server first so Tune rocBLAS has exclusive access to the GPU.", "Server Running", MessageBoxIcon.Warning);
+                AlertUser("Stop the running NoTensorStrata server first so Tune rocBLAS has exclusive access to the GPU.", "Server Running", MessageBoxIcon.Warning);
                 return;
             }
             string tuneExe = Path.Combine(_binDir, "tune_rocblas.exe");
@@ -4179,10 +4225,6 @@ namespace StrataLauncher
             _launched.SetElapsed(0);
             _launched.SetReadout(0, false);
             _launched.SetState("STARTING · LOADING WEIGHTS", Color.Gold);
-            _launched.Graph.DetectedClass = _graph.DetectedClass;
-            _launched.Graph.GpuLabel = _graph.GpuLabel;
-            _launched.Graph.CpuLabel = _graph.CpuLabel;
-            _launched.Graph.Class = _graph.Class;
             if (_sessionTimer != null) _sessionTimer.Start();
             RefreshLaunchedParams();
             RefreshGuide();
@@ -4363,13 +4405,6 @@ namespace StrataLauncher
                     _graph.CpuLabel = CleanHwName(ReadCpuName());
                 }
                 catch { }
-                if (_launched != null)
-                {
-                    _launched.Graph.DetectedClass = _graph.DetectedClass;
-                    _launched.Graph.GpuLabel = _graph.GpuLabel;
-                    _launched.Graph.CpuLabel = _graph.CpuLabel;
-                    _launched.Graph.Class = _graph.Class;
-                }
             }
             AppendLog("[device] gpu-class=" + (cls.Length == 0 ? "unknown" : cls));
             UpdateGraph();
@@ -4457,7 +4492,14 @@ namespace StrataLauncher
                             else if (vram.Length == 0 && line.StartsWith("VRAM total", StringComparison.OrdinalIgnoreCase))
                             {
                                 var m = System.Text.RegularExpressions.Regex.Match(line, @"(\d+(?:\.\d+)?)\s*GiB");
-                                if (m.Success) vram = m.Groups[1].Value + " GiB VRAM";
+                                if (m.Success)
+                                {
+                                    double vg;
+                                    if (double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out vg))
+                                        vram = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.#} GiB VRAM", Math.Round(vg, 1));
+                                    else
+                                        vram = m.Groups[1].Value + " GiB VRAM";
+                                }
                             }
                         }
                         if (!_closing && IsHandleCreated && (arch.Length > 0 || vram.Length > 0))
@@ -4526,7 +4568,6 @@ namespace StrataLauncher
             _graph.SetData("NVMe", storageSub, "Memory", memFig, "GiB pinned", "GPU", "EXPDEC · MMQ", running, readout, "tok/s");
             if (_launched != null)
             {
-                _launched.Graph.SetData("NVMe", storageSub, "Memory", memFig, "GiB pinned", "GPU", "EXPDEC · MMQ", running, readout, "tok/s");
                 _launched.SetReadout(_lastTokS, running && _lastTokS > 0);
             }
         }
@@ -4619,7 +4660,11 @@ namespace StrataLauncher
 
             _serverStopping = true;
             int pid = proc.Id;
-            if (_launched != null) _launched.SetState("STOPPING…", Theme.Warn);
+            if (_launched != null)
+            {
+                _launched.SetState("STOPPING…", Theme.Warn);
+                _launched.TriggerStopSweep();
+            }
             SetStatus("Stopping gracefully (unloading VRAM)…", Theme.Warn);
             if (_btnStop != null) _btnStop.Enabled = false;
             AppendLog("[stop] Sending graceful shutdown (CTRL_BREAK_EVENT) to server PID=" + pid + "...");
@@ -4716,8 +4761,28 @@ namespace StrataLauncher
             }
             SetStatus(label, MutedText);
             RefreshServerControls();
-            if (_currentScreen == 2 && !_launchedPreview) ShowScreen(1);
             RefreshGuide();
+            if (_currentScreen == 2 && !_launchedPreview)
+            {
+                // Let the 2-pass die-map wipe animation finish visibly before leaving the Launched screen.
+                var waitTimer = new System.Windows.Forms.Timer { Interval = 80 };
+                int waitedMs = 0;
+                int postEmptyMs = 0;
+                waitTimer.Tick += delegate
+                {
+                    waitedMs += 80;
+                    bool wiping = _launched != null && _launched.IsStopSweepActive;
+                    if (!wiping) postEmptyMs += 80;
+                    if (_closing || _serverLaunchActive || _currentScreen != 2 || postEmptyMs >= 320 || waitedMs >= 2600)
+                    {
+                        waitTimer.Stop();
+                        waitTimer.Dispose();
+                        if (!_closing && !_serverLaunchActive && _currentScreen == 2 && !_launchedPreview)
+                            ShowScreen(1);
+                    }
+                };
+                waitTimer.Start();
+            }
         }
 
         private void OpenWebUi()

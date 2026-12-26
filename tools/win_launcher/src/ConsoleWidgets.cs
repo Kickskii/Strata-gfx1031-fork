@@ -485,6 +485,8 @@ namespace StrataLauncher
     internal sealed class ConsoleBtn : Control
     {
         public bool AccentOutline;
+        public bool MintAccent;
+        public bool ShareIcon;
         public bool Danger;
         private bool _hover;
         private bool _down;
@@ -507,11 +509,16 @@ namespace StrataLauncher
 
             Color border = !Enabled ? Basalt.LineSoft
                 : AccentOutline ? Basalt.AccentLine
+                : MintAccent ? Color.FromArgb(_hover ? 215 : 145, Theme.Mint)
                 : Danger ? Color.FromArgb(145, Basalt.Err)
                 : (_hover ? Basalt.RamStroke : Basalt.Line);
-            Color fill = _down ? Basalt.Raised : (AccentOutline && Enabled ? (_hover ? Color.FromArgb(0x28, 0x17, 0x10) : Theme.EmberTint) : (_hover && Enabled ? Basalt.Surface : Basalt.Bg));
+            Color fill = _down ? Basalt.Raised
+                : (AccentOutline && Enabled ? (_hover ? Color.FromArgb(0x28, 0x17, 0x10) : Theme.EmberTint)
+                : (MintAccent && Enabled ? (_hover ? Color.FromArgb(0x13, 0x33, 0x27) : Theme.MintTint)
+                : (_hover && Enabled ? Basalt.Surface : Basalt.Bg)));
             Color fg = !Enabled ? Basalt.RamStroke
                 : AccentOutline ? Basalt.AccentBright
+                : MintAccent ? Color.FromArgb(0x6F, 0xF2, 0xBC)
                 : Danger ? Color.FromArgb(0xEC, 0x6A, 0x82)
                 : (_hover ? Basalt.Fg : Basalt.Fg2);
 
@@ -519,10 +526,34 @@ namespace StrataLauncher
             using (GraphicsPath p = Ink.RoundRect(r, 6f))
             {
                 using (var br = new SolidBrush(fill)) g.FillPath(br, p);
-                using (var pen = new Pen(border, 1f)) g.DrawPath(pen, p);
+                using (var pen = new Pen(border, MintAccent && Enabled ? 1.2f : 1f)) g.DrawPath(pen, p);
             }
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (ShareIcon)
+            {
+                Size ts = TextRenderer.MeasureText(Text, Font, new Size(200, 40), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                int iconW = 12, gap = 5;
+                int textW = Math.Max(1, ts.Width - 6);
+                int startX = Math.Max(8, (Width - (iconW + gap + textW)) / 2);
+                float cy = Height * 0.5f;
+                using (var sp = new Pen(fg, 1.35f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawLine(sp, startX + 2.5f, cy, startX + 10f, cy - 4f);
+                    g.DrawLine(sp, startX + 2.5f, cy, startX + 10f, cy + 4f);
+                }
+                using (var sb = new SolidBrush(fg))
+                {
+                    g.FillEllipse(sb, startX + 0.2f, cy - 2f, 4f, 4f);
+                    g.FillEllipse(sb, startX + 8f, cy - 6f, 4f, 4f);
+                    g.FillEllipse(sb, startX + 8f, cy + 2f, 4f, 4f);
+                }
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(startX + iconW + gap, 0, ts.Width + 2, Height), fg,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }

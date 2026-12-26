@@ -49,7 +49,7 @@ namespace StrataLauncher
             BackColor = Theme.Surface;
             HeaderHeight = 40;
             HeaderPad = 14;
-            Height = 148;
+            Height = 166;
             Padding = new Padding(14, 42, 14, 12);
 
             // Header widgets, laid out right-to-left by InkCard: Remove | + Add | model picker.

@@ -28,7 +28,7 @@
   "sha256": {
     "strata.exe": "d4676ced79daf2fbca9089fa3f8d4a36dd9347946698c56ae237baca36db7d03",
     "strata-device.exe": "a98ddd00f10507524dbadbdb3344d9fce0449a199017175deeafcfd1381ba603",
-    "StrataLauncher.exe": "53d39a97b6828b3b3d38923b76baab456a0c89a12171078ada1d7ef164ac27fc"
+    "StrataLauncher.exe": "a1f5bc2903bdd122d443fef3dadaf5bb5be432f53dd81aa3cf3c973e43a03878"
   },
   "note": "strata-vision*.exe and bin/tests/ carried over from v2-0.1.75.2."
 }

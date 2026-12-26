@@ -90,24 +90,45 @@ namespace StrataLauncher
             }
         }
 
+        public static void DrawLogoMark(Graphics g, float ox, float oy, float size)
+        {
+            float r = Math.Max(3f, (float)Math.Round(size * 0.18f));
+            using (GraphicsPath p = RoundRect(new RectangleF(ox, oy, size, size), r))
+            {
+                using (var bg = new SolidBrush(Theme.Surface2)) g.FillPath(bg, p);
+                using (var pen = new Pen(Theme.Line, Math.Max(1f, size * 0.036f))) g.DrawPath(pen, p);
+            }
+
+            float pad = size * 0.18f;
+            float inner = size - pad * 2f;
+            float bh = inner * 0.17f;
+            float gap = (inner - bh * 4f) / 3f;
+            float rad = Math.Max(1f, bh * 0.35f);
+
+            float[] xOff = { inner * 0.22f, 0f, inner * 0.12f, 0f };
+            float[] bw = { inner * 0.78f, inner * 0.88f, inner * 0.88f, inner * 0.66f };
+            Color[] cols = { Theme.Ember, Theme.Mint, Theme.Text, Theme.Faint };
+            for (int i = 0; i < 4; i++)
+            {
+                float by = oy + pad + i * (bh + gap);
+                using (GraphicsPath bp = RoundRect(new RectangleF(ox + pad + xOff[i], by, bw[i], bh), rad))
+                using (var b = new SolidBrush(cols[i]))
+                    g.FillPath(b, bp);
+            }
+        }
+
         public static Icon MakeAppIcon()
         {
             try
             {
-                using (var bmp = new Bitmap(32, 32))
+                using (var bmp = new Bitmap(64, 64))
                 {
                     using (Graphics g = Graphics.FromImage(bmp))
                     {
                         g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.Half;
                         g.Clear(Color.Transparent);
-                        using (GraphicsPath p = RoundRect(new RectangleF(1, 1, 30, 30), 7f))
-                        {
-                            using (var b = new SolidBrush(Theme.Surface)) g.FillPath(b, p);
-                            using (var pen = new Pen(Theme.Line, 1.4f)) g.DrawPath(pen, p);
-                        }
-                        using (var b = new SolidBrush(Theme.Storage)) g.FillRectangle(b, 8, 10, 16, 3);
-                        using (var b = new SolidBrush(Theme.Memory)) g.FillRectangle(b, 8, 15, 12, 3);
-                        using (var b = new SolidBrush(Theme.Compute)) g.FillRectangle(b, 8, 20, 8, 3);
+                        DrawLogoMark(g, 2f, 2f, 60f);
                     }
                     IntPtr h = bmp.GetHicon();
                     return (Icon)Icon.FromHandle(h).Clone();
@@ -635,10 +656,12 @@ namespace StrataLauncher
         protected override void OnLayout(LayoutEventArgs levent)
         {
             base.OnLayout(levent);
-            float wmW = TextRenderer.MeasureText("STRATA", Fonts.ReadoutFont(21f), new Size(4000, 100), TextFormatFlags.NoPadding).Width;
+            const float logoSz = 26f, logoGap = 10f;
+            float wmX = 18f + logoSz + logoGap;
+            float wmW = TextRenderer.MeasureText("NoTensorStrata", Fonts.UIBold(17f), new Size(4000, 100), TextFormatFlags.NoPadding).Width;
             float s1 = TextRenderer.MeasureText("RDNA2 Launcher", Fonts.UISemi(Theme.FsMd), new Size(4000, 100), TextFormatFlags.NoPadding).Width;
             float s2 = TextRenderer.MeasureText(Subtitle ?? "", Fonts.MonoFont(10f), new Size(4000, 100), TextFormatFlags.NoPadding).Width;
-            float leftEnd = 18f + wmW + 14f + 14f + Math.Max(s1, s2);
+            float leftEnd = wmX + wmW + 14f + 14f + Math.Max(s1, s2);
             if (_navControl != null)
             {
                 _navControl.Height = Height - 1;
@@ -651,15 +674,24 @@ namespace StrataLauncher
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Bg);
             using (var pen = new Pen(Theme.LineSoft, 1f))
                 g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
 
-            Font wm = Fonts.ReadoutFont(21f);
-            using (var b = new SolidBrush(Theme.Text))
-                g.DrawString("STRATA", wm, b, 18f, Height / 2f - 13f);
-            float x = 18f + g.MeasureString("STRATA", wm).Width + 14f;
+            const float logoSz = 26f, logoGap = 10f;
+            Ink.DrawLogoMark(g, 18f, (Height - logoSz) / 2f, logoSz);
+
+            float wmX = 18f + logoSz + logoGap;
+            Font wm = Fonts.UIBold(17f);
+            float wmW = TextRenderer.MeasureText("NoTensorStrata", wm, new Size(4000, 100), TextFormatFlags.NoPadding).Width;
+            TextRenderer.DrawText(g, "NoTensorStrata", wm, new Rectangle((int)wmX, (int)(Height / 2f - 17f), (int)wmW + 4, 22), Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "(fork)", Fonts.MonoFont(9.5f), new Rectangle((int)wmX + 1, (int)(Height / 2f + 4f), (int)wmW + 4, 14), Theme.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            float x = wmX + wmW + 14f;
             using (var pen = new Pen(Theme.Line, 1f))
                 g.DrawLine(pen, x, Height / 2f - 10f, x, Height / 2f + 10f);
             x += 14f;

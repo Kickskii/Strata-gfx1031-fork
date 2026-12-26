@@ -16,8 +16,16 @@ if not exist "%ROOT%\bin" mkdir "%ROOT%\bin"
 REM Ship the OFL faces beside the exe so Fonts.cs can load them at runtime.
 if not exist "%ROOT%\bin\fonts" mkdir "%ROOT%\bin\fonts"
 copy /Y "%HERE%\fonts\*.ttf" "%ROOT%\bin\fonts\" >nul
+REM Ship optional Share Card background image(s) beside the exe.
+if exist "%HERE%\assets" (
+    if not exist "%ROOT%\bin\assets" mkdir "%ROOT%\bin\assets"
+    copy /Y "%HERE%\assets\*.*" "%ROOT%\bin\assets\" >nul 2>nul
+)
 
-"%CSC%" /nologo /optimize+ /codepage:65001 /target:winexe /out:"%ROOT%\bin\StrataLauncher.exe" ^
+set "ICON_ARG="
+if exist "%HERE%\assets\notensorstrata.ico" set ICON_ARG=/win32icon:"%HERE%\assets\notensorstrata.ico"
+
+"%CSC%" /nologo /optimize+ /codepage:65001 /target:winexe %ICON_ARG% /out:"%ROOT%\bin\StrataLauncher.exe" ^
     /reference:System.dll ^
     /reference:System.Drawing.dll ^
     /reference:System.Windows.Forms.dll ^
@@ -38,6 +46,7 @@ copy /Y "%HERE%\fonts\*.ttf" "%ROOT%\bin\fonts\" >nul
     "%HERE%\src\WizardPaint.cs" ^
     "%HERE%\src\GettingStartedScreen.cs" ^
     "%HERE%\src\GettingStartedScreenPaint.cs" ^
+    "%HERE%\src\ShareCardAndBench.cs" ^
     "%HERE%\src\LaunchedScreen.cs" || exit /b %ERRORLEVEL%
 
 echo Built "%ROOT%\bin\StrataLauncher.exe" successfully.

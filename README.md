@@ -46,6 +46,7 @@ Windows 11 (`WDDM`) RDNA2 fork of Strata rebased onto **upstream [`Niko1221/Stra
 | **[`jstamagal/Strata-gfx1030`](https://github.com/jstamagal/Strata-gfx1030)** | RDNA2 (`gfx103x`) fork lineage: RDNA2 kernel switches, `STRATA_PREFILL_MMQ`, `STRATA_DENSE_I8`, and community RDNA2 PR stack ([`docs/RDNA2.md`](docs/RDNA2.md), [`docs/UPSTREAM_PRS.md`](docs/UPSTREAM_PRS.md)) |
 | **[`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata)** | **`EXPDEC 2048x512`** fused MoE decode kernels (`expdec_gu_kernel`, `expdec_down16_kernel`), **`--kv nvfp4`** (unrotated E2M1 + UE4M3FN group-16 RDNA2 KV cache & gather kernels), and **`nvfp4_kdec_lean.cuh`** (`v_perm` unpack) |
 | **`Kickskii/Strata-gfx1031-fork`** | Rebased the full Windows `gfx1031` port onto `0.1.89` → `0.1.96` (`v0.2.44`), wired `STRATA_DEQUANT_WIDE=1`, `STRATA_PF_NOWIDEN=1`, `z_side` GDN gate overlap, `STRATA_TOPK_AUTO=1`, `STRATA_HC_DOWNSK=8`, `STRATA_HC_UPMIX16=1`, multi-block argmax on `gfx103x`, WDDM safety fixes, Windows `spill_lm_auto()` cap, baked defaults in `gfx103_extra.hpp`, prebuilt `bin/` runtime, and `StrataLauncher.exe` |
+| **[`Basalt`](https://github.com/jesdga95/basalt)** & **[`Caldera`](https://github.com/yassinsolim/caldera)** | Launcher UI layout reference and Share/Bench card inspiration; bundled SIL OFL fonts (`Onest`, `JetBrains Mono`, `Doto`) |
 
 ---
 

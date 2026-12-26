@@ -45,14 +45,14 @@ namespace StrataLauncher
             new[] { 255, 240, 219 }  // incandescent cream
         };
 
-        // Strata Emerald Mint ramp (used for fast VRAM GPU hits)
+        // Strata Emerald Mint ramp (restrained, zero white-out confetti)
         private static readonly int[][] MintRgb = {
-            new[] { 30, 48, 42 },    // deep emerald slate
-            new[] { 40, 88, 70 },    // forest mint
-            new[] { 46, 148, 108 },  // mid emerald
+            new[] { 23, 42, 35 },    // #172A23 calm idle VRAM slate
+            new[] { 28, 68, 53 },    // deep emerald
+            new[] { 38, 126, 92 },   // mid emerald
             new[] { 53, 212, 148 },  // Strata Mint #35D494
-            new[] { 118, 245, 194 }, // bright mint
-            new[] { 218, 255, 240 }  // incandescent mint
+            new[] { 86, 228, 172 },  // crisp active mint
+            new[] { 126, 240, 196 }  // peak highlight (never washed white)
         };
 
         public static Color HeatAt(float t, int alpha = 255)
@@ -148,6 +148,10 @@ namespace StrataLauncher
         private double _sweepTps = 93.0;
         private bool _hasHeatData;
         private bool _groupByTier;
+        private float _organicSeed = 7.7f;
+        private int _sweepMode; // 0=idle, 1=launch fill, 2=stop flash, 3=stop empty
+        private bool _stoppedEmpty;
+        private float _transSweepPos;
 
         private readonly Random _rng = new Random();
         private readonly Timer _timer;
@@ -272,8 +276,8 @@ namespace StrataLauncher
             Array.Copy(tmp, _rate, CellCount);
             float[] sorted = (float[])_rate.Clone();
             Array.Sort(sorted);
-            _rateBase = sorted[(int)(CellCount * 0.30f)];
-            _rateScale = Math.Max(0.05f, sorted[Math.Min(CellCount - 1, (int)(CellCount * 0.97f))] - _rateBase);
+            _rateBase = sorted[(int)(CellCount * 0.72f)];
+            _rateScale = Math.Max(0.05f, sorted[Math.Min(CellCount - 1, (int)(CellCount * 0.985f))] - _rateBase);
             float sum = 0f;
             for (int i = 0; i < CellCount; i++) sum += _rate[i];
             _rateSum = sum;
@@ -323,7 +327,7 @@ namespace StrataLauncher
                 int col = i % Cols;
                 float bandBias = row < 5 ? 0.34f : (row < 11 ? 0.16f : 0.04f);
                 float wave = (float)(Math.Sin(col * 0.42 + row * 0.9) * 0.18 + Math.Cos(col * 0.19 - row * 0.6) * 0.14);
-                float h = (float)(Math.Sin(i * 41.31 + 7.7) * 43758.5453);
+                float h = (float)(Math.Sin(i * 41.31 + _organicSeed) * 43758.5453);
                 h = h - (float)Math.Floor(h);
                 score[i] = bandBias + wave + h * 0.48f;
                 idx[i] = i;
@@ -343,9 +347,13 @@ namespace StrataLauncher
 
         private void CommitTierMap(byte[] nextTier, bool animateDiff)
         {
+            int diffs = 0;
+            for (int i = 0; i < CellCount; i++)
+                if (_tier[i] != nextTier[i]) diffs++;
+            bool flashDiffs = animateDiff && diffs > 0 && diffs <= 24;
             for (int i = 0; i < CellCount; i++)
             {
-                if (animateDiff && _tier[i] != nextTier[i])
+                if (flashDiffs && _tier[i] != nextTier[i])
                 {
                     if (nextTier[i] == 0) _migrationFlash[i] = 1f;       // promoted into VRAM
                     else if (_tier[i] == 0) _migrationFlash[i] = -1f;    // evicted to CPU·RAM
@@ -395,12 +403,12 @@ namespace StrataLauncher
                 bool inVram = _tier[i] == 0;
                 if (inVram)
                 {
-                    if (n > 0.72f) { _heat[i] = 0.45f + 0.55f * n2; _spark[i] = n > 0.88f ? 0.9f : 0.35f; }
+                    if (n > 0.84f) { _heat[i] = 0.30f + 0.45f * n2; _spark[i] = n > 0.94f ? 0.65f : 0.22f; }
                     else { _heat[i] = 0f; _spark[i] = 0f; }
                 }
                 else
                 {
-                    if (n > 0.92f) { _heat[i] = 0.45f + 0.50f * n2; _spark[i] = n > 0.96f ? 0.9f : 0.35f; }
+                    if (n > 0.96f) { _heat[i] = 0.36f + 0.42f * n2; _spark[i] = n > 0.985f ? 0.65f : 0.22f; }
                     else { _heat[i] = 0f; _spark[i] = 0f; }
                 }
             }
@@ -421,9 +429,40 @@ namespace StrataLauncher
             base.Dispose(disposing);
         }
 
+        public bool IsStopSweepActive { get { return _sweepMode == 2 || _sweepMode == 3; } }
+
+        // Launch: starts all-empty, Strata Mint wave sweeps L->R leaving only VRAM-resident tiles filled.
+        // Stop:   Pass 1 Basalt Ember sweep R->L, then Pass 2 follow-up sweep L->R emptying every cell.
+        public void TriggerTransitionSweep(bool launching)
+        {
+            if (launching)
+            {
+                if (!_hasHeatData)
+                {
+                    _organicSeed = (float)(_rng.NextDouble() * 500.0 + 1.0);
+                    ApplyOrganicResidency(false);
+                    RebuildDisplayOrder();
+                }
+                _stoppedEmpty = false;
+                _sweepMode = 1;
+                _transSweepPos = -0.18f;
+                for (int i = 0; i < CellCount; i++) { _heat[i] = 0f; _spark[i] = 0f; _migrationFlash[i] = 0f; }
+            }
+            else
+            {
+                if (_sweepMode == 2 || _sweepMode == 3 || _stoppedEmpty) return;
+                _sweep = SweepKind.None;
+                _stoppedEmpty = false;
+                _sweepMode = 2;
+                _transSweepPos = 1.22f;
+            }
+            SyncTimer();
+            Invalidate();
+        }
+
         private void SyncTimer()
         {
-            bool shouldRun = Visible && (_sweep != SweepKind.None || HasResidualHeat());
+            bool shouldRun = Visible && (_sweep != SweepKind.None || _sweepMode != 0 || HasResidualHeat());
             if (shouldRun && !_timer.Enabled)
             {
                 _lastTick = Environment.TickCount;
@@ -449,7 +488,7 @@ namespace StrataLauncher
             if (W == _layoutW && H == _layoutH) return;
             _layoutW = W; _layoutH = H;
 
-            const float padX = 2f, padY = 2f, gapX = 2f, gapY = 2f, bandGap = 3.5f;
+            const float padX = 2f, padY = 2f, gapX = 2.5f, gapY = 2.5f, bandGap = 8f;
             float totalBandGaps = 3f * bandGap;
             float tileW = Math.Max(2f, (W - padX * 2f - (Cols - 1) * gapX) / Cols);
             float tileH = Math.Max(2f, (H - padY * 2f - (Rows - 1) * gapY - totalBandGaps) / Rows);
@@ -459,9 +498,9 @@ namespace StrataLauncher
                 int row = slot / Cols;
                 int col = slot % Cols;
                 int band = row / 4;
-                float x = padX + col * (tileW + gapX);
-                float y = padY + row * (tileH + gapY) + band * bandGap;
-                _slotRect[slot] = new RectangleF(x, y, tileW, tileH);
+                float x = (float)Math.Round(padX + col * (tileW + gapX));
+                float y = (float)Math.Round(padY + row * (tileH + gapY) + band * bandGap);
+                _slotRect[slot] = new RectangleF(x, y, (float)Math.Max(2.0, Math.Round(tileW)), (float)Math.Max(2.0, Math.Round(tileH)));
             }
         }
 
@@ -494,25 +533,25 @@ namespace StrataLauncher
 
                 float[] activeRates = _hasHeatData ? _rate : _synthRate;
                 float sumRates = _hasHeatData ? _rateSum : _synthSum;
-                float tpsFactor = Math.Max(0.55f, Math.Min(1.75f, (float)(_sweepTps / 80.0)));
-                float targetSparksPerSec = (_sweep == SweepKind.Prefill ? 98f : 60f) * tpsFactor;
+                float tpsFactor = Math.Max(0.55f, Math.Min(1.45f, (float)(_sweepTps / 95.0)));
+                float targetSparksPerSec = (_sweep == SweepKind.Prefill ? 28f : 16f) * tpsFactor;
                 float k = sumRates > 0f ? Math.Min(1f, targetSparksPerSec / sumRates) : 0f;
 
                 for (int i = 0; i < CellCount; i++)
                 {
                     float rVal = activeRates[i];
                     float t = _hasHeatData
-                        ? Math.Max(0f, Math.Min(1f, (rVal - _rateBase) / _rateScale))
-                        : Math.Max(0f, Math.Min(0.65f, (rVal - 0.62f) * 0.85f));
+                        ? Math.Max(0f, Math.Min(0.82f, (rVal - _rateBase) / _rateScale))
+                        : Math.Max(0f, Math.Min(0.52f, (rVal - 0.78f) * 1.4f));
                     float h = _heat[i];
                     h += (t - h) * (t > h ? up : down);
                     _heat[i] = h;
 
-                    float sp = _spark[i] * fade;
+                    float sp = _spark[i] * (float)Math.Exp(-dt / 0.40);
                     if (rVal > 0f && _rng.NextDouble() < rVal * k * dt)
                     {
-                        sp = 0.85f + 0.15f * (float)_rng.NextDouble();
-                        _heat[i] = Math.Max(_heat[i], 0.62f);
+                        sp = 0.72f + 0.18f * (float)_rng.NextDouble();
+                        _heat[i] = Math.Max(_heat[i], 0.48f);
                     }
                     _spark[i] = sp;
                     _migrationFlash[i] *= flashDecay;
@@ -535,8 +574,39 @@ namespace StrataLauncher
                 }
             }
 
+            if (_sweepMode == 1) // Launch fill: all empty -> Mint wave L->R -> only VRAM % stays filled
+            {
+                _transSweepPos += 1.35f * dt;
+                if (_transSweepPos > 1.24f)
+                {
+                    _sweepMode = 0;
+                }
+                busy = true;
+            }
+            else if (_sweepMode == 2) // Stop pass 1: Ember flash sweep R->L
+            {
+                _transSweepPos -= 1.65f * dt;
+                if (_transSweepPos < -0.20f)
+                {
+                    _sweepMode = 3;
+                    _transSweepPos = -0.18f;
+                }
+                busy = true;
+            }
+            else if (_sweepMode == 3) // Stop pass 2: follow-up sweep L->R emptying every cell
+            {
+                _transSweepPos += 1.55f * dt;
+                if (_transSweepPos > 1.24f)
+                {
+                    _sweepMode = 0;
+                    _stoppedEmpty = true;
+                    for (int i = 0; i < CellCount; i++) { _heat[i] = 0f; _spark[i] = 0f; _migrationFlash[i] = 0f; }
+                }
+                busy = true;
+            }
+
             Invalidate();
-            if (!busy && _sweep == SweepKind.None) _timer.Stop();
+            if (!busy && _sweep == SweepKind.None && _sweepMode == 0) _timer.Stop();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -547,10 +617,23 @@ namespace StrataLauncher
             EnsureLayout();
             if (_layoutW < 40 || _layoutH < 40) return;
 
-            using (var ramFill = new SolidBrush(Basalt.CellRamFill))
-            using (var ramPen = new Pen(Color.FromArgb(0x25, 0x29, 0x29), 1f))
-            using (var vramHi = new SolidBrush(Color.FromArgb(62, Basalt.Mint)))
-            using (var ssdBrush = new SolidBrush(Color.FromArgb(145, Basalt.Thermal)))
+            // Subtle horizontal stratum rails separating the 4 silicon bands (4 rows per band)
+            using (var railPen = new Pen(Color.FromArgb(0x20, 0x25, 0x24), 1f))
+            {
+                for (int b = 1; b < 4; b++)
+                {
+                    float prevBot = _slotRect[(b * 4 - 1) * Cols].Bottom;
+                    float nextTop = _slotRect[(b * 4) * Cols].Top;
+                    float ry = (float)Math.Round((prevBot + nextTop) * 0.5f);
+                    g.DrawLine(railPen, 2f, ry, _layoutW - 3f, ry);
+                }
+            }
+
+            using (var ramFill = new SolidBrush(Color.FromArgb(0x11, 0x13, 0x13)))
+            using (var ramPen = new Pen(Color.FromArgb(0x1E, 0x22, 0x22), 1f))
+            using (var vramIdle = new SolidBrush(Color.FromArgb(0x17, 0x2A, 0x23)))
+            using (var vramHi = new SolidBrush(Color.FromArgb(34, Basalt.Mint)))
+            using (var ssdBrush = new SolidBrush(Color.FromArgb(135, Basalt.Thermal)))
             {
                 for (int slot = 0; slot < CellCount; slot++)
                 {
@@ -559,19 +642,96 @@ namespace StrataLauncher
                     byte t = _tier[idx];
                     float v = Math.Max(_heat[idx], _spark[idx] * 0.9f);
 
-                    if (v > 0.08f)
+                    if (_sweepMode != 0 || _stoppedEmpty)
                     {
-                        float pos = 0.28f + 0.64f * Math.Min(1f, _heat[idx] + _spark[idx] * 0.45f);
-                        // VRAM GPU hit -> Strata Mint; CPU·RAM host fetch -> Basalt Ember
+                        int sRow = slot / Cols;
+                        int sCol = slot % Cols;
+                        float coord = (sCol / (float)(Cols - 1)) * 0.80f + (sRow / (float)(Rows - 1)) * 0.20f;
+                        if (_stoppedEmpty)
+                        {
+                            g.FillRectangle(ramFill, r);
+                            g.DrawRectangle(ramPen, r.X, r.Y, r.Width - 1f, r.Height - 1f);
+                            continue;
+                        }
+                        if (_sweepMode == 1) // Launch fill wave (L->R)
+                        {
+                            float d = Math.Abs(coord - _transSweepPos);
+                            if (d <= 0.10f)
+                            {
+                                float str = 1f - d / 0.10f;
+                                using (var fb = new SolidBrush(Basalt.MintHeatAt(0.32f + 0.65f * str)))
+                                    g.FillRectangle(fb, r);
+                                continue;
+                            }
+                            if (coord > _transSweepPos) // ahead of wave: empty
+                            {
+                                g.FillRectangle(ramFill, r);
+                                g.DrawRectangle(ramPen, r.X, r.Y, r.Width - 1f, r.Height - 1f);
+                                continue;
+                            }
+                            // behind wave: fall through to draw ONLY filled VRAM % (RAM stays hollow)
+                            v = 0f;
+                        }
+                        else if (_sweepMode == 2) // Stop pass 1: Ember flash sweep (R->L)
+                        {
+                            float d = Math.Abs(coord - _transSweepPos);
+                            if (d <= 0.11f)
+                            {
+                                float str = 1f - d / 0.11f;
+                                Color c = t == 0 ? Basalt.HeatAt(0.36f + 0.60f * str) : Basalt.HeatAt(0.18f + 0.38f * str);
+                                using (var fb = new SolidBrush(c))
+                                    g.FillRectangle(fb, r);
+                                continue;
+                            }
+                            if (coord > _transSweepPos && t == 0) // already flashed behind R->L crest, dim ember waiting to drain
+                            {
+                                using (var fb = new SolidBrush(Basalt.HeatAt(0.28f)))
+                                    g.FillRectangle(fb, r);
+                                continue;
+                            }
+                            v = 0f;
+                        }
+                        else if (_sweepMode == 3) // Stop pass 2: Drain sweep (L->R), empties EVERY block
+                        {
+                            float d = Math.Abs(coord - _transSweepPos);
+                            if (d <= 0.09f)
+                            {
+                                float str = 1f - d / 0.09f;
+                                using (var fb = new SolidBrush(Basalt.HeatAt(0.22f + 0.58f * str)))
+                                    g.FillRectangle(fb, r);
+                                continue;
+                            }
+                            if (coord < _transSweepPos) // behind drain crest: completely empty
+                            {
+                                g.FillRectangle(ramFill, r);
+                                g.DrawRectangle(ramPen, r.X, r.Y, r.Width - 1f, r.Height - 1f);
+                                continue;
+                            }
+                            if (t == 0) // still waiting to be emptied
+                            {
+                                using (var fb = new SolidBrush(Basalt.HeatAt(0.28f)))
+                                    g.FillRectangle(fb, r);
+                                continue;
+                            }
+                            g.FillRectangle(ramFill, r);
+                            g.DrawRectangle(ramPen, r.X, r.Y, r.Width - 1f, r.Height - 1f);
+                            continue;
+                        }
+                    }
+
+                    if (v > 0.14f)
+                    {
+                        float pos = 0.22f + 0.62f * Math.Min(1f, _heat[idx] + _spark[idx] * 0.42f);
+                        // VRAM GPU hit -> calm Strata Mint; CPU·RAM host fetch -> restrained Basalt Ember
                         Color col = t == 0 ? Basalt.MintHeatAt(pos) : Basalt.HeatAt(pos);
                         using (var fb = new SolidBrush(col))
                             g.FillRectangle(fb, r);
+                        if (t == 0 && pos > 0.48f)
+                            g.FillRectangle(vramHi, r.X, r.Y, r.Width, 1f);
                     }
                     else if (t == 0)
                     {
-                        int alpha = (int)Math.Round(255f * _stoneAlpha[idx]);
-                        using (var vb = new SolidBrush(Color.FromArgb(alpha, Basalt.TierVram)))
-                            g.FillRectangle(vb, r);
+                        g.FillRectangle(vramIdle, r);
                         g.FillRectangle(vramHi, r.X, r.Y, r.Width, 1f);
                     }
                     else if (t == 3)
@@ -588,12 +748,12 @@ namespace StrataLauncher
                     float fl = _migrationFlash[idx];
                     if (fl > 0.06f)
                     {
-                        using (var mp = new Pen(Color.FromArgb((int)(fl * 240f), Basalt.Mint), 1.2f))
+                        using (var mp = new Pen(Color.FromArgb((int)(fl * 175f), Basalt.Mint), 1f))
                             g.DrawRectangle(mp, r.X - 0.5f, r.Y - 0.5f, r.Width + 0.5f, r.Height + 0.5f);
                     }
                     else if (fl < -0.06f)
                     {
-                        using (var ep = new Pen(Color.FromArgb((int)(-fl * 220f), Basalt.Accent), 1.1f))
+                        using (var ep = new Pen(Color.FromArgb((int)(-fl * 165f), Basalt.Accent), 1f))
                             g.DrawRectangle(ep, r.X - 0.5f, r.Y - 0.5f, r.Width + 0.5f, r.Height + 0.5f);
                     }
                 }

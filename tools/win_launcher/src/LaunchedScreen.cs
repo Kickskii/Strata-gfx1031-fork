@@ -9,291 +9,8 @@ using System.Windows.Forms;
 namespace StrataLauncher
 {
     // ═══════════════════════════════════════════════════════════════════════════════════════
-    // SHELVED THEME: "Blueprint" (the previous v6 Hardware Map LaunchedScreen)
-    // Kept intact so users can toggle back anytime from the Console header ("Blueprint").
-    // ═══════════════════════════════════════════════════════════════════════════════════════
-    internal sealed class LaunchedHero : Panel
-    {
-        private const int TopArea = 104;
-
-        private readonly Panel _graphHost;
-        private readonly List<double> _history = new List<double>();
-        private string _stateWord = "STANDBY";
-        private Color _hue = Theme.Muted;
-        private string _elapsed = "";
-        private string _tokText = "—";
-        private bool _hasTok;
-        private string _model = "No model selected";
-        private string _pid = "—";
-        private int _stage;
-
-        public Panel GraphHost { get { return _graphHost; } }
-
-        public LaunchedHero()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Bg;
-            Padding = new Padding(0, TopArea, 0, 0);
-            _graphHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-            Controls.Add(_graphHost);
-        }
-
-        public void SetSession(string model, string endpoint, string pid)
-        {
-            _model = string.IsNullOrEmpty(model) ? "No model selected" : model;
-            _pid = string.IsNullOrEmpty(pid) ? "—" : pid;
-            Invalidate();
-        }
-
-        public void SetState(string word, Color hue)
-        {
-            _stateWord = string.IsNullOrEmpty(word) ? "STANDBY" : word.ToUpperInvariant();
-            _hue = hue;
-            Invalidate();
-        }
-
-        public void SetStage(int stage)
-        {
-            if (_stage == stage) return;
-            _stage = stage;
-            Invalidate();
-        }
-
-        public void SetElapsed(int seconds)
-        {
-            string e = "";
-            if (seconds >= 0)
-            {
-                int m = seconds / 60, s = seconds % 60;
-                e = string.Format("{0:00}:{1:00}", m, s);
-            }
-            if (e == _elapsed) return;
-            _elapsed = e;
-            Invalidate();
-        }
-
-        public void SetReadout(double tokS, bool has)
-        {
-            _hasTok = has && tokS >= 0;
-            _tokText = _hasTok ? tokS.ToString("0.#", CultureInfo.InvariantCulture) : "—";
-            if (_hasTok)
-            {
-                _history.Add(tokS);
-                if (_history.Count > 36) _history.RemoveAt(0);
-            }
-            Invalidate();
-        }
-
-        public void SeedPreviewHistory(double peak)
-        {
-            _history.Clear();
-            double[] shape = { 0.46, 0.58, 0.63, 0.75, 0.70, 0.82, 0.87, 0.84, 0.92, 0.95, 0.91, 0.98, 0.96, 1.00, 0.97, 0.99 };
-            for (int i = 0; i < shape.Length; i++) _history.Add(peak * shape[i]);
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Theme.Bg);
-
-            int w = Width;
-            RectangleF hdr = new RectangleF(0.5f, 0.5f, w - 1f, TopArea - 10f);
-            using (GraphicsPath hp = Ink.RoundRect(hdr, 7f))
-            {
-                using (var bg = new SolidBrush(Theme.Surface)) g.FillPath(bg, hp);
-                using (var hi = new Pen(Color.FromArgb(14, 0xff, 0xff, 0xff), 1f))
-                    g.DrawLine(hi, hdr.X + 7f, hdr.Y + 1f, hdr.Right - 7f, hdr.Y + 1f);
-                using (var pen = new Pen(Theme.LineSoft, 1f)) g.DrawPath(pen, hp);
-            }
-
-            float r1y = 12f;
-            using (var hb = new SolidBrush(Ink.Alpha(_hue, 70))) g.FillEllipse(hb, 14f, r1y + 1f, 11f, 11f);
-            using (var db = new SolidBrush(_hue)) g.FillEllipse(db, 16.8f, r1y + 3.8f, 5.4f, 5.4f);
-            Ink.DrawTracked(g, _stateWord, Fonts.UISemi(9.5f), _hue, 31f, r1y + 0.5f, 1.2f);
-            if (_elapsed.Length > 0)
-            {
-                float sw = WizardPaint.TrackedWidth(g, _stateWord, Fonts.UISemi(9.5f), 1.2f);
-                TextRenderer.DrawText(g, _elapsed, Fonts.MonoFont(10f),
-                    new Rectangle((int)(31f + sw + 10f), (int)r1y - 1, 68, 16), Theme.Muted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            }
-
-            if (_pid != "—") DrawPidChip(g, w - 14f, r1y - 3f, _pid);
-
-            Font big = Fonts.ReadoutFont(38f);
-            Color rc = _hasTok ? HardwareArt.TraceAmber : Ink.Blend(Theme.Surface, HardwareArt.TraceAmber, 0.35f);
-            Size vSize = TextRenderer.MeasureText(_tokText, big, new Size(4000, 200), TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, _tokText, big, new Rectangle(14, 32, 175, 52), rc,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            int ux = 16 + Math.Min(160, vSize.Width) + 5;
-            TextRenderer.DrawText(g, "tok/s", Fonts.UISemi(11.5f), new Rectangle(ux, 52, 46, 18), Theme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-
-            int rightColW = Math.Min(250, Math.Max(150, (int)(w * 0.31f)));
-            int rightColX = w - 14 - rightColW;
-            int sparkX = ux + 52;
-            int sparkW = rightColX - sparkX - 18;
-            if (_history.Count >= 2 && sparkW >= 72)
-                DrawSparkline(g, new RectangleF(sparkX, 38f, Math.Min(220f, sparkW), 36f), HardwareArt.TraceAmber);
-
-            bool booting = _stage >= 1 && _stage <= 3;
-            if (booting)
-            {
-                string stepText = _stage == 1 ? "Reading model weights…" :
-                                  _stage == 2 ? "Loading RAM expert arena…" :
-                                                "Filling GPU VRAM cache…";
-                float frac = _stage == 1 ? 0.25f : (_stage == 2 ? 0.60f : 0.88f);
-                Ink.DrawTracked(g, "LOADING MODEL", Fonts.UISemi(8f), HardwareArt.TraceAmber, rightColX, 38f, 1.15f);
-                TextRenderer.DrawText(g, stepText, Fonts.UISemi(11.5f),
-                    new Rectangle(rightColX, 50, rightColW, 18), Theme.Text,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                HardwareArt.DrawMiniGauge(g, new RectangleF(rightColX, 71f, rightColW, 4f), frac, HardwareArt.TraceAmber);
-            }
-            else
-            {
-                Ink.DrawTracked(g, "ACTIVE MODEL", Fonts.UISemi(8f), Theme.Faint, rightColX, 40f, 1.15f);
-                TextRenderer.DrawText(g, _model, Fonts.UISemi(13f),
-                    new Rectangle(rightColX, 53, rightColW, 22), Theme.Text,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            }
-        }
-
-        private void DrawPidChip(Graphics g, float rightX, float y, string pid)
-        {
-            Font lf = Fonts.UISemi(8f);
-            Font vf = Fonts.MonoFont(9.5f);
-            Size ls = TextRenderer.MeasureText("PID", lf, new Size(100, 20), TextFormatFlags.NoPadding);
-            Size vs = TextRenderer.MeasureText(pid, vf, new Size(120, 20), TextFormatFlags.NoPadding);
-            float cw = ls.Width + vs.Width + 20f;
-            float ch = 19f;
-            RectangleF r = new RectangleF(rightX - cw, y, cw, ch);
-            using (GraphicsPath p = Ink.RoundRect(r, 4f))
-            {
-                using (var b = new SolidBrush(Color.FromArgb(0x0c, 0x0d, 0x10))) g.FillPath(b, p);
-                using (var pen = new Pen(Theme.LineSoft, 1f)) g.DrawPath(pen, p);
-            }
-            TextRenderer.DrawText(g, "PID", lf, new Rectangle((int)r.X + 7, (int)r.Y, ls.Width + 2, (int)ch), Theme.Faint,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, pid, vf, new Rectangle((int)r.X + 12 + ls.Width, (int)r.Y, vs.Width + 4, (int)ch), Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-
-        private void DrawSparkline(Graphics g, RectangleF r, Color color)
-        {
-            double min = _history[0], max = _history[0];
-            for (int i = 1; i < _history.Count; i++)
-            {
-                if (_history[i] < min) min = _history[i];
-                if (_history[i] > max) max = _history[i];
-            }
-            if (max - min < 1.0) min = Math.Max(0, max - 10.0);
-            int n = _history.Count;
-            var pts = new PointF[n];
-            for (int i = 0; i < n; i++)
-            {
-                float x = r.X + (r.Width * i) / (n - 1);
-                float t = (float)((_history[i] - min) / (max - min));
-                pts[i] = new PointF(x, r.Bottom - 3f - t * (r.Height - 7f));
-            }
-            using (var fillPath = new GraphicsPath())
-            {
-                fillPath.AddLines(pts);
-                fillPath.AddLine(pts[n - 1].X, r.Bottom, pts[0].X, r.Bottom);
-                fillPath.CloseFigure();
-                using (var fb = new LinearGradientBrush(r, Ink.Alpha(color, 52), Ink.Alpha(color, 0), LinearGradientMode.Vertical))
-                    g.FillPath(fb, fillPath);
-            }
-            using (var pen = new Pen(Ink.Alpha(color, 225), 1.8f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawLines(pen, pts);
-            PointF last = pts[n - 1];
-            using (var hb = new SolidBrush(Ink.Alpha(color, 85))) g.FillEllipse(hb, last.X - 4.8f, last.Y - 4.8f, 9.6f, 9.6f);
-            using (var db = new SolidBrush(Ink.Blend(color, Color.White, 0.6f))) g.FillEllipse(db, last.X - 2.2f, last.Y - 2.2f, 4.4f, 4.4f);
-        }
-    }
-
-    internal sealed class LaunchParamsCard : InkCard
-    {
-        public event Action OpenChatRequested;
-        public event Action StopServerRequested;
-        public event Action SetupRequested;
-        public event Action SwitchToConsoleRequested;
-
-        private List<string[]> _rows = new List<string[]>();
-        private readonly InkButton _btnChat, _btnStop, _btnSetup, _btnTheme;
-
-        public LaunchParamsCard() : base("LAUNCH PARAMS")
-        {
-            Padding = new Padding(14, 36, 14, 14);
-            _btnTheme = new InkButton { Text = "Console Theme", Kind = ButtonKind.Ghost, Font = Fonts.UISemi(11f) };
-            _btnTheme.Click += delegate { if (SwitchToConsoleRequested != null) SwitchToConsoleRequested(); };
-            AddHeader(_btnTheme, 106, 24);
-
-            _btnChat = new InkButton { Text = "Open Chat", Kind = ButtonKind.Primary, Glyph = InkButton.GlyphKind.External, Font = Fonts.UISemi(13f) };
-            _btnStop = new InkButton { Text = "Stop Server", Kind = ButtonKind.Danger, Glyph = InkButton.GlyphKind.Stop, Font = Fonts.UISemi(12.5f) };
-            _btnSetup = new InkButton { Text = "Back to Setup", Kind = ButtonKind.Secondary, Font = Fonts.UISemi(12f) };
-            _btnChat.Click += delegate { if (OpenChatRequested != null) OpenChatRequested(); };
-            _btnStop.Click += delegate { if (StopServerRequested != null) StopServerRequested(); };
-            _btnSetup.Click += delegate { if (SetupRequested != null) SetupRequested(); };
-            Controls.AddRange(new Control[] { _btnChat, _btnStop, _btnSetup });
-        }
-
-        public void SetRows(List<string[]> rows) { _rows = rows ?? new List<string[]>(); Invalidate(); }
-        public void SetRunning(bool running) { _btnStop.Enabled = running; }
-
-        private int ButtonsTop { get { return Height - 14 - 34 - 8 - 36 - 8 - 42; } }
-
-        protected override void OnLayout(LayoutEventArgs levent)
-        {
-            base.OnLayout(levent);
-            if (_btnChat == null) return;
-            int bx = 14, bw = Math.Max(40, Width - 28);
-            int y = Height - 14;
-            const int gap = 8;
-            y -= 34; _btnSetup.SetBounds(bx, y, bw, 34);
-            y -= gap + 36; _btnStop.SetBounds(bx, y, bw, 36);
-            y -= gap + 42; _btnChat.SetBounds(bx, y, bw, 42);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Graphics g = e.Graphics;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            int x = 16, y = HeaderHeight + 2, rowH = 42, limit = ButtonsTop - 10;
-            for (int i = 0; i < _rows.Count; i++)
-            {
-                string[] row = _rows[i];
-                if (row == null || row.Length < 2) continue;
-                if (y + rowH > limit) break;
-                Ink.DrawTracked(g, row[0] ?? "", Fonts.UISemi(9.5f), Theme.Faint, x, y + 2f, 1.15f);
-                string val = row[1] ?? "";
-                bool warn = row.Length > 2 && row[2] == "warn";
-                bool ok = !warn && (val.IndexOf("active", StringComparison.OrdinalIgnoreCase) >= 0 || val.IndexOf("Tuned", StringComparison.OrdinalIgnoreCase) >= 0);
-                int tx = x;
-                if (ok)
-                {
-                    using (var dot = new SolidBrush(Theme.Ok)) g.FillEllipse(dot, x, y + 22f, 6f, 6f);
-                    tx += 11;
-                }
-                TextRenderer.DrawText(g, val, Fonts.UISemi(12.5f),
-                    new Rectangle(tx, y + 15, Math.Max(40, Width - tx - 16), 20), warn ? Theme.Warn : Theme.Text,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                if (i < _rows.Count - 1)
-                {
-                    using (var pen = new Pen(Theme.LineSoft, 1f)) g.DrawLine(pen, x, y + rowH - 6, Width - 16, y + rowH - 6);
-                }
-                y += rowH;
-            }
-        }
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════════════════
-    // PRIMARY THEME: "Console" (Basalt / Caldera inspired)
-    // Open dark #090B0D canvas, DECODE / PREFILL hero charts, 576-cell honeycomb ExpertHexMap,
+    // LaunchedScreen (Basalt / Caldera inspired)
+    // Open dark #0C0C0C canvas, DECODE / PREFILL hero charts, 576-cell ExpertHexMap,
     // bottom tabbed pane (Requests | Hardware | Logs | Params), thin ticker footer bar.
     // ═══════════════════════════════════════════════════════════════════════════════════════
     internal sealed class ConsoleRequestsPane : Panel
@@ -365,7 +82,7 @@ namespace StrataLauncher
             DrawLastAndBest(g, midX, colMid, h);
 
             // Column 4: TOTALS
-            DrawTotals(g, rightX, colRight, h);
+            DrawTotals(g, rightX, colRight - 4, h);
         }
 
         private void DrawQueueAndTable(Graphics g, int x, int w, int h)
@@ -543,14 +260,15 @@ namespace StrataLauncher
         {
             Font vf = Fonts.MonoFont(11.5f);
             Font kf = Fonts.UI(11.5f, FontStyle.Regular);
-            int valW = Math.Min(w / 2 + 24, TextRenderer.MeasureText(val, vf, new Size(w, 20), TextFormatFlags.SingleLine).Width + 6);
-            int keyW = Math.Max(40, w - valW - 6);
+            int measuredValW = TextRenderer.MeasureText(val, vf, new Size(w, 20), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + 8;
+            int valDrawW = Math.Max(36, Math.Min(w - 56, measuredValW));
+            int keyW = Math.Max(40, w - valDrawW - 8);
             TextRenderer.DrawText(g, key, kf,
                 new Rectangle(x, y, keyW, 18), Basalt.Fg3,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, val, vf,
-                new Rectangle(x + keyW, y, Math.Max(36, w - keyW - 4), 18), mint ? Basalt.Mint : Basalt.Fg,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                new Rectangle(x + w - 4 - valDrawW, y, valDrawW, 18), mint ? Basalt.Mint : Basalt.Fg,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoClipping);
             return y + 21;
         }
 
@@ -674,10 +392,7 @@ namespace StrataLauncher
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════
-    // Unified LaunchedScreen:
-    //   Default theme: "Console" (Basalt / Caldera layout with ExpertHexMap)
-    //   Shelved theme: "Blueprint" (previous v6 Hardware Map dashboard)
-    // Users can switch seamlessly at runtime; the single MachineGraph instance is shared.
+    // LaunchedScreen (Basalt / Caldera inspired with ExpertHexMap)
     // ═══════════════════════════════════════════════════════════════════════════════════════
     internal sealed class LaunchedScreen : Panel
     {
@@ -686,14 +401,14 @@ namespace StrataLauncher
         public event Action CopyLogRequested;
         public event Action ClearLogRequested;
         public event Action SetupRequested;
-        public event Action<bool> ThemeChanged; // true = Blueprint, false = Console
+        public event Action BenchRequested;
+        public event Action ShareRequested;
 
         // Shared controls
-        private readonly MachineGraph _graph;
         private readonly LogPanel _logView;
         private readonly Panel _logWrap;
 
-        // ── Console theme controls ──
+        // ── Console layout controls ──
         private readonly Panel _consoleRoot;
         private readonly Panel _heroBand;
         private readonly ConsoleAreaChart _decChart;
@@ -704,7 +419,7 @@ namespace StrataLauncher
         private readonly ConsoleBtn _btnMapShift;
         private readonly Panel _tabStrip;
         private readonly ConsoleTabBar _tabs;
-        private readonly ConsoleBtn _btnThemeToBlueprint, _btnCSetup, _btnCStop, _btnCChat;
+        private readonly ConsoleBtn _btnCBench, _btnCShare, _btnCSetup, _btnCStop, _btnCChat;
         private readonly Panel _paneHost;
         private readonly ConsoleRequestsPane _paneReq;
         private readonly ConsoleHardwarePane _paneHw;
@@ -714,20 +429,8 @@ namespace StrataLauncher
         private readonly ConsoleParamsPane _paneParams;
         private readonly ConsoleTickerBar _ticker;
 
-        // ── Shelved Blueprint theme controls ──
-        private readonly Panel _blueprintRoot;
-        private readonly LaunchedHero _bpHero;
-        private readonly LaunchParamsCard _bpParams;
-        private readonly InkCard _bpLogCard;
-        private readonly InkButton _bpBtnCopyLog, _bpBtnClearLog;
-
         // State
-        private bool _blueprintMode;
         private string _model = "No model selected";
-        private string _stateWord = "STANDBY";
-        private Color _stateHue = Basalt.Fg3;
-        private int _elapsedS = -1;
-        private string _pid = "—";
         private string _endpoint = "";
         private int _stage;
         private bool _running;
@@ -741,8 +444,6 @@ namespace StrataLauncher
         private ConsoleTelemetrySnapshot _snap = new ConsoleTelemetrySnapshot();
         private List<string[]> _paramRows = new List<string[]>();
 
-        public MachineGraph Graph { get { return _graph; } }
-        public bool IsBlueprintTheme { get { return _blueprintMode; } }
         public int ActiveConsoleTab { get { return _tabs.SelectedIndex; } }
 
         public LaunchedScreen()
@@ -751,12 +452,11 @@ namespace StrataLauncher
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Basalt.Bg;
 
-            _graph = new MachineGraph { Dock = DockStyle.Fill, ShowcaseMode = true };
             _logWrap = new Panel { Dock = DockStyle.Fill, BackColor = Basalt.LineSoft, Padding = new Padding(1) };
             _logView = new LogPanel { Dock = DockStyle.Fill };
             _logWrap.Controls.Add(_logView);
 
-            // ── Build Console theme (default) ──
+            // ── Build Launched console layout ──
             _consoleRoot = new Panel { Dock = DockStyle.Fill, BackColor = Basalt.Bg };
 
             _heroBand = new Panel { BackColor = Basalt.Bg };
@@ -788,15 +488,17 @@ namespace StrataLauncher
             _tabStrip.Paint += PaintTabStrip;
             _tabs = new ConsoleTabBar("Requests", "Hardware", "Logs", "Params");
             _tabs.TabChanged += delegate(int idx) { ApplyConsoleTab(idx); };
-            _btnThemeToBlueprint = new ConsoleBtn { Text = "Blueprint" };
+            _btnCBench = new ConsoleBtn { Text = "Bench" };
+            _btnCShare = new ConsoleBtn { Text = "Share", MintAccent = true, ShareIcon = true };
             _btnCSetup = new ConsoleBtn { Text = "Setup" };
             _btnCStop = new ConsoleBtn { Text = "Stop", Danger = true };
             _btnCChat = new ConsoleBtn { Text = "↗ Open Chat", AccentOutline = true };
-            _btnThemeToBlueprint.Click += delegate { SetTheme(true); };
+            _btnCBench.Click += delegate { if (BenchRequested != null) BenchRequested(); };
+            _btnCShare.Click += delegate { if (ShareRequested != null) ShareRequested(); };
             _btnCSetup.Click += delegate { if (SetupRequested != null) SetupRequested(); };
             _btnCStop.Click += delegate { if (StopServerRequested != null) StopServerRequested(); };
             _btnCChat.Click += delegate { if (OpenChatRequested != null) OpenChatRequested(); };
-            _tabStrip.Controls.AddRange(new Control[] { _tabs, _btnThemeToBlueprint, _btnCSetup, _btnCStop, _btnCChat });
+            _tabStrip.Controls.AddRange(new Control[] { _tabs, _btnCBench, _btnCShare, _btnCSetup, _btnCStop, _btnCChat });
 
             _paneHost = new Panel { BackColor = Basalt.Bg };
             _paneReq = new ConsoleRequestsPane { Dock = DockStyle.Fill };
@@ -814,6 +516,8 @@ namespace StrataLauncher
                 _btnLogCopy.Location = new Point(_logsToolbar.Width - 130, 2);
             };
             _paneLogs.Controls.Add(_logsToolbar);
+            _paneLogs.Controls.Add(_logWrap);
+            _logWrap.BringToFront();
             _paneParams = new ConsoleParamsPane { Dock = DockStyle.Fill, Visible = false };
             _paneHost.Controls.AddRange(new Control[] { _paneReq, _paneHw, _paneLogs, _paneParams });
 
@@ -821,29 +525,7 @@ namespace StrataLauncher
             _ticker.TickerClicked += delegate { SelectConsoleTab(2); };
 
             _consoleRoot.Controls.AddRange(new Control[] { _heroBand, _tabStrip, _paneHost, _ticker });
-
-            // ── Build Shelved Blueprint theme ──
-            _blueprintRoot = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Visible = false };
-            _bpHero = new LaunchedHero();
-            _bpParams = new LaunchParamsCard();
-            _bpParams.OpenChatRequested += delegate { if (OpenChatRequested != null) OpenChatRequested(); };
-            _bpParams.StopServerRequested += delegate { if (StopServerRequested != null) StopServerRequested(); };
-            _bpParams.SetupRequested += delegate { if (SetupRequested != null) SetupRequested(); };
-            _bpParams.SwitchToConsoleRequested += delegate { SetTheme(false); };
-
-            _bpLogCard = new InkCard("LOG") { Padding = new Padding(14, 36, 14, 12) };
-            _bpBtnCopyLog = new InkButton { Text = "Copy", Kind = ButtonKind.Ghost, Font = Fonts.UISemi(11.5f) };
-            _bpBtnClearLog = new InkButton { Text = "Clear", Kind = ButtonKind.Ghost, Font = Fonts.UISemi(11.5f) };
-            _bpBtnCopyLog.Click += delegate { if (CopyLogRequested != null) CopyLogRequested(); };
-            _bpBtnClearLog.Click += delegate { if (ClearLogRequested != null) ClearLogRequested(); };
-            _bpLogCard.AddHeader(_bpBtnClearLog, 56, 26);
-            _bpLogCard.AddHeader(_bpBtnCopyLog, 56, 26);
-            _blueprintRoot.Controls.AddRange(new Control[] { _bpHero, _bpParams, _bpLogCard });
-
             Controls.Add(_consoleRoot);
-            Controls.Add(_blueprintRoot);
-
-            MountSharedControls();
             ApplyConsoleTab(0);
         }
 
@@ -852,38 +534,6 @@ namespace StrataLauncher
             typeof(Control).InvokeMember("DoubleBuffered",
                 System.Reflection.BindingFlags.SetProperty | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
                 null, c, new object[] { true });
-        }
-
-        private void MountSharedControls()
-        {
-            if (_blueprintMode)
-            {
-                if (_graph.Parent != _bpHero.GraphHost) _bpHero.GraphHost.Controls.Add(_graph);
-                if (_logWrap.Parent != _bpLogCard) _bpLogCard.Controls.Add(_logWrap);
-            }
-            else
-            {
-                // Console Hardware tab uses Basalt's ConsoleHardwarePane; keep _graph parked on Blueprint view.
-                if (_graph.Parent != _bpHero.GraphHost) _bpHero.GraphHost.Controls.Add(_graph);
-                if (_logWrap.Parent != _paneLogs)
-                {
-                    _paneLogs.Controls.Add(_logWrap);
-                    _logWrap.BringToFront();
-                }
-            }
-        }
-
-        public void SetTheme(bool blueprint)
-        {
-            if (_blueprintMode == blueprint) return;
-            _blueprintMode = blueprint;
-            _consoleRoot.Visible = !blueprint;
-            _blueprintRoot.Visible = blueprint;
-            BackColor = blueprint ? Theme.Bg : Basalt.Bg;
-            MountSharedControls();
-            PerformLayout();
-            Invalidate(true);
-            if (ThemeChanged != null) ThemeChanged(blueprint);
         }
 
         public void SelectConsoleTab(int index)
@@ -937,42 +587,29 @@ namespace StrataLauncher
         {
             _model = string.IsNullOrEmpty(model) ? "No model selected" : model;
             _endpoint = endpoint ?? "";
-            _pid = string.IsNullOrEmpty(pid) ? "—" : pid;
-            _bpHero.SetSession(_model, _endpoint, _pid);
             _paneReq.SetData(_snap, _model);
             _heroBand.Invalidate();
         }
 
         public void SetState(string word, Color hue)
         {
-            _stateWord = string.IsNullOrEmpty(word) ? "STANDBY" : word.ToUpperInvariant();
-            _stateHue = hue;
-            _bpHero.SetState(word, hue);
             _heroBand.Invalidate();
         }
 
         public void SetStage(int stage)
         {
             _stage = stage;
-            _bpHero.SetStage(stage);
-            _graph.LoadStage = stage;
-            _graph.SyncAnimTimer();
-            _graph.Invalidate();
             _heroBand.Invalidate();
         }
 
         public void SetLiveTelemetry(int stage, float ramFrac, string ramText, float vramFrac, string vramText)
         {
             _stage = stage;
-            _bpHero.SetStage(stage);
-            _graph.SetLiveTelemetry(stage, ramFrac, ramText, vramFrac, vramText);
             _heroBand.Invalidate();
         }
 
         public void SetElapsed(int seconds)
         {
-            _elapsedS = seconds;
-            _bpHero.SetElapsed(seconds);
             if (_snap != null && seconds >= 0) _snap.UptimeS = seconds;
         }
 
@@ -985,14 +622,12 @@ namespace StrataLauncher
                 _decHist.Add(tokS);
                 if (_decHist.Count > 60) _decHist.RemoveAt(0);
             }
-            _bpHero.SetReadout(tokS, has);
             SyncChartsAndHex();
             _heroBand.Invalidate();
         }
 
         public void SeedPreviewHistory(double peak)
         {
-            _bpHero.SeedPreviewHistory(peak);
             _decHist.Clear();
             double[] shape = { 0.46, 0.58, 0.63, 0.75, 0.70, 0.82, 0.87, 0.84, 0.92, 0.95, 0.91, 0.98, 0.96, 1.00, 0.97, 0.99 };
             for (int i = 0; i < 40; i++) _decHist.Add(double.NaN);
@@ -1053,18 +688,23 @@ namespace StrataLauncher
         public void SetParams(List<string[]> rows)
         {
             _paramRows = rows ?? new List<string[]>();
-            _bpParams.SetRows(_paramRows);
             _paneParams.SetRows(_paramRows);
+        }
+
+        public bool IsStopSweepActive { get { return _hexMap != null && _hexMap.IsStopSweepActive; } }
+
+        public void TriggerStopSweep()
+        {
+            if (_hexMap != null) _hexMap.TriggerTransitionSweep(false);
         }
 
         public void SetRunning(bool running)
         {
+            bool changed = (_running != running);
             _running = running;
-            _bpParams.SetRunning(running);
             _btnCStop.Enabled = running;
-            _graph.Active = running;
-            _graph.SyncAnimTimer();
-            _graph.Invalidate();
+            if (changed && _hexMap != null)
+                _hexMap.TriggerTransitionSweep(running);
             _heroBand.Invalidate();
         }
 
@@ -1239,22 +879,11 @@ namespace StrataLauncher
         protected override void OnLayout(LayoutEventArgs levent)
         {
             base.OnLayout(levent);
-            if (_consoleRoot == null || _blueprintRoot == null) return;
+            if (_consoleRoot == null) return;
             int cw = ClientSize.Width, ch = ClientSize.Height;
             if (cw < 400 || ch < 320) return;
 
-            if (_blueprintMode)
-            {
-                const int padL = 14, padT = 10, padR = 14, padB = 10, gap = 12, rightW = 312, heroH = 434;
-                int bw = cw - padL - padR, bh = ch - padT - padB;
-                int leftW = Math.Max(200, bw - rightW - gap);
-                _bpHero.SetBounds(padL, padT, leftW, heroH);
-                _bpLogCard.SetBounds(padL, padT + heroH + gap, leftW, Math.Max(120, bh - heroH - gap));
-                _bpParams.SetBounds(padL + bw - rightW, padT, rightW, bh);
-                return;
-            }
-
-            // Console theme layout (3 rounded Strata cards, tab strip, bottom panel, footer ticker)
+            // Console layout (3 rounded Strata cards, tab strip, bottom panel, footer ticker)
             const int padX = 20, tabH = 42, footH = 30;
             int heroH2 = Math.Max(285, Math.Min(375, (int)(ch * 0.45f)));
             _heroBand.SetBounds(0, 0, cw, heroH2);
@@ -1278,9 +907,10 @@ namespace StrataLauncher
 
             int bx = cw - padX;
             bx -= 104; _btnCChat.SetBounds(bx, 6, 104, 28);
-            bx -= 74; _btnCStop.SetBounds(bx, 6, 66, 28);
-            bx -= 74; _btnCSetup.SetBounds(bx, 6, 66, 28);
-            bx -= 92; _btnThemeToBlueprint.SetBounds(bx, 6, 84, 28);
+            bx -= 70; _btnCStop.SetBounds(bx, 6, 62, 28);
+            bx -= 70; _btnCSetup.SetBounds(bx, 6, 62, 28);
+            bx -= 92; _btnCShare.SetBounds(bx, 6, 84, 28);
+            bx -= 70; _btnCBench.SetBounds(bx, 6, 62, 28);
 
             int innerW = cw - padX * 2;
             int paneTop = heroH2 + tabH + 12;

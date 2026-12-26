@@ -354,7 +354,7 @@ namespace StrataLauncher
                 {
                     "Pick your downloaded stock .gguf file",
                     "Choose output directory on NVMe SSD",
-                    "Strata splits & auto-loads the pack for Setup"
+                    "NoTensorStrata splits & auto-loads the pack for Setup"
                 };
                 for (int i = 0; i < 3; i++)
                 {
@@ -465,7 +465,7 @@ namespace StrataLauncher
                 new Rectangle(left.X + pad, left.Y + 46, left.Width - pad * 2, 26), pHue,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             string pDesc = active
-                ? string.Format("Strata can allocate the {0} GiB host expert arena using 2 MiB large pages automatically on launch.", _state.ArenaPinGib)
+                ? string.Format("NoTensorStrata can allocate the {0} GiB host expert arena using 2 MiB large pages automatically on launch.", _state.ArenaPinGib)
                 : (pending
                     ? "Sign out of Windows (or reboot), sign back in, and click Verify to confirm 2 MiB pages."
                     : "Grant SeLockMemoryPrivilege once via UAC to back the RAM expert arena with 2 MiB pages.");

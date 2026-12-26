@@ -24,7 +24,6 @@ namespace StrataLauncher
         public string ComputeTitle = "GPU";
         public string ComputeSub = "EXPDEC · MMQ";
         public bool Active;
-        public bool ShowcaseMode;
         public string ReadoutValue = "";
         public string ReadoutUnit = "tok/s";
         public DeviceClass Class = DeviceClass.Auto;
@@ -129,7 +128,7 @@ namespace StrataLauncher
             RectangleF stage = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             HardwareArt.DrawBlueprintStage(g, stage, laptop, live, _pulse);
 
-            float topPad = ShowcaseMode ? 32f : 42f;
+            float topPad = 42f;
             float botPad = 30f;
             RectangleF boardArea = new RectangleF(16f, topPad, Width - 32f, Height - topPad - botPad);
 

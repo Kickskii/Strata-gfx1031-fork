@@ -4,6 +4,8 @@ Never used Strata before? This guide explains **what every button, folder, and f
 
 > [!WARNING]
 > **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream release builds and ignore this fork's multi-arch RDNA2 binaries, `EXPDEC`, and `--kv nvfp4`. Always launch directly from [`bin/`](../bin/) via [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe) (or [`bin\launch_fork.bat`](../bin/launch_fork.bat) for CLI).
+>
+> *Developers modifying or rebuilding the launcher UI: see the [Windows Launcher Maintainer Guide](../tools/win_launcher/README.md).*
 
 ---
 
