@@ -13974,7 +13974,12 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
     // whenever >= 15% of experts spill to RAM/SSD (so each spilled expert streams once per super-chunk
     // instead of once per chunk, across CUDA and HIP, Q4S and GGUF, with zero env vars).
     auto spill_lm_auto = [&]() -> bool {
-        if (lm_hip || lm_env_explicit() || stage_count() != 1 || !impl_ || !impl_->g || !impl_->src || !impl_->cache || !impl_->host_res)
+#if !defined(_WIN32)
+        if (lm_hip) return false;
+#else
+        (void) lm_hip;
+#endif
+        if (lm_env_explicit() || stage_count() != 1 || !impl_ || !impl_->g || !impl_->src || !impl_->cache || !impl_->host_res)
             return false;
         if (n < 2 * impl_->T) return false;
 #if defined(_WIN32)
