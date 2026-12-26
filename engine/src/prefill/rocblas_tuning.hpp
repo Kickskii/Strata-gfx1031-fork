@@ -1,10 +1,12 @@
 // src/prefill/rocblas_tuning.hpp - the rocBLAS solution table of the prompt path's FP16-out GEMMs (HIP, gfx103x).
 //
-// rocBLAS picks a kernel per GEMM shape from its own table, and on gfx1030 that pick is up to 6x slower than the best
-// kernel the library holds for the same shape (N=10240 K=2560 below T=1152: tools/hip/tune_rocblas.cpp).  A table
-// made by that tool names, per shape and token bucket, the solution index to run instead; Gemm::f16_inplace reads it
-// through STRATA_ROCBLAS_TUNING.  Indices are valid for one architecture and one rocBLAS build (its full version
-// string), and the table carries both; any other pair is refused and the default kernels run.
+// Supports:
+//   STRATA_ROCBLAS_TUNING_V2 <arch> <version> os=<linux|windows|darwin> lib=<sha256_16> [mp=<N>]
+//   STRATA_ROCBLAS_TUNING_V1 <arch> <version> [mp=<N>]   (Linux/Darwin compat; rejected on Windows unless opted in)
+//
+// Same rocBLAS version strings can shift Tensile solution indices non-uniformly across OSes/builds (observed on
+// 5.10.0.cd3e9b12c61-dirty between Linux and Windows: -1962, -2185, -1755, ...).  V2 keys on (os, arch, version,
+// loaded-library sha256[:16]) and records mp=<N> so minor CU count changes warn rather than silently misfire.
 #pragma once
 
 #include <climits>
@@ -30,9 +32,21 @@ struct Row {
 
 class Table {
 public:
-    /// `expected_version`: rocblas_get_version_string() of the library the engine runs with.
     bool load(const std::string& path, const std::string& expected_arch, const std::string& expected_version,
               std::string& err) {
+        return load(path, expected_arch, expected_version, "", "", true, err);
+    }
+
+    bool load(const std::string& path, const std::string& expected_arch, const std::string& expected_version,
+              const std::string& expected_os, const std::string& expected_lib_hash, bool allow_v1_windows,
+              std::string& err) {
+        arch_.clear();
+        version_.clear();
+        os_.clear();
+        lib_hash_.clear();
+        header_version_ = 0;
+        mp_ = 0;
+        rows_.clear();
         std::ifstream input(path);
         if (!input) {
             err = "cannot open rocBLAS tuning file";
@@ -48,9 +62,48 @@ public:
             if (first == std::string::npos) continue;
             std::istringstream row(line.substr(first));
             if (!saw_header) {
-                std::string magic, arch, version, extra;
-                if (!(row >> magic >> arch >> version) || (row >> extra) || magic != "STRATA_ROCBLAS_TUNING_V1") {
+                std::string magic, arch, version;
+                if (!(row >> magic >> arch >> version) ||
+                    (magic != "STRATA_ROCBLAS_TUNING_V1" && magic != "STRATA_ROCBLAS_TUNING_V2")) {
                     err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
+                    return false;
+                }
+                const int hdr_ver = (magic == "STRATA_ROCBLAS_TUNING_V2") ? 2 : 1;
+                std::string extra, parsed_os, parsed_lib;
+                int parsed_mp = 0;
+                while (row >> extra) {
+                    if (extra.rfind("mp=", 0) == 0 && parsed_mp == 0) {
+                        const char* val = extra.c_str() + 3;
+                        char* end = nullptr;
+                        const long n = *val != '\0' ? std::strtol(val, &end, 10) : 0;
+                        if (!end || *end != '\0' || n <= 0 || n > INT_MAX) {
+                            err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
+                            return false;
+                        }
+                        parsed_mp = (int) n;
+                    } else if (hdr_ver == 2 && extra.rfind("os=", 0) == 0 && parsed_os.empty()) {
+                        parsed_os = extra.substr(3);
+                        if (parsed_os.empty()) {
+                            err = "invalid rocBLAS tuning os= tag at line " + std::to_string(line_number);
+                            return false;
+                        }
+                    } else if (hdr_ver == 2 && extra.rfind("lib=", 0) == 0 && parsed_lib.empty()) {
+                        parsed_lib = extra.substr(4);
+                        if (parsed_lib.empty()) {
+                            err = "invalid rocBLAS tuning lib= tag at line " + std::to_string(line_number);
+                            return false;
+                        }
+                    } else {
+                        err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
+                        return false;
+                    }
+                }
+                if (hdr_ver == 2 && (parsed_os.empty() || parsed_lib.empty())) {
+                    err = "rocBLAS tuning V2 header requires os= and lib= tags at line " + std::to_string(line_number);
+                    return false;
+                }
+                if (hdr_ver == 1 && expected_os == "windows" && !allow_v1_windows) {
+                    err = "rocBLAS V1 tuning table lacks os=/lib= fingerprint (Windows solution indices shift vs Linux even at the same version); recalibrate to V2 or set STRATA_ALLOW_V1_TUNING_WINDOWS=1";
                     return false;
                 }
                 if (arch != expected_arch) {
@@ -61,8 +114,21 @@ public:
                     err = "rocBLAS version mismatch: file=" + version + " runtime=" + expected_version;
                     return false;
                 }
+                if (hdr_ver == 2 && !expected_os.empty() && parsed_os != expected_os) {
+                    err = "rocBLAS tuning OS mismatch: file=" + parsed_os + " runtime=" + expected_os;
+                    return false;
+                }
+                if (hdr_ver == 2 && !expected_lib_hash.empty() && expected_lib_hash != "unknown" &&
+                    parsed_lib != "unknown" && parsed_lib != expected_lib_hash) {
+                    err = "rocBLAS tuning library hash mismatch: file=" + parsed_lib + " runtime=" + expected_lib_hash;
+                    return false;
+                }
                 arch_ = std::move(arch);
                 version_ = std::move(version);
+                os_ = std::move(parsed_os);
+                lib_hash_ = std::move(parsed_lib);
+                header_version_ = hdr_ver;
+                mp_ = parsed_mp;
                 saw_header = true;
                 continue;
             }
@@ -99,9 +165,6 @@ public:
         return true;
     }
 
-    /// The row of this shape whose token bucket is nearest to t (the smaller bucket on a tie); null when the shape
-    /// has no row at all (never measured).  A `default` row says the default kernel measured best there, so a tuned
-    /// neighbour's solution reaches no further than halfway to it.
     const Row* closest(int n, int k, int ldy, int t) const {
         const Row* best = nullptr;
         int64_t best_distance = std::numeric_limits<int64_t>::max();
@@ -119,11 +182,47 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     const std::string& arch() const { return arch_; }
     const std::string& version() const { return version_; }
+    const std::string& os() const { return os_; }
+    const std::string& lib_hash() const { return lib_hash_; }
+    int header_version() const { return header_version_; }
+    int mp() const { return mp_; }
 
 private:
     std::string arch_;
     std::string version_;
+    std::string os_;
+    std::string lib_hash_;
+    int header_version_ = 0;
+    int mp_ = 0;
     std::vector<Row> rows_;
 };
+
+/// The version string as it goes into a file name (trailing dots dropped: "5.6.0.8d1ae90e.").
+inline std::string version_tag(std::string version) {
+    while (!version.empty() && version.back() == '.') version.pop_back();
+    return version;
+}
+
+/// The per-device cache directory: STRATA_TUNING_CACHE (empty or "0": none), else $XDG_CACHE_HOME/strata, else
+/// %LOCALAPPDATA%/Strata/cache (Windows, which sets no HOME), else $HOME/.cache/strata.  Empty when there is none.
+inline std::string cache_dir() {
+    if (const char* v = std::getenv("STRATA_TUNING_CACHE")) {
+        if (!*v || (v[0] == '0' && !v[1])) return {};
+        return v;
+    }
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return std::string(x) + "/strata";
+    if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) return std::string(l) + "/Strata/cache";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.cache/strata";
+    return {};
+}
+
+/// The file of one card width and library build in the cache directory, `<arch>-mp<N>-rocblas-<version>[-<what>].txt`
+/// (empty without a cache directory).
+inline std::string cache_path(const std::string& arch, int mp, const std::string& version, const std::string& what) {
+    const std::string dir = cache_dir();
+    if (dir.empty()) return {};
+    return dir + "/" + arch + "-mp" + std::to_string(mp) + "-rocblas-" + version_tag(version) +
+           (what.empty() ? "" : "-" + what) + ".txt";
+}
 
 }  // namespace strata::prefill::rocblas_tuning

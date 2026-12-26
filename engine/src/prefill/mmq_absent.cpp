@@ -17,6 +17,7 @@ namespace {
 }  // namespace
 
 bool built() { return false; }
+bool direct_blobs(int, bool) { return false; }
 bool supported(int) { return false; }
 bool fits(int, int64_t) { return false; }
 Nvfp4Mode nvfp4_mode() { return Nvfp4Mode::FP16; }
