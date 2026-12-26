@@ -1,10 +1,10 @@
 # cmake/strata_ggml.cmake - where ggml comes from in a TEST build: the tree vendored in third_party/strata-ggml, or -DSTRATA_ORACLE_GGML_DIR=<llama.cpp / fork checkout>.
-# A release engine builds no ggml by default. The fork's opt-in HIP MMQ kernels need a patched llama.cpp checkout.
+# A release engine builds no ggml at all (see CMakeLists.txt); the oracle option exists for the parity tests and is refused without STRATA_BUILD_TESTS.
 #
 # Every block below is a macro: it runs in the scope of the caller (CMakeLists.txt calls it where the block used to be), so variables, targets and
 # their order are those of the single-file CMakeLists.txt it was cut from (cleanup 5.4; the build graph is identical).
 
-# Resolve the vendored tree, an explicit test oracle, or the fork's patched HIP MMQ checkout (repo_root: the engine source directory).
+# which ggml tree a test build compiles as its oracle: the vendored third_party/strata-ggml, or the -DSTRATA_ORACLE_GGML_DIR checkout (repo_root: the checkout)
 macro(strata_ggml_resolve repo_root)
 if(DEFINED CACHE{GGML_CCACHE})
   option(GGML_CCACHE "ggml: use ccache if available" ON)
@@ -13,13 +13,8 @@ set(STRATA_ORACLE_GGML_DIR "" CACHE PATH "test oracle only: a llama.cpp (or fork
 if(STRATA_ORACLE_GGML_DIR AND NOT STRATA_BUILD_TESTS AND NOT STRATA_SYCL_PARITY)
   message(FATAL_ERROR "STRATA_ORACLE_GGML_DIR is a test oracle: it needs -DSTRATA_BUILD_TESTS=ON (or STRATA_SYCL_PARITY on SYCL); a release build links no ggml")
 endif()
-if(STRATA_ENABLE_HIP AND STRATA_PREFILL_MMQ)
-  set(STRATA_GGML_DIR "" CACHE PATH "llama.cpp checkout for the fork's opt-in HIP MMQ prompt kernels")
-endif()
 if(STRATA_ORACLE_GGML_DIR)
   set(_strata_ggml_root "${STRATA_ORACLE_GGML_DIR}")
-elseif(STRATA_ENABLE_HIP AND STRATA_PREFILL_MMQ AND STRATA_GGML_DIR)
-  set(_strata_ggml_root "${STRATA_GGML_DIR}")
 else()
   get_filename_component(_strata_ggml_root "${repo_root}/third_party/strata-ggml" ABSOLUTE)   # (normalised: sycl/ and metal/ pass <repo>/sycl/..)
 endif()

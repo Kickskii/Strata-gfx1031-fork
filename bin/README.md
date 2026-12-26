@@ -1,4 +1,9 @@
-# `bin/` — Windows x64 HIP Runtime & GUI Launcher (`gfx1030` / `gfx1031` / `gfx1032`)
+# `bin/` — Windows x64 HIP Runtime & GUI Launcher (`0.1.96` `gfx1031` + `v2-0.1.75.2` extras)
+
+> [!IMPORTANT]
+> **Current Engine (`0.1.96` / `v0.2.44`, `gfx1031`):** `strata.exe.zip` (`25.85 MB` zipped, `88.8 MB` raw, `-DSTRATA_PREFILL_MMQ=ON`) and `strata-device.exe` are rebuilt from `gfx1031-port-0196` (`892e928ca`). See [`docs/GFX1031_WINDOWS_PORT.md`](../docs/GFX1031_WINDOWS_PORT.md) and [`docs/GFX1031_CHANGES_VS_V2.md`](../docs/GFX1031_CHANGES_VS_V2.md) for verified `S23` benchmarks (`1274.17` PP / `94.52` dec). `StrataLauncher.exe`, `strata-vision*.exe`, `bin/rocm/`, and `bin/tests/` are carried over from [`v2-0.1.75.2`](https://github.com/Kickskii/Strata-gfx1031-fork/tree/v2-0.1.75.2) (`273191b5b`) while the launcher redesign is in progress.
+
+> **Recommended flags for `0.1.96`:** `--vram-reserve-mib 1024`, `--kv nvfp4` (do **not** use `--kv int8`).
 
 Self-contained Windows x64 HIP runtime compiled from `Kickskii/Strata-gfx1031-fork` (`STRATA_GEOMETRY=q4_lite`, `STRATA_PREFILL_MMQ=ON`, `STRATA_HIP_ARCHITECTURES=gfx1030;gfx1031;gfx1032`, AMD TheRock ROCm `10.2.0a20260930`, hipBLASLt `1.5.0`).
 

@@ -1,6 +1,6 @@
 // src/core/weights.cpp - the dense-weight loader.  See the header for the engine-vs-pack distinction.
 #include "strata/core/weights.hpp"
-#include "strata/core/hc_req8.hpp"
+#include "strata/artifact/pack_file.hpp"
 #include <vector>
 #include <cmath>
 
@@ -81,13 +81,8 @@ const char* file_name(int id) {
 /// UTF-16 path for CreateFile-free portability: the loader uses `std::fopen`, which on Windows takes an ANSI
 /// path.  The pack lives beside the executable in practice, but a pack under a user directory with a
 /// non-ASCII name would silently fail to open, so the caller gets the errno rather than a null pointer.
-bool read_at(std::FILE* f, uint64_t off, void* dst, size_t n, std::string& err, const char* what) {
-#if defined(_WIN32)
-    if (_fseeki64(f, (long long) off, SEEK_SET) != 0) { err = std::string(what) + ": seek failed"; return false; }
-#else
-    if (fseeko(f, (off_t) off, SEEK_SET) != 0) { err = std::string(what) + ": seek failed"; return false; }
-#endif
-    if (std::fread(dst, 1, n, f) != n) { err = std::string(what) + ": short read"; return false; }
+bool read_at(strata::PackFile& f, uint64_t off, void* dst, size_t n, std::string& err, const char* what) {
+    if (!f.read_at(off, dst, n)) { err = std::string(what) + ": short read"; return false; }
     return true;
 }
 
@@ -220,22 +215,21 @@ bool WeightTable::read_bf16_host(const std::string& name, std::vector<uint16_t>&
     const uint64_t elems = (uint64_t) r.elements;
     const bool raw16 = r.src_bytes == elems * 2;
     if (!raw16 && r.src_bytes != elems * 4) { err = name + ": unexpected source size"; return false; }
-    std::FILE* f = std::fopen((pack_dir_ + "/" + fn).c_str(), "rb");
-    if (!f) { err = "cannot open " + pack_dir_ + "/" + fn; return false; }
+    const auto f = strata::PackFile::open(pack_dir_ + "/" + fn, err);
+    if (!f) return false;
     out.resize((size_t) elems);
     bool ok = true;
     if (raw16) {
-        ok = read_at(f, r.src_off, out.data(), (size_t) (elems * 2), err, name.c_str());
+        ok = read_at(*f, r.src_off, out.data(), (size_t) (elems * 2), err, name.c_str());
     } else {
         std::vector<uint32_t> tmp((size_t) std::min<uint64_t>(elems, 1u << 22));
         for (uint64_t done = 0; ok && done < elems;) {
             const uint64_t n = std::min<uint64_t>(tmp.size(), elems - done);
-            ok = read_at(f, r.src_off + done * 4, tmp.data(), (size_t) (n * 4), err, name.c_str());
+            ok = read_at(*f, r.src_off + done * 4, tmp.data(), (size_t) (n * 4), err, name.c_str());
             for (uint64_t i = 0; ok && i < n; ++i) out[(size_t) (done + i)] = (uint16_t) (tmp[(size_t) i] >> 16);
             done += n;
         }
     }
-    std::fclose(f);
     return ok;
 }
 
@@ -351,7 +345,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
     }
 
     uint8_t* dst_base = (uint8_t*) arena_base;
-    std::FILE* cur = nullptr;
+    std::unique_ptr<strata::PackFile> cur;
     int cur_file = -1;
     table_.clear();
     report_ = LoadReport{};
@@ -395,17 +389,16 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             return false;
         }
         if (r.file != cur_file) {
-            if (cur) std::fclose(cur);
             const char* fn = file_name(r.file);
             const std::string p = pack_dir + "/" + (fn ? fn : "?");
-            cur = std::fopen(p.c_str(), "rb");
-            if (!cur) { err = "cannot open " + p; cudaFreeHost(stage_in); cudaFreeHost(stage_out); return false; }
+            cur = strata::PackFile::open(p, err);
+            if (!cur) { cudaFreeHost(stage_in); cudaFreeHost(stage_out); return false; }
             cur_file = r.file;
 #if !defined(_WIN32)
             // ask for this file's remaining rows up front so their reads overlap
-            for (size_t j = row_i; j < rows.size(); ++j)
+            for (size_t j = row_i; cur->plain() && j < rows.size(); ++j)
                 if (rows[j].file == r.file && !skipped[j])
-                    strata::platform::advise_willneed(fileno(cur), rows[j].src_off, rows[j].src_bytes);
+                    strata::platform::advise_willneed(fileno(cur->plain()), rows[j].src_off, rows[j].src_bytes);
 #endif
         }
 
@@ -488,7 +481,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
                     if (n == 1) { err = r.name + ": an fp16 plane ending on a half element"; cudaFreeHost(stage_in); cudaFreeHost(stage_out); return false; }
                     n -= 1;
                 }
-                if (!read_at(cur, r.src_off + s.src_off + done, stage_in, (size_t) n, err, r.name.c_str())) {
+                if (!read_at(*cur, r.src_off + s.src_off + done, stage_in, (size_t) n, err, r.name.c_str())) {
                     cudaFreeHost(stage_in); cudaFreeHost(stage_out);
                     return false;
                 }
@@ -590,7 +583,6 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             report_.bytes_saved += r.src_bytes - r.dst_bytes;
         }
     }
-    if (cur) std::fclose(cur);
     cudaFreeHost(stage_in);
     cudaFreeHost(stage_out);
 
@@ -641,31 +633,32 @@ bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::
     for (WeightRef* w : todo) {
         const char* fn = file_name(w->file_id);
         const std::string path = pack_dir + "/" + (fn ? fn : "?");
-        std::FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) { err = "STRATA_HC_REQ8: cannot open " + path; return false; }
+        const auto f = strata::PackFile::open(path, err);
+        if (!f) { err = "STRATA_HC_REQ8: " + err; return false; }
         src.resize((size_t) w->elements);
         const bool raw16 = w->src_bytes == (uint64_t) w->elements * 2;
-#if defined(_WIN32)
-        bool ok = _fseeki64(f, (long long) w->src_off, SEEK_SET) == 0;
-#else
-        bool ok = fseeko(f, (off_t) w->src_off, SEEK_SET) == 0;   // 64-bit: a pack's dense file can pass 2 GiB
-#endif
-        if (ok && raw16) {
+        bool ok = true;
+        if (raw16) {
             std::vector<uint16_t> h(src.size());
-            ok = std::fread(h.data(), 2, h.size(), f) == h.size();
+            ok = f->read_at(w->src_off, h.data(), h.size() * 2);
             for (size_t i = 0; ok && i < h.size(); ++i) {
                 const uint32_t b = (uint32_t) h[i] << 16;   // bf16 -> f32 is exact
                 std::memcpy(&src[i], &b, 4);
             }
-        } else if (ok) {
-            ok = std::fread(src.data(), 4, src.size(), f) == src.size();
+        } else {
+            ok = f->read_at(w->src_off, src.data(), src.size() * 4);
         }
-        std::fclose(f);
         if (!ok) { err = "STRATA_HC_REQ8: cannot read the source bytes"; return false; }
         const size_t nb = src.size() / 32;
         q.resize(src.size());
         sc.resize(nb);
-        hc_req8_quantize(src.data(), src.size(), q.data(), sc.data());   // Q8_0's rule: d = amax / 127, q = round-to-nearest-even(x / d)
+        for (size_t b = 0; b < nb; ++b) {   // Q8_0's rule: d = amax / 127, q = round-to-nearest-even(x / d)
+            float amax = 0.f;
+            for (int j = 0; j < 32; ++j) amax = std::max(amax, std::fabs(src[b * 32 + j]));
+            const float d = amax / 127.f, id = d > 0.f ? 1.f / d : 0.f;
+            sc[b] = d;
+            for (int j = 0; j < 32; ++j) q[b * 32 + j] = (int8_t) std::nearbyint(src[b * 32 + j] * id);
+        }
         uint8_t* codes = dev + at;
         at += al(q.size());
         float* scales = (float*) (dev + at);
@@ -679,84 +672,6 @@ bool WeightTable::load_hc_q8(const std::string& pack_dir, uint64_t& bytes, std::
         w->q8_scale = scales;
         w->resident = true;
         w->bytes = q.size() + sc.size() * 4;
-    }
-    bytes = total;
-    return true;
-}
-
-bool WeightTable::make_hc_i8_copies(int64_t lb, int64_t le, uint64_t& bytes, int& n, std::string& err, bool s16) {
-    bytes = 0;
-    n = 0;
-    std::vector<WeightRef*> todo;
-    for (auto& [name, w] : table_) {
-        if (name.rfind("blk.", 0) != 0) continue;
-        const bool hc = name.ends_with(".hc_attn_down.weight") || name.ends_with(".hc_attn_up.weight") ||
-                        name.ends_with(".hc_ffn_down.weight") || name.ends_with(".hc_ffn_up.weight");
-        const int64_t l = std::atoll(name.c_str() + 4);
-        if (!hc || l < lb || l >= le || w.dec_i8 != nullptr) continue;
-        if (!w.resident || w.data == nullptr || w.q8_scale != nullptr || w.kind != WeightKind::Bf16InF32 || w.ne0 % 32 != 0 ||
-            w.elements != w.ne0 * w.ne1 || w.bytes != (uint64_t) w.elements * 2) {
-            err = "STRATA_HC_REQ8 (layer split): " + name + " is not a resident BF16 matrix of whole 32-value blocks on this card";
-            return false;
-        }
-        todo.push_back(&w);
-    }
-    if (todo.empty()) return true;
-    auto al = [](uint64_t b) { return (b + 255) & ~(uint64_t) 255; };
-    uint64_t total = 0;   // the codes, and one fp32 scale per 32 values or (s16) one fp16 per 16: the same bytes
-    for (const WeightRef* w : todo) total += al((uint64_t) w->elements) + al((uint64_t) w->elements / 32 * 4);
-    uint8_t* dev = nullptr;
-    if (cudaMalloc((void**) &dev, total) != cudaSuccess) {
-        (void) cudaGetLastError();
-        size_t free_b = 0, total_b = 0;
-        (void) cudaMemGetInfo(&free_b, &total_b);
-        err = "STRATA_HC_REQ8 (layer split): cudaMalloc(" + std::to_string(total >> 20) + " MiB) for the int8 copies failed (" +
-              std::to_string(free_b >> 20) + " MiB free)";
-        return false;
-    }
-    std::vector<uint16_t> h;
-    std::vector<float> src;
-    std::vector<int8_t> q;
-    std::vector<float> sc;
-    std::vector<uint16_t> sh;
-    uint64_t at = 0;
-    for (WeightRef* w : todo) {
-        const size_t ne = (size_t) w->elements;
-        h.resize(ne);
-        if (cudaMemcpy(h.data(), w->data, ne * 2, cudaMemcpyDeviceToHost) != cudaSuccess) {
-            err = "STRATA_HC_REQ8 (layer split): reading the BF16 rows back failed";
-            return false;
-        }
-        src.resize(ne);
-        for (size_t i = 0; i < ne; ++i) {
-            const uint32_t b = (uint32_t) h[i] << 16;   // bf16 -> f32 is exact: the values load_hc_q8 reads from the pack
-            std::memcpy(&src[i], &b, 4);
-        }
-        q.resize(ne);
-        const void* shost = nullptr;
-        if (s16) {
-            sh.resize(ne / 16);
-            hc_req8_quantize16(src.data(), ne, q.data(), sh.data());
-            shost = sh.data();
-        } else {
-            sc.resize(ne / 32);
-            hc_req8_quantize(src.data(), ne, q.data(), sc.data());
-            shost = sc.data();
-        }
-        const size_t sbytes = ne / 32 * 4;   // (= ne / 16 * 2)
-        uint8_t* codes = dev + at;
-        at += al(ne);
-        float* scales = (float*) (dev + at);
-        at += al(sbytes);
-        if (cudaMemcpy(codes, q.data(), ne, cudaMemcpyHostToDevice) != cudaSuccess ||
-            cudaMemcpy(scales, shost, sbytes, cudaMemcpyHostToDevice) != cudaSuccess) {
-            err = "STRATA_HC_REQ8 (layer split): upload failed";
-            return false;
-        }
-        w->dec_i8 = codes;
-        w->dec_i8_scale = scales;
-        w->dec_i8_s16 = s16;
-        ++n;
     }
     bytes = total;
     return true;

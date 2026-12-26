@@ -26,16 +26,17 @@ void dequant_f16(int ggml_type, const void* blocks, int64_t row0, int64_t rows, 
 bool dequant_f16_ld(int ggml_type, const void* blocks, int64_t row0, int64_t rows, int64_t cols, int64_t ld,
                     uint16_t* out, void* stream);
 
-/// STRATA_DQ8=1 (opt-in, the same bits): Q4_0, Q5_0, Q4_K, Q5_K, Q6_K and IQ4_XS with four threads per 32-value group
-/// and one 16-byte store per thread, as Q8_0 already runs.  `mode` 0 / 1 forces it off / on (the parity test),
-/// -1 gives it back to the variable.
-void dequant_set_piece8(int mode);
-
 /// The same into FP32 (tests and small tensors).
 void dequant_f32(int ggml_type, const void* blocks, int64_t row0, int64_t rows, int64_t cols, float* out, void* stream);
 
 /// The wide kernels (a thread per 8 values, bitwise the same output; Q4_K, Q5_K, Q6_K, IQ4_XS): 0 off, 1 on, -1 the
 /// default (STRATA_DEQUANT_WIDE, else on for compute capability 6.1).  For dequant_wide_parity.
 void dequant_set_wide(int mode);
+
+/// The STRATA_DQ_FAST kernels (Q6_K and IQ4_XS to FP16 / BF16, 16-byte aligned rows; bitwise the same output):
+/// 0 off, 1 on, -1 the default (STRATA_DQ_FAST=1, else off).  They are checked before the wide kernels.
+void dequant_set_fast(int mode);
+/// How many times the STRATA_DQ_FAST kernels have been launched: the parity test's proof of which path ran.
+uint64_t dequant_fast_launches() noexcept;
 
 }  // namespace strata::kernels

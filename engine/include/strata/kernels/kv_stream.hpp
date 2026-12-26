@@ -21,6 +21,7 @@
 #pragma once
 
 #include "strata/kernels/qsa.hpp"
+#include "strata/kernels/window_limits.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
 
 #include <cstdint>
@@ -43,8 +44,10 @@ struct KvHostPools {
     bool present() const { return k_pool != nullptr || k_q != nullptr || k_q4 != nullptr || k_nvfp4 != nullptr; }
 };
 
-/// The KV storage format, for the functions below that move whole blocks (`fmt`): fp16, int8 (+ scales), q4_0,
-/// K8V4 (`--kv k8v4`), and nvfp4-g16 (`kKvNvfp4 = 4`).
+/// The KV storage format, for the functions below that move whole blocks (`fmt`): fp16, int8 (+ scales), q4_0, and
+/// K8V4 (`--kv k8v4`: K as int8 codes + scales, V as rotated q4_0 - three runs, `k_q`, `k_scale`, `v_q4`).
+/// (A bool `int8` argument still reads as kKvF16 / kKvInt8.)  kKvHybrid is 3, the number conversation snapshots
+/// already give K8V4.
 enum KvFormat : int { kKvF16 = 0, kKvInt8 = 1, kKvQ4 = 2, kKvHybrid = 3, kKvNvfp4 = 4 };
 
 /// K8V4's halves as the single-format append kernels see them, so a hybrid layer's host copy (and the prompt path's
@@ -89,27 +92,25 @@ void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const Kv
                        const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap, const QsaShapes& s,
                        void* stream);
 
-/// Opt-in (the prompt path's STRATA_KV_PF_RESIDENT=1): make every block of [b0, b1) resident - the same claim, clock
-/// sweep and copy from the host copy as `kv_stream_resolve`, for a run of blocks instead of a selection's.  A block
-/// already resident only takes the call's epoch (it cannot be a victim of this call).  `b1 - b0 <= n_slots`.
-/// A missing block at or past `copy_end` gets its slot WITHOUT the copy: the caller says it holds no cell yet and
-/// appends to it next (the append writes the host copy and the slot), so its unwritten cells are as undefined in the
-/// slot as in RAM, and nothing reads them.  Capturable.  Hits are not counted as lookups; a miss that is read from
-/// RAM counts as one lookup and one miss.
+/// Make every block in [b0, b1) resident in VRAM; missing blocks at or past `copy_end` receive a slot without
+/// being copied from host RAM (for prefill chunks about to write those cells).
 void kv_stream_resolve_range(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
                              int64_t b0, int64_t b1, int64_t copy_end, const QsaShapes& s, void* stream);
 
-/// Multi-slot grouped KV resolve: resolves up to kKvResolveMaxGroups distinct streamed slots in
-/// one resolve launch (`grid = ng`) and one copy launch (`grid = (copy_x, ng)`). Every group in `g` MUST name a
-/// distinct KvStreamMap (cross-slot disjointness) and satisfy `ntok[i] * max_pages_per_q <= map[i].n_slots`.
-inline constexpr int kKvResolveMaxGroups = 8;
+/// Multi-slot grouped KV resolve: resolves up to kKvResolveMaxBatchGroups distinct streamed slots in
+/// chunks of at most kKvResolveMaxGroups per kernel launch (`grid = chunk_ng` / `grid = (copy_x, chunk_ng)`),
+/// keeping per-kernel argument structs strictly <= 2048 B while scaling smoothly across C8/C16/C32/C64 batches.
+/// Every group in `g` MUST name a distinct KvStreamMap (cross-slot disjointness) and satisfy
+/// `ntok[i] * max_pages_per_q <= map[i].n_slots`.
+inline constexpr int kKvResolveMaxGroups = kWindowMaxT < 16 ? kWindowMaxT : 16;
+inline constexpr int kKvResolveMaxBatchGroups = kWindowMaxT <= 64 ? kWindowMaxT : 64;
 struct KvResolveGroups {
-    KvStreamMap  map[kKvResolveMaxGroups] = {};
-    QsaAttnPools slots[kKvResolveMaxGroups] = {};
-    KvHostPools  host[kKvResolveMaxGroups] = {};
-    int fmt[kKvResolveMaxGroups] = {};
-    int first[kKvResolveMaxGroups] = {};
-    int ntok[kKvResolveMaxGroups] = {};
+    KvStreamMap  map[kKvResolveMaxBatchGroups] = {};
+    QsaAttnPools slots[kKvResolveMaxBatchGroups] = {};
+    KvHostPools  host[kKvResolveMaxBatchGroups] = {};
+    int fmt[kKvResolveMaxBatchGroups] = {};
+    int first[kKvResolveMaxBatchGroups] = {};
+    int ntok[kKvResolveMaxBatchGroups] = {};
     int ng = 0;
 };
 

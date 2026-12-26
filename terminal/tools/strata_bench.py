@@ -140,15 +140,10 @@ def try_json(base, path, key="", timeout=20):
         return None
 
 
-TEMPERATURE = 0   # --temperature: every request of the suite (0: greedy, the default)
-SAMPLING = {}     # --top-p / --top-k: sent with every request when given
-
-
 def chat(base: str, key: str, messages: list, max_tokens: int, think: bool = False, tools=None, timeout: float = 3600) -> dict:
     """One streamed chat request -> {first, total, text, usage, timings, err}.  `first` is the seconds to the first
     non-empty content or reasoning piece (keep-alives and empty deltas ignored)."""
-    body = {"model": "strata", "stream": True, "max_tokens": max_tokens, "temperature": TEMPERATURE, "messages": messages}
-    body.update(SAMPLING)
+    body = {"model": "strata", "stream": True, "max_tokens": max_tokens, "temperature": 0, "messages": messages}
     if tools:
         body["tools"] = tools
     if not think:
@@ -192,7 +187,7 @@ def chat(base: str, key: str, messages: list, max_tokens: int, think: bool = Fal
         err = repr(e)[:300]
     total = time.perf_counter() - t0
     return {"first": first, "total": total, "text": "".join(text), "usage": usage, "timings": timings, "err": err,
-            "pieces": pieces, "first_content_piece": next((v for v in text if v), "")}
+            "pieces": pieces}
 
 
 def digest(r: dict) -> dict:
@@ -213,7 +208,6 @@ def digest(r: dict) -> dict:
     if pp is None:
         pp, psrc = None, None
     return {"ok": r.get("err") is None and r.get("first") is not None,
-            "first_content_piece": r.get("first_content_piece", ""),
             "err": r.get("err"), "ttft_s": None if r.get("first") is None else round(r["first"], 3),
             "total_s": round(r["total"], 3), "prompt_tokens": prompt_tokens, "reused_tokens": cached,
             "read_tokens": read, "generated_tokens": gen, "prompt_tps": pp, "prompt_tps_source": psrc,
@@ -554,11 +548,13 @@ def gpu_info_local() -> dict:
         info["cuda"] = m.group(1)
     if not gpus:
         rocm = run_cmd(["rocm-smi", "--showproductname"])
-        names = re.findall(r"Card [Ss]eries:\s*(.+)", rocm) or re.findall(r"Card [Mm]odel:\s*(.+)", rocm)
-        info["gpus"] = [{"name": n.strip(), "vram_mib": None, "driver": None} for n in names]
+        raw_names = re.findall(r"Card [Ss]eries:\s*(.+)", rocm) or re.findall(r"Card [Mm]odel:\s*(.+)", rocm)
+        # #10688: rocm-smi on Linux RDNA2 (e.g. RX 6900 XT) frequently reports "N/A"; filter placeholders so fallbacks run.
+        names = [n.strip() for n in raw_names if n.strip() and n.strip().upper() not in ("N/A", "UNKNOWN", "NONE")]
+        info["gpus"] = [{"name": n, "vram_mib": None, "driver": None} for n in names]
         v = run_cmd(["rocm-smi", "--showdriverversion"])
         m2 = re.search(r"Driver version:\s*(\S+)", v)
-        if m2:
+        if m2 and m2.group(1).upper() not in ("N/A", "UNKNOWN"):
             info["rocm_driver"] = m2.group(1)
     if not info["gpus"] and os.name != "nt":
         # ROCm 7 and newer ship `amd-smi` and no `rocm-smi`, so a Radeon wrote the server's vendor stub ("AMD
@@ -578,7 +574,7 @@ def gpu_info_local() -> dict:
         cards = []
         for e in amd_json(["--asic"]):
             name = ((e.get("asic") or {}).get("market_name") or "").strip()
-            if not name:
+            if not name or name.upper() in ("N/A", "UNKNOWN", "NONE"):
                 continue
             d = drv.get(e.get("gpu"), "")
             d = d if d.upper() not in ("", "N/A") else None
@@ -593,6 +589,17 @@ def gpu_info_local() -> dict:
                     pass
             cards.append({"name": name, "vram_mib": vram, "driver": d})
         info["gpus"] = cards
+    if not info["gpus"] and os.name != "nt":
+        # #10688: fallback to KFD topology + amdgpu.ids PCI lookup when rocm-smi/amd-smi return N/A (e.g. RDNA2).
+        try:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from strata_control import tune_machine
+            amd = tune_machine._linux_amd_gpus()
+            info["gpus"] = [{"name": g["name"], "vram_mib": g.get("vram_mib"), "driver": info.get("rocm_driver")}
+                            for g in amd if g.get("name") and str(g["name"]).upper() not in ("N/A", "UNKNOWN")]
+        except Exception:   # noqa: BLE001 - a report without the card's name is still a report
+            pass
     if not info["gpus"] and os.name == "nt":
         # #1587: Windows with only an AMD card has neither nvidia-smi nor rocm-smi; the display class in the registry
         # names the card, its VRAM and its driver (the run was labelled "CPU only" before)
@@ -794,9 +801,24 @@ def find_configs(folder: Path = ROOT) -> list[Path]:
     return sorted(out, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+def _is_strata_health(h, *, require_loaded: bool = False) -> bool:
+    if not isinstance(h, dict):
+        return False
+    if h.get("service") == "strata":
+        return bool(h.get("loaded")) if require_loaded else True
+    # Standalone strata-nemochonk HTTP /health reports status/arch/model instead of service (PR #10401)
+    model = h.get("model")
+    return (
+        "service" not in h
+        and h.get("status") == "ok"
+        and h.get("arch") == "nemochonk"
+        and isinstance(model, str)
+        and bool(model.strip())
+    )
+
+
 def is_strata(base: str, key: str) -> bool:
-    h = try_json(base, "/health", key, 5)
-    return bool(h and h.get("service") == "strata")
+    return _is_strata_health(try_json(base, "/health", key, 5), require_loaded=False)
 
 
 def without_profile_save(cfg: dict) -> tuple[dict, bool]:
@@ -841,7 +863,7 @@ def wait_ready(base: str, key: str, proc, timeout: float, log=print) -> bool:
         if proc is not None and proc.poll() is not None:
             return False
         h = try_json(base, "/health", key, 5)
-        if h and h.get("service") == "strata" and h.get("loaded"):
+        if _is_strata_health(h, require_loaded=True):
             return True
         if time.time() - last > 30:
             log(f"  still loading ({int(time.time() - t0)} s) ...")
@@ -962,7 +984,7 @@ def render_readme(res: dict) -> str:
          f"- Model and quantization: {model}",
          f"- Context: {mc.get('context') or 'not read'} tokens; parallel slots: {mc.get('parallel_slots') or 1}",
          f"- Settings: the install's own configuration, unchanged{' (' + mc['config']['backend'] + ' backend)' if mc.get('config', {}).get('backend') else ''}; thinking "
-         f"{'on' if p['think'] else 'off'} for the suite; temperature {p.get('temperature', 0)}", ""]
+         f"{'on' if p['think'] else 'off'} for the suite; temperature 0", ""]
     if mc.get("launch"):
         L += ["```text", mc["launch"], "```", ""]
     env = (mc.get("config") or {}).get("env")
@@ -1083,7 +1105,6 @@ def server_base(host, port) -> str:
 
 
 def main(argv=None) -> int:
-    global TEMPERATURE, CHAT_MAX_TOKENS
     ap = argparse.ArgumentParser(description="Measure this Strata install and write a shareable report (see the top of this file).")
     ap.add_argument("--config", help="the model config to run (default: the newest strata-*.json of this folder)")
     ap.add_argument("--url", help="use the server already running at this address (http://127.0.0.1:8080) instead of starting one")
@@ -1093,10 +1114,6 @@ def main(argv=None) -> int:
     ap.add_argument("--runs", type=int, default=3, help="runs per test (default 3)")
     ap.add_argument("--clients", type=int, default=0, metavar="N", help="also send N requests at once")
     ap.add_argument("--long", action="store_true", help="also a prompt of about 32,768 tokens")
-    ap.add_argument("--temperature", type=float, default=0, help="the sampling temperature of every request (default 0: greedy; draft sampling switches only act above 0)")
-    ap.add_argument("--top-p", type=float, help="top_p of every request (default: not sent)")
-    ap.add_argument("--top-k", type=int, help="top_k of every request (default: not sent)")
-    ap.add_argument("--chat-tokens", type=int, default=CHAT_MAX_TOKENS, help="new tokens per chat question (default 100, which is too few to time decode steadily; 400 or more gives a steadier number)")
     ap.add_argument("--think", action="store_true", help="leave thinking on (the default suite turns it off)")
     ap.add_argument("--out", help="where to write the results folder (default: bench/results)")
     ap.add_argument("--compare", metavar="DIR", help="a results folder (or its results.json) to put beside this run")
@@ -1104,10 +1121,6 @@ def main(argv=None) -> int:
     ap.add_argument("--ready-timeout", type=float, default=1800, help="seconds to wait for the model to load")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
-    TEMPERATURE = a.temperature if a.temperature else 0
-    CHAT_MAX_TOKENS = a.chat_tokens
-    if a.top_p is not None: SAMPLING["top_p"] = a.top_p
-    if a.top_k is not None: SAMPLING["top_k"] = a.top_k
     say = (lambda *x, **k: None) if a.quiet else (lambda *x, **k: print(*x, **k, flush=True))
 
     if a.compare_only:
@@ -1133,13 +1146,6 @@ def main(argv=None) -> int:
                   "or give --url of a running server.", file=sys.stderr)
             return 2
         cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-        if cfg.get("env_file"):                      # the shared variables file, as serve/server.py merges it
-            shared = {}
-            for f in ([cfg["env_file"]] if isinstance(cfg["env_file"], str) else list(cfg["env_file"])):
-                fp = Path(f) if Path(f).is_absolute() else cfg_path.parent / f
-                shared.update(json.loads(fp.read_text(encoding="utf-8-sig")))
-            shared.update(cfg.get("env") or {})
-            cfg["env"] = shared
     key = usable_key(a.api_key) or usable_key((cfg or {}).get("api_key"))
     if a.url:
         base = a.url.rstrip("/")
@@ -1178,7 +1184,7 @@ def main(argv=None) -> int:
         if not machine.get("gpu"):
             machine["gpu"] = pre.get("gpu")
         res = {"schema": SCHEMA, "tool": "tools/strata_bench.py", "date": datetime.date.today().isoformat(),
-               "params": {"runs": suite.runs, "think": a.think, "temperature": TEMPERATURE, "sampling": dict(SAMPLING), "chat_tokens": CHAT_MAX_TOKENS, "clients": a.clients, "long": a.long, "started_server": started,
+               "params": {"runs": suite.runs, "think": a.think, "clients": a.clients, "long": a.long, "started_server": started,
                           "command": "python tools/strata_bench.py" + "".join(
                               f" {x}" for x in (f"--clients {a.clients}" if a.clients else "", "--long" if a.long else "",
                                                 "--think" if a.think else "", f"--runs {a.runs}" if a.runs != 3 else "") if x)},

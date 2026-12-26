@@ -1,3 +1,6 @@
+> [!NOTE]
+> This document covers the **Fork V2 (`0.1.75.2`)** baseline, preserved on branch `v2-0.1.75.2` (`273191b5b`). For the current **`0.1.96` (`v0.2.44`)** port on `main`, see [`GFX1031_WINDOWS_PORT.md`](GFX1031_WINDOWS_PORT.md) and [`GFX1031_CHANGES_VS_V2.md`](GFX1031_CHANGES_VS_V2.md).
+
 # Strata on Windows RDNA2 (`gfx1031` Hybrid Fork)
 
 This guide documents every change, kernel port, build fix, runtime toggle, and measured speedup in **`Kickskii/Strata-gfx1031-fork`** (`0.1.75.2` fork base + `GSQ-RCO` bring-up + [`fgroo/NoTensorStrata`](https://github.com/fgroo/NoTensorStrata) `EXPDEC 2048x512` & `--kv nvfp4` ports + Windows HIP prebuilt runtime) for single-GPU RDNA2 laptops/desktops (`gfx1031` / `gfx1030` / `gfx1032`) on Windows 11 with 256K (`262144`) system-RAM KV streaming.

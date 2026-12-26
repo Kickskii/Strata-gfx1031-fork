@@ -90,7 +90,7 @@ inline HipExpertLayout hip_make_expert_layout(int gu_type, int d_type, int64_t n
 
 __device__ __forceinline__ int hip_dp4a(int a, int b, int c) {
 #if (defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
-     defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)) && \
+     defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1200__) || defined(__gfx1201__)) && \
     __has_builtin(__builtin_amdgcn_sudot4)
     return __builtin_amdgcn_sudot4(true, a, true, b, c, false);
 #elif (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1034__)) && \
@@ -132,7 +132,7 @@ __device__ __forceinline__ int hip_ld_b4(const void* ptr, int i32) {
 __device__ __forceinline__ float hip_wsum32(float v) {
 #if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1034__) || \
     defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
-    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1200__) || defined(__gfx1201__)
     v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x161, 0xf, 0xf, false));
     v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x162, 0xf, 0xf, false));
     v += __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x164, 0xf, 0xf, false));
@@ -149,7 +149,7 @@ __device__ __forceinline__ float hip_wsum32(float v) {
 __device__ __forceinline__ float hip_wmax32(float v) {
 #if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1034__) || \
     defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
-    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__)
+    defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1200__) || defined(__gfx1201__)
     v = fmaxf(v, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x161, 0xf, 0xf, false)));
     v = fmaxf(v, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x162, 0xf, 0xf, false)));
     v = fmaxf(v, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), 0x164, 0xf, 0xf, false)));
@@ -237,11 +237,6 @@ __device__ __forceinline__ __half2 hip_q8_1_ds(float d, float sum) {
 /// `global_scale` is applied to outputs (pass 1.0f for non-NVFP4 or NVFP4 s_scale).
 bool hip_unsloth_dp4a_mmvq(int ggml_type, const void* W_quant, const void* X_q8_1, float* Y,
                            int n_in, int n_out, int ncols, float global_scale, void* stream);
-
-/// Fused dual-matrix Wave32 DP4A decode GEMV (e.g. Q8_0 wqkv + wg on shared X_q8_1 staged in LDS).
-bool hip_unsloth_dp4a_mmvq2(int ggml_type, const void* W1, const void* W2, const void* X_q8_1,
-                            float* Y1, float* Y2, int n_in, int n_out1, int n_out2,
-                            int ncols, float global_scale, void* stream);
 
 /// Fused EXP_MODE=8 gate + up + SwiGLU + q8_1 quantization in one launch (LDS activation + grid
 /// staging, hoisted weight decode, exact NVFP4 s_gate/s_up tail scales, 65535-safe group striding).

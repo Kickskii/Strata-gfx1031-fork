@@ -16,11 +16,6 @@
 // Not bitwise equal to `qsa_decode_attn_batch`; `qsa_prompt_attn_parity` bounds the difference and the prompt
 // quality gate (needles, teacher-forced top-1) checks it end to end. Q4_0 KV (mode 4): each block's codes enter
 // exactly as int8 and its scale (one per 32 values) in FP32, as int8 KV's do (STRATA_PROMPT_ATTN_Q4=0: the old kernel).
-// RDNA2 (gfx103x, no matrix cores), opt-in STRATA_PA_DOT4=1: the same design on v_dot4_i32_i8 for int8 KV - q and
-// p times the V scale enter as three balanced base-256 digits (23 bits relative to the block's / the chunk's largest),
-// the int8 codes as they are stored, every digit's dot product is exact in int32 and the scales are applied in FP32.
-// FP32-level like the kernels above (qsa_prompt_attn_parity runs it on gfx103x).  STRATA_PA_DOT4=2: two digits
-// (15 bits), faster and rounding-level - it does not hold the parity test's bounds.
 #pragma once
 
 #include "strata/kernels/qsa_decode_attn.hpp"
@@ -34,20 +29,17 @@ namespace strata::kernels {
 bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream);
 
-/// HIP only (qsa_prompt_attn_w32.cu): `qsa_prompt_attn_batch` for FP16 or NVFP4 KV on a wave32 device - one block
-/// per (query, KV head), FP32/fdot2 products on the pool values (FP32-level, not bitwise; bounded by
-/// qsa_prompt_attn_parity). False (nothing launched) off HIP, on wave64 devices, with STRATA_NO_WAVE32_PATTN set, or
-/// for any other KV format: the caller keeps qsa_decode_attn_batch.
+/// HIP only (qsa_prompt_attn_w32.cu): Wave32 FP16 or NVFP4 KV prompt attention.
 bool qsa_prompt_attn_batch_w32(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                                int64_t cap, const QsaShapes& s, float* attn, int64_t n_q, void* stream);
 
-/// HIP only (false in every other build and for every pool/device the matrix-core kernel does not take): the same attention
+/// HIP (int8 KV on gfx11/12) and CUDA sm_80+ (FP16 KV on G=8 via STRATA_QSA_PA_V3, false elsewhere): the same attention
 /// with the layer's output gate applied in the epilogue - o16[t * ld16 + h * 256 + d] = half(attn * sigmoid(gate)) with
 /// gate = qf[t, h, 256 + d] (qf is [n_q, 24, 512], q | gate per head): the bits `qsa_prompt_attn_batch` followed by the
 /// prefill's gate_attn gives (STRATA_QSA_FUSE_GATE).  Nothing is launched on false; the caller runs the two-step path.
 bool qsa_prompt_attn_batch_gated(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                                  int64_t cap, const QsaShapes& s, const float* qf, uint16_t* o16, int64_t ld16, int64_t n_q,
-                                 void* stream);
+                                 void* stream, bool* out_bf16 = nullptr);
 
 /// HIP only (false in every other build): the prompt attention runs on the RDNA4 matrix cores on the current device -
 /// the default on gfx12 (STRATA_HIP_WMMA=0 turns it off), STRATA_HIP_WMMA=1 on gfx11 as well.  The prompt path sizes its
@@ -61,6 +53,11 @@ bool qsa_hip_wmma_active();
 bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn, int64_t n_q,
                            void* stream);
+/// Fused split decode attention + QSA output gate + Q8_1 quantization directly into `xq_out` (skips separate gate and
+/// quantize launches and eliminates FP32 `attn_`/`attn32_` traffic). Returns false if unsupported (caller falls back).
+bool qsa_decode_attn_split_gated_q8(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
+                                    int64_t cap, const QsaShapes& s, float* scratch, uint64_t scratch_floats,
+                                    const float* q_full, void* xq_out, int64_t n_q, void* stream);
 /// Tests: the int8-KV kernel on INT8 tensor cores (1), v2 (0), or as STRATA_PROMPT_ATTN_IMMA says (-1).
 void qsa_prompt_attn_set_imma(int on);
 /// HIP: STRATA_HIP_WMMA asks for the matrix-core prompt attention (=1 or =auto) and this device is a gfx11 / gfx12 matrix-core part

@@ -24,9 +24,6 @@
 
 #include <cuda_runtime.h>
 
-#include "strata/platform/memory.hpp"
-#include "strata/platform/host_immune.hpp"
-
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -100,25 +97,13 @@ inline uint64_t soft_reserve_default_mib() {
 }
 }  // namespace pin_detail
 
-/// cudaHostRegister with STRATA_MLOCK_REGISTERED's lock first (platform/memory.hpp; off by default).
-inline cudaError_t host_register_locked(void* p, size_t bytes, unsigned flags) {
-    // Registration cannot change the backing of an existing pointer. Let
-    // optional callers use their staged-copy path, never quietly reintroduce
-    // a notifier-backed range in the experimental GTT arm.
-    if (strata::platform::host_immune()) return cudaErrorMemoryAllocation;
-    const uint64_t locked = strata::platform::lock_registered(p, bytes);
-    const cudaError_t e = cudaHostRegister(p, bytes, flags);
-    if (e != cudaSuccess && locked != 0) strata::platform::unlock_registered(p, bytes);
-    return e;
-}
-
 /// cudaHostRegister through the (test) budget.
 inline cudaError_t pin_register(void* p, size_t bytes, unsigned flags) {
     auto& s = pin_detail::st();
-    if (s.sim_budget == 0) return host_register_locked(p, bytes, flags);
+    if (s.sim_budget == 0) return cudaHostRegister(p, bytes, flags);
     std::lock_guard<std::mutex> g(s.mu);
     if (s.sim_used + bytes > s.sim_budget) return cudaErrorMemoryAllocation;
-    const cudaError_t e = host_register_locked(p, bytes, flags);
+    const cudaError_t e = cudaHostRegister(p, bytes, flags);
     if (e == cudaSuccess) pin_detail::sim_charge(s, p, bytes);
     return e;
 }
@@ -222,6 +207,14 @@ inline cudaError_t host_alloc_guarded(void** p, size_t bytes, unsigned flags) {
         if (e2 != cudaSuccess) (void) cudaGetLastError();
         return e2;
     }
+}
+
+/// Paired free for buffers obtained from `host_alloc_guarded` (uncharges the simulated pin budget).
+inline void host_free_guarded(void* p) {
+    if (p == nullptr) return;
+    auto& s = pin_detail::st();
+    std::lock_guard<std::mutex> g(s.mu);
+    pin_detail::free_locked(s, p);
 }
 
 /// The sentence every hard failure ends with, so the app can recognise it in the log.

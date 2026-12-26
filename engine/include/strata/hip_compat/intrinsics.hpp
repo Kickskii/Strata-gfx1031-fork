@@ -19,15 +19,16 @@ __device__ __forceinline__ int signed_byte(uint32_t word, int lane) {
 // CUDA's signed __dp4a: four signed byte products accumulated modulo 2^32.
 __device__ __forceinline__ int dp4a(int a, int b, int c) {
 #if (defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || defined(__gfx1150__) || \
-     defined(__gfx1151__) || defined(__gfx1200__) || \
+     defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1200__) || \
      defined(__gfx1201__)) && __has_builtin(__builtin_amdgcn_sudot4)
     // RDNA3 and RDNA4 expose the signed/unsigned dot4 form (v_dot4_i32_iu8). Mark
     // both packed operands signed to preserve CUDA __dp4a semantics; keep the
     // portable path for other HIP compilers/targets.
     return __builtin_amdgcn_sudot4(true, a, true, b, c, false);
-#elif (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__)) && __has_builtin(__builtin_amdgcn_sdot4)
-    // RDNA2 has no sudot4 (that is gfx11+), but it has the plain signed v_dot4_i32_i8 (dot1-insts): the same
-    // signed x signed byte products accumulated modulo 2^32, no clamp.
+#elif (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx906__)) && \
+    __has_builtin(__builtin_amdgcn_sdot4)
+    // RDNA2 and gfx906 (Vega 20 / MI50) have no sudot4 (that is gfx11+), but they have the plain signed v_dot4_i32_i8
+    // (dot1-insts): the same signed x signed byte products accumulated modulo 2^32, no clamp.
     return __builtin_amdgcn_sdot4(a, b, c, false);
 #elif (defined(__gfx1012__) || (defined(__gfx1010__) && !defined(STRATA_AMD_COMMUNITY_DOT_OFF))) && \
     !defined(STRATA_GFX1012_PORTABLE_DOT)
@@ -70,16 +71,6 @@ __device__ __forceinline__ int vsub4(int a, int b) {
     return static_cast<int>(((ua | kHigh) - (ub & ~kHigh)) ^ ((ua ^ ~ub) & kHigh));
 }
 
-// One bit per byte (bits only at 0x01010101) to 0x00 / 0xff bytes.  bits * 0xff is v_mul_lo_u32, quarter rate on
-// gfx10; v_perm_b32 with selector byte 12 + bit gives 0x00 (12) or 0xff (13) per byte, the same bits at full rate.
-__device__ __forceinline__ uint32_t byte_mask01(uint32_t bits) {
-#if defined(__HIP_DEVICE_COMPILE__)
-    return __builtin_amdgcn_perm(0u, 0u, 0x0C0C0C0Cu + bits);
-#else
-    return bits * 0xffu;
-#endif
-}
-
 // CUDA's packed signed-byte saturating subtract: the wrapping difference, and in each lane that overflowed (operand
 // signs differ and the result's sign differs from the minuend's) the bound on the minuend's side, 0x7f or 0x80.
 __device__ __forceinline__ int vsubss4(int a, int b) {
@@ -87,7 +78,7 @@ __device__ __forceinline__ int vsubss4(int a, int b) {
     const uint32_t ub = static_cast<uint32_t>(b);
     const uint32_t d = static_cast<uint32_t>(vsub4(a, b));
     const uint32_t overflow = (ua ^ ub) & (ua ^ d) & kHigh;
-    const uint32_t mask = byte_mask01(overflow >> 7);
+    const uint32_t mask = (overflow >> 7) * 0xffu;
     const uint32_t bound = 0x7f7f7f7fu + ((ua & kHigh) >> 7);
     return static_cast<int>((d & ~mask) | (bound & mask));
 }
@@ -97,15 +88,7 @@ __device__ __forceinline__ int vsubss4(int a, int b) {
 __device__ __forceinline__ int vcmpne4(int a, int b) {
     const uint32_t t = static_cast<uint32_t>(a) ^ static_cast<uint32_t>(b);
     const uint32_t nonzero = (((t & ~kHigh) + ~kHigh) | t) & kHigh;
-    return static_cast<int>(byte_mask01(nonzero >> 7));
-}
-
-// Fast 4-instruction sign application for positive i-quant codebook grids (g_byte in 1..127).
-// Since g_byte >= 1, (g_byte ^ 0xFF) + 1 = 256 - g_byte <= 255 never carries across byte lanes.
-__device__ __forceinline__ int apply_signs_nib_pos(uint32_t grid, uint32_t nib) {
-    const uint32_t b = __umul24(nib & 0xFu, 0x204081u) & 0x01010101u;
-    const uint32_t m = byte_mask01(b);
-    return static_cast<int>((grid ^ m) + b);
+    return static_cast<int>((nonzero >> 7) * 0xffu);
 }
 
 // CUDA's mask argument describes participating lanes. The current kernel set uses full
@@ -154,6 +137,35 @@ __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
     return static_cast<unsigned>(__ballot(predicate));
 }
 
+__device__ __forceinline__ int any_sync(uint32_t mask, int predicate) {
+    require_full_wave_mask(mask);
+    return __any(predicate);
+}
+
+// Exact wave32 emulation of CUDA's __match_any_sync(0xffffffffu, value).
+// Fast 9-bit ballot path covers [-256, 255] (including 0..255 expert IDs and -2..-33 sentinels)
+// with zero shared memory and zero barriers; arbitrary 32-bit ints fall back to 32-bit ballot.
+__device__ __forceinline__ unsigned match_any_sync(uint32_t mask, int value) {
+    require_full_wave_mask(mask);
+    const unsigned u = static_cast<unsigned>(value);
+    unsigned m = 0xffffffffu;
+    if (__all((value >= -256) & (value < 256))) {
+#pragma unroll
+        for (int b = 0; b < 9; ++b) {
+            const unsigned bit = (u >> b) & 1u;
+            const unsigned bal = static_cast<unsigned>(__ballot(static_cast<int>(bit)));
+            m &= bit ? bal : ~bal;
+        }
+        return m;
+    }
+    for (int b = 0; b < 32; ++b) {
+        const unsigned bit = (u >> b) & 1u;
+        const unsigned bal = static_cast<unsigned>(__ballot(static_cast<int>(bit)));
+        m &= bit ? bal : ~bal;
+    }
+    return m;
+}
+
 }  // namespace strata::hip_compat
 
 #define __dp4a(a, b, c) (::strata::hip_compat::dp4a((a), (b), (c)))
@@ -166,6 +178,8 @@ __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
 #define __shfl_up_sync(...) (::strata::hip_compat::shfl_up_sync(__VA_ARGS__))
 #define __shfl_sync(...) (::strata::hip_compat::shfl_sync(__VA_ARGS__))
 #define __ballot_sync(mask, predicate) (::strata::hip_compat::ballot_sync((mask), (predicate)))
+#define __any_sync(mask, predicate) (::strata::hip_compat::any_sync((mask), (predicate)))
+#define __match_any_sync(mask, value) (::strata::hip_compat::match_any_sync((mask), (value)))
 #if HIP_VERSION_MAJOR < 7
 #define __syncwarp(...) (::strata::hip_compat::syncwarp(__VA_ARGS__))
 #endif

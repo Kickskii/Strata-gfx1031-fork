@@ -59,27 +59,6 @@ void PleHash::init(int ngram_size, int heads_per_ngram, int64_t vocab_base, int 
     }
 }
 
-bool PleHash::set(int ngram_size, int heads_per_ngram, const std::vector<uint64_t>& mult_in, const std::vector<uint64_t>& vocab_in, const std::vector<uint64_t>& offset_in, int eos_id, std::string& err) {
-    const size_t nh = static_cast<size_t>(std::max(0, (ngram_size - 1) * heads_per_ngram));
-    if (ngram_size < 2 || ngram_size > 8 || nh == 0 || mult_in.size() != static_cast<size_t>(ngram_size) || vocab_in.size() != nh || offset_in.size() != nh) {
-        err = "the n-gram hash needs " + std::to_string(ngram_size) + " multipliers, " + std::to_string(nh) + " head sizes and " + std::to_string(nh) + " head offsets; it was given " +
-              std::to_string(mult_in.size()) + ", " + std::to_string(vocab_in.size()) + " and " + std::to_string(offset_in.size());
-        return false;
-    }
-    for (size_t h = 0; h < nh; ++h)
-        if (vocab_in[h] == 0) { err = "n-gram head " + std::to_string(h) + " has a size of 0 rows"; return false; }
-    ngram = ngram_size;
-    heads_per = heads_per_ngram;
-    n_heads = static_cast<int>(nh);
-    eos = eos_id;
-    mult = mult_in;
-    vocab = vocab_in;
-    offset = offset_in;
-    total_rows = 0;
-    for (uint64_t v : vocab) total_rows += v;
-    return true;
-}
-
 void PleHash::rows(const int32_t* tok, int n, const int32_t* ctx, uint32_t* out) const {
     const int c = ngram - 1;
     std::vector<int32_t> hist(static_cast<size_t>(c) + n);
@@ -91,6 +70,35 @@ void PleHash::rows(const int32_t* tok, int n, const int32_t* ctx, uint32_t* out)
         for (int s = 0; s < ngram; ++s) {
             bool ok = p - s >= 0;
             for (int q = p - s; ok && q < p; ++q)   // an EOS between the source and the current position cuts the context
+                if (hist[q] == eos) ok = false;
+            sh[s] = ok ? hist[p - s] : eos;
+        }
+        for (int g = 2; g <= ngram; ++g) {
+            uint64_t mixed = static_cast<uint64_t>(sh[0]) * mult[0];
+            for (int pos = 1; pos < g; ++pos) mixed ^= static_cast<uint64_t>(sh[pos]) * mult[pos];
+            for (int hh = 0; hh < heads_per; ++hh) {
+                const int head = (g - 2) * heads_per + hh;
+                out[static_cast<size_t>(i) * n_heads + head] = static_cast<uint32_t>(mixed % vocab[head] + offset[head]);
+            }
+        }
+    }
+}
+
+void PleHash::rows_spec(const int32_t* tok, int n, const int32_t* ctx, int32_t image_token_id, uint32_t* out) const {
+    const int c = ngram - 1;
+    std::vector<int32_t> hist(static_cast<size_t>(c) + n);
+    auto norm_tok = [&](int32_t t) -> int32_t {
+        if (t < 0) return image_token_id >= 0 ? image_token_id : eos;
+        return t;
+    };
+    for (int i = 0; i < c; ++i) hist[i] = norm_tok(ctx[i]);
+    for (int i = 0; i < n; ++i) hist[c + i] = norm_tok(tok[i]);
+    for (int i = 0; i < n; ++i) {
+        const int p = c + i;
+        int64_t sh[8];
+        for (int s = 0; s < ngram; ++s) {
+            bool ok = p - s >= 0;
+            for (int q = p - s; ok && q < p; ++q)
                 if (hist[q] == eos) ok = false;
             sh[s] = ok ? hist[p - s] : eos;
         }

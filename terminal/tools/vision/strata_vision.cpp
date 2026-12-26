@@ -4,9 +4,8 @@
 // the model's mmproj file (vision encoder + projector).  The engine does the rest: it places the rows at the image's pad tokens and gives them their 2-D
 // M-RoPE positions (see --serve GENI in generate.cpp).  Since 0.2.16 the program holds no llama.cpp, mtmd or ggml code (own-stack step 6).
 //
-//   strata-vision --mmproj <mmproj.gguf> [--model <text model .gguf>] [--gpu] [--threads N] [--max-tokens N] [--min-tokens N] [--native-f16]
+//   strata-vision --mmproj <mmproj.gguf> [--model <text model .gguf>] [--gpu] [--threads N] [--max-tokens N] [--min-tokens N]
 // --model, --tower and --flash-attn are still accepted (the server and older run configs pass them); our tower needs no text model and has no such switch.
-// --native-f16 (fork, "native_f16": true in the vision config): the CPU reader refuses a projector with any tensor other than F16 / F32 (no BF16, no Q8_0).
 //
 // Resident: prints "READY <n_embd> own", then per stdin line
 //   ENC <image path> <output path>   ->  "OK <n_tokens> <nx> <ny> <ms>"  or  "ERR <message>"
@@ -15,7 +14,6 @@
 // row i at grid position (x = i % nx, y = i / nx).
 #include "gpu_arch.h"
 #include "own_reader.h"
-#include "gguf_lite.h"
 #ifdef STRATA_VIT_GPU
 #include "vit_gpu.h"
 #include "../../../engine/include/strata/core/kpack_path.hpp"   // #5060 (header only)
@@ -56,7 +54,6 @@ int main(int argc, char** argv) {
     strata::core::kpack_path::apply(strata::core::kpack_path::exe_dir());   // #5060: the package's kpack archives for hipBLAS / rocBLAS
 #endif
     strata_vit::OwnReaderOptions o;
-    bool native_f16 = false;
     // STRATA_VISION_TOWER=mtmd came from the "Picture reader" setting removed in 0.2.16; a run config that still carries it keeps working, the name is no
     // longer read (one log line says so).  The same for --tower mtmd from an older harness.
     if (const char* env = std::getenv("STRATA_VISION_TOWER"); env && *env && std::strcmp(env, "own") != 0 && std::strcmp(env, "auto") != 0)
@@ -70,11 +67,14 @@ int main(int argc, char** argv) {
         if (a == "--mmproj") o.mmproj = next();
         else if (a == "--model") next();             // the text model: llama.cpp's reader needed its tokenizer, ours never tokenizes
         else if (a == "--gpu") o.gpu = true;
-        else if (a == "--native-f16") native_f16 = true;
         else if (a == "--tower") {
             const std::string t = next();
             if (t != "mtmd" && t != "own" && t != "auto") { std::fprintf(stderr, "--tower takes own or auto\n"); return 2; }
             if (t == "mtmd") std::fprintf(stderr, "strata-vision: --tower mtmd is no longer read; Strata's picture reader runs\n");
+        }
+        else if (a == "-h" || a == "--help") {
+            std::printf("usage: strata-vision --mmproj <mmproj.gguf> [--model <model.gguf>] [--gpu] [--threads N] [--max-tokens N] [--min-tokens N] [--version]\n");
+            return 0;
         }
         else if (a == "--version") {
 #ifdef STRATA_VISION_HIP
@@ -95,12 +95,7 @@ int main(int argc, char** argv) {
         else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
     }
     if (o.mmproj.empty()) {
-        std::fprintf(stderr, "usage: strata-vision --mmproj <mmproj.gguf> [--model <model.gguf>] [--gpu] [--threads N] [--max-tokens N] [--min-tokens N] "
-                             "[--native-f16]\n");
-        return 2;
-    }
-    if (native_f16 && o.gpu) {
-        std::fprintf(stderr, "--native-f16 requires the CPU reader (no --gpu)\n");
+        std::fprintf(stderr, "usage: strata-vision --mmproj <mmproj.gguf> [--model <model.gguf>] [--gpu] [--threads N] [--max-tokens N] [--min-tokens N]\n");
         return 2;
     }
     // On the CPU the GPU stays unseen: a CUDA build otherwise opens a context there (measured: 0.4-0.7 GB of VRAM,
@@ -133,25 +128,6 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-
-    // Opt-in precision contract (fork): reject a quantized/BF16 projector rather than silently accepting a different tower.  The own CPU tower keeps
-    // F16 matrices as F16 panels (vit_cpu.cpp) and F32 as F32, with no rounding of the activations by default, so an F16/F32 file is read as stored.
-    if (native_f16) {
-        strata_vit::Gguf gg;
-        std::string err;
-        if (!gg.open(o.mmproj, err)) { std::fprintf(stderr, "--native-f16: %s\n", err.c_str()); return 2; }
-        long long f16 = 0, f32 = 0;
-        for (const auto& t : gg.tensors()) {
-            if (t.type == strata_vit::GT_F16) ++f16;
-            else if (t.type == strata_vit::GT_F32) ++f32;
-            else {
-                std::fprintf(stderr, "--native-f16 refuses tensor %s (type %u)\n", t.name.c_str(), (unsigned) t.type);
-                return 2;
-            }
-        }
-        if (!f16) { std::fprintf(stderr, "--native-f16 found no F16 tensors\n"); return 2; }
-        std::fprintf(stderr, "strata-vision: native F16 CPU, %lld F16 / %lld F32 tensors, no weight conversion\n", f16, f32);
-    }
 #if !defined(_WIN32) && !defined(__APPLE__)   // macOS has no posix_fadvise
     // ask the OS for the projector file up front (128 KiB steps) so the loader's sequential reads find it cached;
     // STRATA_READ_AHEAD=0 turns it off, as in the engine

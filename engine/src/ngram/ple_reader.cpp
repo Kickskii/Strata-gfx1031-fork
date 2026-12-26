@@ -4,7 +4,6 @@
 #include "strata/core/progress.hpp"   // #4682: a completed table read is progress for the serve watchdog
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -34,41 +33,74 @@ constexpr size_t LATENCY_RING = 65536;
 constexpr uint32_t WAYS = 8;
 constexpr uint32_t EMPTY = 0xFFFFFFFFu;
 
-/// Set-associative row cache: 8 ways per set, round-robin replacement inside a set. Bounded by construction.
+/// Set-associative row cache: 8 ways per set, true LRU replacement inside a set. Bounded by construction.
+/// Each set stores its 8-way recency order packed in 8 x 4-bit nibbles (nibble 0 = MRU, nibble 7 = LRU,
+/// initialized to 0x76543210 so empty ways remain in the high nibbles until the set fills).
 struct RowCache {
     uint64_t sets = 0;
+    uint64_t sets_mask = 0;         // sets - 1 when sets is a power of two, else 0
     uint32_t rb = ROW_BYTES;        // bytes per row
     std::vector<uint32_t> keys;     // sets * WAYS
     std::vector<uint8_t> data;      // sets * WAYS * rb
-    std::vector<uint8_t> next;      // per-set replacement pointer
+    std::vector<uint32_t> lru;      // per-set packed 8-way LRU order (nibble 0 = MRU, nibble 7 = LRU)
     uint64_t used = 0;
 
     void init(uint64_t rows, uint32_t row_bytes = ROW_BYTES) {
         sets = rows / WAYS;
+        sets_mask = (sets > 0 && (sets & (sets - 1)) == 0) ? (sets - 1) : 0;
         rb = row_bytes;
         keys.assign(sets * WAYS, EMPTY);
         data.assign(sets * WAYS * rb, 0);
-        next.assign(sets, 0);
+        lru.assign(sets, 0x76543210u);
         used = 0;
     }
     static uint64_t mix(uint32_t r) {
         uint64_t x = r * 0x9E3779B97F4A7C15ull;
         return x ^ (x >> 29);
     }
-    const uint8_t* find(uint32_t row) const {
+    uint64_t set_of(uint32_t row) const {
+        const uint64_t h = mix(row);
+        return sets_mask ? (h & sets_mask) : (h % sets);
+    }
+    void touch(uint64_t s, uint32_t way) {
+        const uint32_t order = lru[s];
+        if ((order & 0xFu) == way) return;
+        for (uint32_t pos = 1; pos < WAYS; ++pos) {
+            if (((order >> (pos * 4)) & 0xFu) == way) {
+                const uint32_t low_mask = (1u << (pos * 4)) - 1u;
+                const uint32_t hi_mask = pos == 7 ? 0u : (~0u << ((pos + 1) * 4));
+                lru[s] = (order & hi_mask) | ((order & low_mask) << 4) | way;
+                return;
+            }
+        }
+    }
+    const uint8_t* find(uint32_t row) {
         if (sets == 0) return nullptr;
-        const uint64_t s = mix(row) % sets;
-        for (uint32_t w = 0; w < WAYS; ++w)
-            if (keys[s * WAYS + w] == row) return &data[(s * WAYS + w) * rb];
+        const uint64_t s = set_of(row);
+        const uint32_t* sk = &keys[s * WAYS];
+        for (uint32_t w = 0; w < WAYS; ++w) {
+            if (sk[w] == row) {
+                touch(s, w);
+                return &data[(s * WAYS + w) * rb];
+            }
+        }
         return nullptr;
     }
     void insert(uint32_t row, const uint8_t* bytes) {
-        if (sets == 0 || find(row) != nullptr) return;
-        const uint64_t s = mix(row) % sets;
-        uint32_t w = next[s];
-        next[s] = (uint8_t) ((w + 1) % WAYS);
-        if (keys[s * WAYS + w] == EMPTY) ++used;
-        keys[s * WAYS + w] = row;
+        if (sets == 0) return;
+        const uint64_t s = set_of(row);
+        uint32_t* sk = &keys[s * WAYS];
+        for (uint32_t w = 0; w < WAYS; ++w) {
+            if (sk[w] == row) {
+                touch(s, w);
+                return;
+            }
+        }
+        const uint32_t order = lru[s];
+        const uint32_t w = (order >> 28) & 0xFu;
+        lru[s] = (order << 4) | w;
+        if (sk[w] == EMPTY) ++used;
+        sk[w] = row;
         std::memcpy(&data[(s * WAYS + w) * rb], bytes, rb);
     }
 };
@@ -76,7 +108,7 @@ struct RowCache {
 struct Use {
     uint32_t row;
     uint32_t in_page;      // byte offset of the row inside the read buffer
-    uint8_t* dst;          // null: a prefetch's row, it only enters the row cache
+    uint8_t* dst;
 };
 
 struct Job {
@@ -86,11 +118,6 @@ struct Job {
     std::vector<Use> uses;
     double issued_us = 0;
     bool keepalive = false;// no rows and no ticket: it only keeps the SSD awake (`set_keepalive`)
-    // `prefetch`: a prefetch read has no ticket of its own; tickets that attach to it while it is in flight
-    // are its `waiters` (each counted once in its `pending`).  `id` keys `row_job` / `job_slot` (0: not tracked).
-    bool prefetch = false;
-    uint64_t id = 0;
-    std::vector<uint32_t> waiters;
 };
 
 struct Miss {
@@ -123,17 +150,6 @@ struct PleReader::Impl {
     std::vector<Job> inflight;            // indexed by slot
     std::vector<Completion> delayed;      // completed but held back by fault injection
     std::deque<Job> queue;                // not yet submitted
-    // `prefetch`: prefetch reads not yet submitted - submitted only when `queue` (the tickets' reads) is empty,
-    // so a guess never delays a read a window is staged on - and, once `prefetch` has been called (`track`), which
-    // prefetch job reads which row (`row_job`) and the slot of each submitted one (`job_slot`), so an `issue` can
-    // attach to a read in flight.  Empty and off until the first `prefetch`: the reader is then unchanged.
-    std::deque<Job> pf_queue;
-    bool track = false;
-    uint64_t next_job = 1;
-    std::unordered_map<uint32_t, uint64_t> row_job;
-    std::unordered_map<uint64_t, uint32_t> job_slot;
-    // tickets completed so far (`ready`'s lock-free look: the host loop polls it between doorbells)
-    std::atomic<uint64_t> done_epoch{0};
     std::unordered_map<uint32_t, TicketState> tickets;
     uint32_t next_ticket = 1;
     RowCache cache;
@@ -158,43 +174,12 @@ struct PleReader::Impl {
     uint8_t* slot_buf(uint32_t s) { return slab + (size_t) s * 2 * PAGE; }
     bool busy() const { return free_slots.size() < max_inflight || !delayed.empty(); }
 
-    /// A job is done (landed, failed or cancelled): the ticket that made it and every ticket that attached to it
-    /// have one job fewer to wait for, and (tracked) its rows are no longer being read.
-    void retire(Job& j) {
-        auto drop = [&](uint32_t t) {
-            auto it = tickets.find(t);
-            if (it != tickets.end() && it->second.pending > 0 && --it->second.pending == 0)
-                done_epoch.fetch_add(1, std::memory_order_release);
-        };
-        drop(j.ticket);
-        for (uint32_t t : j.waiters) drop(t);
-        j.waiters.clear();
-        if (j.id != 0) {
-            for (const Use& u : j.uses) {
-                auto r = row_job.find(u.row);
-                if (r != row_job.end() && r->second == j.id) row_job.erase(r);
-            }
-            job_slot.erase(j.id);
-            j.id = 0;
-        }
-    }
-
-    /// The prefetch job reading `row` (submitted, or queued behind the tickets' reads); null when none is.
-    Job* prefetching(uint32_t row) {
-        auto r = row_job.find(row);
-        if (r == row_job.end()) return nullptr;
-        auto s = job_slot.find(r->second);
-        if (s != job_slot.end()) return &inflight[s->second];
-        for (Job& j : pf_queue)
-            if (j.id == r->second) return &j;
-        return nullptr;
-    }
-
     void cancel_queued() {
-        for (Job& job : queue) retire(job);
+        for (const Job& job : queue) {
+            auto it = tickets.find(job.ticket);
+            if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
+        }
         queue.clear();
-        for (Job& job : pf_queue) retire(job);
-        pf_queue.clear();
     }
 
     void record_latency(double us) {
@@ -204,14 +189,12 @@ struct PleReader::Impl {
     }
 
     bool pump() {
-        while ((!queue.empty() || !pf_queue.empty()) && !free_slots.empty()) {
-            std::deque<Job>& q = !queue.empty() ? queue : pf_queue;   // the tickets' reads before any prefetch
+        while (!queue.empty() && !free_slots.empty()) {
             const uint32_t s = free_slots.back();
             free_slots.pop_back();
-            inflight[s] = std::move(q.front());
-            q.pop_front();
+            inflight[s] = std::move(queue.front());
+            queue.pop_front();
             Job& j = inflight[s];
-            if (j.id != 0) job_slot[j.id] = s;
             j.issued_us = now_us();
             std::string kerr;             // a keep-alive read that cannot go out must not fail the reader
             if (!file.submit(j.offset, slot_buf(s), j.length, s, j.keepalive ? kerr : error)) {
@@ -221,8 +204,9 @@ struct PleReader::Impl {
                     free_slots.push_back(s);
                     continue;
                 }
-                retire(j);
                 j.uses.clear();
+                auto it = tickets.find(j.ticket);
+                if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
                 free_slots.push_back(s);
                 cancel_queued();
                 return false;
@@ -231,7 +215,6 @@ struct PleReader::Impl {
             if (!j.keepalive) {                    // a keep-alive read counts when it completes (`finish`)
                 stats.submit_us += now_us() - j.issued_us;
                 ++stats.reads;
-                if (j.prefetch) ++stats.prefetch_reads;
             }
         }
         return true;
@@ -279,8 +262,9 @@ struct PleReader::Impl {
         if (!c.ok) {
             error = "PleReader: a table read failed";
             cancel_queued();
-            retire(j);
             j.uses.clear();
+            auto it = tickets.find(j.ticket);
+            if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
             free_slots.push_back(s);
             return false;
         }
@@ -292,17 +276,19 @@ struct PleReader::Impl {
             if (u.in_page + row_bytes > c.bytes) {
                 error = "PleReader: short read inside the table";
                 cancel_queued();
-                retire(j);
                 j.uses.clear();
+                auto it = tickets.find(j.ticket);
+                if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
                 free_slots.push_back(s);
                 return false;
             }
         }
         for (const Use& u : j.uses) {
-            if (u.dst != nullptr) std::memcpy(u.dst, buf + u.in_page, row_bytes);
+            std::memcpy(u.dst, buf + u.in_page, row_bytes);
             cache.insert(u.row, buf + u.in_page);
         }
-        retire(j);
+        auto it = tickets.find(j.ticket);
+        if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
         j.uses.clear();
         free_slots.push_back(s);
         return error.empty() ? pump() : true;
@@ -358,7 +344,7 @@ struct PleReader::Impl {
         std::unique_lock<std::mutex> lk(mu);
         for (;;) {
             // Idle: wait for work. While rows are being asked for, the wait ends in time for a keep-alive read.
-            while (!(stop || !queue.empty() || !pf_queue.empty() || busy())) {
+            while (!(stop || !queue.empty() || busy())) {
                 const double now = now_us();
                 const double due = keepalive_due(now);
                 if (due < 0) cv_work.wait(lk);
@@ -405,12 +391,13 @@ bool PleReader::open(const std::string& path, uint64_t table_offset, uint64_t n_
     }
     impl_->table_offset = table_offset;
     impl_->n_rows = n_rows;
-    impl_->max_inflight = max_inflight;
     impl_->slab = (uint8_t*) DirectFile::alloc_aligned((size_t) max_inflight * 2 * PAGE);
     if (impl_->slab == nullptr) { err = "PleReader: cannot allocate read buffers"; close(); return false; }
     impl_->inflight.assign(max_inflight, Job{});
     impl_->free_slots.clear();
     for (uint32_t s = max_inflight; s-- > 0;) impl_->free_slots.push_back(s);
+    // set once every slot is free: close() drains until max_inflight slots are back, so a failure above must find 0 here
+    impl_->max_inflight = max_inflight;
     impl_->cache.init(cache_rows, row_bytes);
     impl_->error.clear();
     impl_->keep_us = 0;
@@ -443,7 +430,6 @@ void PleReader::close() {
             std::lock_guard<std::mutex> lk(m.mu);
             m.stop = true;
             m.queue.clear();                       // unsubmitted work is dropped; in-flight reads still drain
-            m.pf_queue.clear();
         }
         m.cv_work.notify_all();
         m.file.wake();
@@ -464,14 +450,11 @@ void PleReader::close() {
     DirectFile::free_aligned(m.slab);
     m.slab = nullptr;
     m.queue.clear();
-    m.pf_queue.clear();
-    m.row_job.clear();
-    m.job_slot.clear();
-    m.track = false;
     m.tickets.clear();
     m.delayed.clear();
     m.inflight.clear();
     m.free_slots.clear();
+    m.max_inflight = 0;   // a later open that fails before its reads are set up has none to drain
     m.cache.init(0);
     m.threaded = false;
     m.stop = false;
@@ -510,20 +493,14 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
         ts.pending = 0;
         return Ticket{id};
     }
+#if defined(STRATA_Q4_PLE_BATCH_BUILD)
+    // Up to 32 * 16 = 512 speculative verify rows (covers T=17..32) fold in the zero-alloc stack path (dedup + sort -> 1 QD64 Direct-IO scatter batch).
+    // The q4_lite shape only (cmake/strata_geometry.cmake); every other build keeps the 64 below (Flash-Next, Hy4-Flash, ...).
+    constexpr size_t kStackMisses = 512;
+#else
     constexpr size_t kStackMisses = 64;
+#endif
     uint32_t n_jobs = 0;
-    uint32_t attached = 0;
-    auto attach_prefetch = [&](uint32_t row, uint64_t first, uint32_t length, uint32_t in_page, uint8_t* dst) {
-        Job* pj = m.track ? m.prefetching(row) : nullptr;
-        if (pj == nullptr || pj->offset != first || pj->length < length) return false;
-        pj->uses.push_back(Use{row, in_page, dst});
-        if (std::find(pj->waiters.begin(), pj->waiters.end(), id) == pj->waiters.end()) {
-            pj->waiters.push_back(id);
-            ++attached;
-        }
-        ++m.stats.attached_rows;
-        return true;
-    };
     if (n <= kStackMisses) {
         Miss misses[kStackMisses];
         size_t n_miss = 0;
@@ -543,7 +520,6 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
             const uint64_t at = m.table_offset + (uint64_t) rows[i] * rb;
             const uint64_t first = at / PAGE * PAGE;
             const uint32_t length = (uint32_t) ((at + rb - 1) / PAGE * PAGE - first + PAGE);
-            if (attach_prefetch(rows[i], first, length, (uint32_t) (at - first), dst)) continue;
             misses[n_miss++] = Miss{first, length, rows[i], (uint32_t) (at - first), (uint32_t) i, dst};
         }
         // Sorted by offset: prefill chunks then read the SSD in near-sequential order, and equal pages sit adjacent.
@@ -589,7 +565,6 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
             const uint64_t at = m.table_offset + (uint64_t) rows[i] * rb;
             const uint64_t first = at / PAGE * PAGE;
             const uint32_t length = (uint32_t) ((at + rb - 1) / PAGE * PAGE - first + PAGE);
-            if (attach_prefetch(rows[i], first, length, (uint32_t) (at - first), dst)) continue;
             auto f = by_page.find(first);
             if (f != by_page.end()) {
                 Job& j = jobs[f->second];
@@ -611,8 +586,8 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
         n_jobs = (uint32_t) jobs.size();
         for (Job& j : jobs) m.queue.push_back(std::move(j));
     }
-    ts.pending = n_jobs + attached;
-    const bool has_jobs = n_jobs > 0;
+    ts.pending = n_jobs;
+    const bool has_jobs = ts.pending > 0;
     if (m.threaded) {
         lk.unlock();
         if (has_jobs) {
@@ -657,72 +632,6 @@ bool PleReader::collect(Ticket t, std::string& err) {
     m.stats.wait_us += now_us() - start;
     m.tickets.erase(it);
     return true;
-}
-
-void PleReader::prefetch(const uint32_t* rows, size_t n) {
-    Impl& m = *impl_;
-    if (n == 0 || m.slab == nullptr) return;
-    std::unique_lock<std::mutex> lk(m.mu, std::defer_lock);
-    if (m.threaded) lk.lock();
-    if (!m.error.empty()) return;
-    m.track = true;
-    const uint32_t rb = m.row_bytes;
-    std::unordered_map<uint64_t, size_t> by_page;     // aligned offset -> index in `jobs`
-    std::vector<Job> jobs;
-    for (size_t i = 0; i < n; ++i) {
-        const uint32_t r = rows[i];
-        if (r >= m.n_rows) continue;
-        if (m.cache.find(r) != nullptr || m.row_job.count(r) != 0) {   // cached, or a prefetch is reading it
-            ++m.stats.prefetch_skipped;
-            continue;
-        }
-        const uint64_t at = m.table_offset + (uint64_t) r * rb;
-        const uint64_t first = at / PAGE * PAGE;
-        const uint32_t length = (uint32_t) ((at + rb - 1) / PAGE * PAGE - first + PAGE);
-        auto f = by_page.find(first);
-        if (f == by_page.end()) {
-            Job j;
-            j.offset = first;
-            j.length = length;
-            j.prefetch = true;
-            j.id = m.next_job++;
-            f = by_page.emplace(first, jobs.size()).first;
-            jobs.push_back(std::move(j));
-        }
-        Job& j = jobs[f->second];
-        j.length = std::max(j.length, length);
-        j.uses.push_back(Use{r, (uint32_t) (at - first), nullptr});
-        m.row_job[r] = j.id;
-        ++m.stats.prefetch_rows;
-    }
-    if (jobs.empty()) return;
-    std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.offset < b.offset; });
-    for (Job& j : jobs) m.pf_queue.push_back(std::move(j));
-    if (m.threaded) {
-        lk.unlock();
-        m.cv_work.notify_one();
-        m.file.wake();                             // in case the worker is blocked in the port
-    } else if (!m.pump() && m.error.empty()) {
-        m.error = "PleReader: submit failed";
-    }
-}
-
-bool PleReader::ready(Ticket t, uint64_t* epoch) {
-    Impl& m = *impl_;
-    if (m.threaded) {
-        if (epoch != nullptr) {
-            const uint64_t e = m.done_epoch.load(std::memory_order_acquire);
-            if (e == *epoch) return false;         // no ticket has completed since the caller's last look
-            *epoch = e;
-        }
-        std::lock_guard<std::mutex> lk(m.mu);
-        const auto it = m.tickets.find(t.id);
-        return it == m.tickets.end() || it->second.pending == 0;
-    }
-    // caller-thread mode: whatever has completed is processed now, without waiting
-    if (m.busy() && !m.drain(0) && m.error.empty()) m.error = "PleReader: read failed";
-    const auto it = m.tickets.find(t.id);
-    return it == m.tickets.end() || it->second.pending == 0;
 }
 
 void PleReader::set_keepalive(double period_ms, double window_s) {

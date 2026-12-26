@@ -1,18 +1,12 @@
 // src/prefill/rocblas_tuning.hpp - the rocBLAS solution table of the prompt path's FP16-out GEMMs (HIP, gfx103x).
 //
-// rocBLAS picks a kernel per GEMM shape from its own table, and on gfx1030 that pick is up to 6x slower than the best
-// kernel the library holds for the same shape (N=10240 K=2560 below T=1152: tools/hip/tune_rocblas.cpp).  A table
-// made by that tool names, per shape and token bucket, the solution index to run instead; Gemm::f16_inplace reads it
-// through STRATA_ROCBLAS_TUNING.  Indices are valid for one architecture and one rocBLAS build (its full version
-// string), and the table carries both; any other pair is refused and the default kernels run.
+// Supports:
+//   STRATA_ROCBLAS_TUNING_V2 <arch> <version> os=<linux|windows|darwin> lib=<sha256_16> [mp=<N>]
+//   STRATA_ROCBLAS_TUNING_V1 <arch> <version> [mp=<N>]   (Linux/Darwin compat; rejected on Windows unless opted in)
 //
-// The header may also name the width of the card it was measured on (`mp=40`): HIP's multiProcessorCount, which is
-// the compute units on GCN/CDNA and the workgroup processors (two CUs each) on RDNA, so 40 on an RX 6900 XT's 80 CUs.
-// One architecture name covers cards of different widths (gfx1030: RX 6800 and Radeon PRO W6800 with 60 CUs,
-// mp 30; RX 6800 XT and Radeon PRO V620 72, mp 36; RX 6900 XT and 6950 XT 80, mp 40; and cards run as gfx1030
-// through HSA_OVERRIDE_GFX_VERSION), and where several kernels are close, which one is fastest follows the width
-// (tiles per wave of the card).  A table of another width still loads (its indices are valid there); the engine
-// says so, and a table measured on the card itself (a per-device cache, see cache_path) comes first.
+// Same rocBLAS version strings can shift Tensile solution indices non-uniformly across OSes/builds (observed on
+// 5.10.0.cd3e9b12c61-dirty between Linux and Windows: -1962, -2185, -1755, ...).  V2 keys on (os, arch, version,
+// loaded-library sha256[:16]) and records mp=<N> so minor CU count changes warn rather than silently misfire.
 #pragma once
 
 #include <climits>
@@ -38,12 +32,21 @@ struct Row {
 
 class Table {
 public:
-    /// `expected_version`: rocblas_get_version_string() of the library the engine runs with.
-    /// mp(): the header's multiprocessor count when it names one, 0 otherwise; the caller compares it.
     bool load(const std::string& path, const std::string& expected_arch, const std::string& expected_version,
               std::string& err) {
-        rows_.clear();
+        return load(path, expected_arch, expected_version, "", "", true, err);
+    }
+
+    bool load(const std::string& path, const std::string& expected_arch, const std::string& expected_version,
+              const std::string& expected_os, const std::string& expected_lib_hash, bool allow_v1_windows,
+              std::string& err) {
+        arch_.clear();
+        version_.clear();
+        os_.clear();
+        lib_hash_.clear();
+        header_version_ = 0;
         mp_ = 0;
+        rows_.clear();
         std::ifstream input(path);
         if (!input) {
             err = "cannot open rocBLAS tuning file";
@@ -59,19 +62,49 @@ public:
             if (first == std::string::npos) continue;
             std::istringstream row(line.substr(first));
             if (!saw_header) {
-                std::string magic, arch, version, mp, extra;
-                if (!(row >> magic >> arch >> version) || magic != "STRATA_ROCBLAS_TUNING_V1") {
+                std::string magic, arch, version;
+                if (!(row >> magic >> arch >> version) ||
+                    (magic != "STRATA_ROCBLAS_TUNING_V1" && magic != "STRATA_ROCBLAS_TUNING_V2")) {
                     err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
                     return false;
                 }
-                if (row >> mp) {
-                    char* end = nullptr;
-                    const long value = mp.rfind("mp=", 0) == 0 ? std::strtol(mp.c_str() + 3, &end, 10) : 0;
-                    if (!end || *end || value <= 0 || value > 65535 || (row >> extra)) {
+                const int hdr_ver = (magic == "STRATA_ROCBLAS_TUNING_V2") ? 2 : 1;
+                std::string extra, parsed_os, parsed_lib;
+                int parsed_mp = 0;
+                while (row >> extra) {
+                    if (extra.rfind("mp=", 0) == 0 && parsed_mp == 0) {
+                        const char* val = extra.c_str() + 3;
+                        char* end = nullptr;
+                        const long n = *val != '\0' ? std::strtol(val, &end, 10) : 0;
+                        if (!end || *end != '\0' || n <= 0 || n > INT_MAX) {
+                            err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
+                            return false;
+                        }
+                        parsed_mp = (int) n;
+                    } else if (hdr_ver == 2 && extra.rfind("os=", 0) == 0 && parsed_os.empty()) {
+                        parsed_os = extra.substr(3);
+                        if (parsed_os.empty()) {
+                            err = "invalid rocBLAS tuning os= tag at line " + std::to_string(line_number);
+                            return false;
+                        }
+                    } else if (hdr_ver == 2 && extra.rfind("lib=", 0) == 0 && parsed_lib.empty()) {
+                        parsed_lib = extra.substr(4);
+                        if (parsed_lib.empty()) {
+                            err = "invalid rocBLAS tuning lib= tag at line " + std::to_string(line_number);
+                            return false;
+                        }
+                    } else {
                         err = "invalid rocBLAS tuning header at line " + std::to_string(line_number);
                         return false;
                     }
-                    mp_ = (int) value;
+                }
+                if (hdr_ver == 2 && (parsed_os.empty() || parsed_lib.empty())) {
+                    err = "rocBLAS tuning V2 header requires os= and lib= tags at line " + std::to_string(line_number);
+                    return false;
+                }
+                if (hdr_ver == 1 && expected_os == "windows" && !allow_v1_windows) {
+                    err = "rocBLAS V1 tuning table lacks os=/lib= fingerprint (Windows solution indices shift vs Linux even at the same version); recalibrate to V2 or set STRATA_ALLOW_V1_TUNING_WINDOWS=1";
+                    return false;
                 }
                 if (arch != expected_arch) {
                     err = "rocBLAS tuning architecture mismatch: file=" + arch + " runtime=" + expected_arch;
@@ -81,14 +114,26 @@ public:
                     err = "rocBLAS version mismatch: file=" + version + " runtime=" + expected_version;
                     return false;
                 }
+                if (hdr_ver == 2 && !expected_os.empty() && parsed_os != expected_os) {
+                    err = "rocBLAS tuning OS mismatch: file=" + parsed_os + " runtime=" + expected_os;
+                    return false;
+                }
+                if (hdr_ver == 2 && !expected_lib_hash.empty() && expected_lib_hash != "unknown" &&
+                    parsed_lib != "unknown" && parsed_lib != expected_lib_hash) {
+                    err = "rocBLAS tuning library hash mismatch: file=" + parsed_lib + " runtime=" + expected_lib_hash;
+                    return false;
+                }
                 arch_ = std::move(arch);
                 version_ = std::move(version);
+                os_ = std::move(parsed_os);
+                lib_hash_ = std::move(parsed_lib);
+                header_version_ = hdr_ver;
+                mp_ = parsed_mp;
                 saw_header = true;
                 continue;
             }
-            std::string solution, extra;
+            std::string type, solution, extra;
             Row parsed;
-            std::string type;
             if (!(row >> type >> parsed.n >> parsed.k >> parsed.ldy >> parsed.t_bucket >> solution) || (row >> extra) ||
                 type != "f16o" || parsed.n <= 0 || parsed.k <= 0 || parsed.ldy < parsed.n || parsed.t_bucket <= 0) {
                 err = "invalid rocBLAS tuning row at line " + std::to_string(line_number);
@@ -120,9 +165,6 @@ public:
         return true;
     }
 
-    /// The row of this shape whose token bucket is nearest to t (the smaller bucket on a tie); null when the shape
-    /// has no row at all (never measured).  A `default` row says the default kernel measured best there, so a tuned
-    /// neighbour's solution reaches no further than halfway to it.
     const Row* closest(int n, int k, int ldy, int t) const {
         const Row* best = nullptr;
         int64_t best_distance = std::numeric_limits<int64_t>::max();
@@ -140,11 +182,17 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     const std::string& arch() const { return arch_; }
     const std::string& version() const { return version_; }
+    const std::string& os() const { return os_; }
+    const std::string& lib_hash() const { return lib_hash_; }
+    int header_version() const { return header_version_; }
     int mp() const { return mp_; }
 
 private:
     std::string arch_;
     std::string version_;
+    std::string os_;
+    std::string lib_hash_;
+    int header_version_ = 0;
     int mp_ = 0;
     std::vector<Row> rows_;
 };

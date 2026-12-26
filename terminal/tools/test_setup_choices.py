@@ -186,7 +186,7 @@ class GgufDirUnsupported(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("has no IQ3_XXS model file", out)
         self.assertIn("choose one of: UD-IQ4_XS, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q6_K_XL, Q8_0, UD-IQ1_M, UD-Q2_0, UD-IQ2_XS, UD-Q2_K_XL, UD-IQ3_XXS, UD-Q3_K_XL, "
-                      "UD-IQ4_XS-v31 (or IQ3_XXS: --family qwen --model IQ3_XXS, --family swift --model IQ3_XXS, --family sc117-swift-abl --model IQ3_XXS)", out)
+                      "UD-IQ4_XS-v31 (or IQ3_XXS: --family qwen --model IQ3_XXS, --family swift --model IQ3_XXS)", out)
         self.assertIn("Strata runs ISTA-DASLab's GSQ-RCO files", out)
 
 
@@ -465,7 +465,7 @@ class HipVision(unittest.TestCase):
                     mock.patch.object(setup, "source_hash", lambda paths: vsrc if paths == setup.VISION_SOURCES else src):
                 # an AVX2 CPU whatever the box has: on one without AVX2 (or one whose CPU flags cannot be read) the engine itself
                 # would be rebuilt with an ISA floor
-                quiet(setup.build_engine_hip, {"arch": "gfx1201"}, None, vision)    # (no --hip-prefill-mmq tree)
+                quiet(setup.build_engine_hip, {"arch": "gfx1201"}, "llama", vision)
             return built, json.loads((eng / "BUILD.json").read_text()), (eng / setup.VEXE).exists()
 
     def test_the_cpu_encoder_is_built_once(self):

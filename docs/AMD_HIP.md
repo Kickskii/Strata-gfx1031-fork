@@ -36,17 +36,20 @@ runs are not supported. Use the [package table](#ready-made-packages) to match y
 | RX 7600 XT | gfx1102 | Reported working, not validated |
 | RX 6800 / 6900 series, RX 6700 XT | gfx1030, gfx1031 | Has a package, not tested on a real card ([RDNA2](#rdna2-gfx1030)) |
 | Ryzen AI Max (Strix Halo) | gfx1151 | [STRIX_HALO.md](STRIX_HALO.md) |
+| Radeon 860M / 840M (Ryzen AI 300, Krackan Point) | gfx1152 | Setup builds the engine for it; the matrix-core kernels are the gfx1151 ones (checked on a Radeon 840M, [report](#community-and-older-card-notes)). No model run reported yet |
 | Radeon 780M / 760M | gfx1103 | Linux, opt-in build: [RADEON_780M.md](RADEON_780M.md) |
 | Instinct MI50 / MI60, Radeon VII | gfx906 | Source build, community-tested ([gfx906](#gfx906-instinct-mi50--mi60-radeon-vii-wave64-built-from-source)) |
 
-Strix Point (890M / 880M, gfx1150) and Krackan (860M / 840M, gfx1152) are named and not supported by setup. RDNA1
+Strix Point (890M / 880M, gfx1150) and Krackan (860M / 840M, gfx1152) are the integrated Radeons of the Ryzen AI 300
+line; setup compiles the engine for both (`STRATA_EXPERIMENTAL_GFX1150=0` / `STRATA_EXPERIMENTAL_GFX1152=0` turn one
+off); both are unvalidated, neither has tuned defaults or a tuning table. RDNA1
 (gfx1012) builds by hand: [OLDER_GPUS.md](OLDER_GPUS.md#amd-building-gfx906-and-gfx1012).
 
 <a id="ready-made-packages-023"></a>
 ## Ready-made packages
 
 The Terminal one-liner and `strata update` pick the package whose GPU code covers the card. The app installer
-(`Strata-0.2.28-windows-x64-setup.exe`, `Strata-0.2.28-linux-x86_64.AppImage`) has no engine inside: on its first start the app
+(`Strata-0.2.44-windows-x64-setup.exe`, `Strata-0.2.44-linux-x86_64.AppImage`) has no engine inside: on its first start the app
 downloads the matching package for the card. You can also press **Update engine** in Settings (or run `strata update`).
 
 | Package (variant) | OS | GPU code inside | ROCm |
@@ -128,7 +131,7 @@ reused. The Monitor shows the card's load, VRAM, temperature and power from Linu
 
 ## Windows
 
-Install the [app](INSTALL.md) (`Strata-0.2.28-windows-x64-setup.exe` from the
+Install the [app](INSTALL.md) (`Strata-0.2.44-windows-x64-setup.exe` from the
 [release page](https://github.com/Niko1221/Strata/releases/latest); it downloads the engine for the card), or
 install the [Terminal](INSTALL.md#the-terminal) and run `strata launch`. You need Windows 10 or 11 (64-bit), a supported card
 and a current AMD driver. No ROCm or HIP SDK, no compiler, no admin rights. `START-HERE.bat --backend hip` is a
@@ -158,6 +161,18 @@ source-checkout option for developers, not a way to start the released app.
   slowly but correctly. `STRATA_STACK_ISOLATE=0` runs the engine as before, without the reservation below 1 TiB.
 - **WMMA prompt attention** is opt-in on Windows (`STRATA_HIP_WMMA=1`); it is the default on gfx12 on Linux.
 
+**Memory the system keeps (Qwen4-35B-A3B UD builds, #8413).** On a Windows PC with a discrete card the Control raises setup's
+`--vram-reserve-mib 512` to the engine's own Windows floor for the card (1280 MiB on a 16 GB card, 960 on 10 to 12 GB, 640 on 6 to 8 GB):
+below it Windows pages GPU memory to RAM, and a number on the command line switches the engine's own rule off. It also sets
+`STRATA_RAM_KEEP_GIB` (a fifth of the RAM, 5 to 8 GiB: 7 on a 31 GB PC), so the engine loads its pinned expert arena only if that much RAM
+stays free after it, and raises `--conversation-cache-min-free-mib` to the same number. A `--vram-reserve-mib`, `--ram-keep-gib` or RAM
+mode in the model's own options, or `STRATA_RAM_KEEP_GIB` in its environment (0 for none), wins; `"memory_guard": false` in the run
+config or `STRATA_NO_QWEN4_MEMORY_GUARD=1` turns the three off. On Linux none of this is on by default (the freezes reported there were not RAM
+running out, and the engine already keeps its own 4 GiB and honours container limits); `"memory_guard": true` or `STRATA_QWEN4_MEMORY_GUARD=1`
+asks for the RAM part (the number above and the conversation cache floor) on a discrete card. To record memory during a freeze, start
+`typeperf "\Memory\Available MBytes" "\Memory\Pages/sec" "\GPU Process Memory(*)\Dedicated Usage" -si 2 -o C:\Strata-memory.csv` in a
+separate window before the model: the file is written as it goes and survives the reboot.
+
 **Reporting a Windows AMD run.** Give your card, the driver version (AMD Software > System), the output of the two commands
 below (from the Strata folder, after `set PATH=%CD%\engine\rocm\bin;%PATH%`), the end of `strata-<model>.log`, and the speed
 lines the server window prints for a first answer.
@@ -166,6 +181,12 @@ lines the server window prints for a first answer.
 engine\strata-device.exe --list-devices
 engine\strata-device.exe --selftest
 ```
+
+**Radeon RX 9000 on Windows: starts that hung (#7915, #7967).** A Qwen4 start on a gfx1200 / gfx1201 card now carries `STRATA_VERIFY_ASYNC_LAUNCH=1`, the
+switch the engine already sets for gfx11 and gfx1151: the first verify window is launched from a helper thread, so the thread that serves its doorbells is free.
+Before, about half the cold starts stopped after `captured the 1-token window` and `--batch` deadlocked; with it 10 of 10 starts and 40 to 50 restarts ran. A
+value of your own (`STRATA_VERIFY_ASYNC_LAUNCH=0` in the model's environment) wins, and so does `STRATA_GFX12_DEFAULTS=0`, the engine's off switch for all its gfx12
+defaults (the engine of the next round makes this launch the default itself; Strata passes the same value, so the two agree).
 
 **Building it yourself.** `terminal\tools\hip\build_windows.bat` (Visual Studio 2022 Build Tools with the C++ workload, Python, git; no
 admin, no AMD GPU) installs ROCm from AMD's TheRock wheels into `.rocm-win`, builds, and packages
@@ -194,6 +215,11 @@ the card's name, its architecture and the build's list.
 
 - If CMake cannot find the HIP compiler, add `-DCMAKE_HIP_COMPILER=/path/to/rocm/llvm/bin/clang++`. Use the compiler and
   libraries from the same ROCm installation.
+- Large kernel files take minutes each because the per-architecture fatbinary of one file is linked on one core.
+  `-DSTRATA_HIP_LTO_PARTITIONS=auto` (or a number, e.g. `8`; Clang itself accepts no `auto` here) splits that LTO
+  codegen over that many `ld.lld` partitions. It is off by default, Clang-only, and adds `-flto -fuse-ld=lld` to the
+  HIP flags. Measured on an RX 9060 XT at `gfx1200` only: `native_mmvq.cu` 7.2 -> 4.1 minutes, `iq_kernels.cu`
+  5.4 -> 3.2 minutes (#9971). Runtime performance with it is not measured yet.
 - Do not enable both GPU backends in one build.
 - Linux engine packages: `VARIANT=rx6000 tools/packaging/build_hip_linux.sh`.
 - **A hand-built engine has no tuning table.** The packaged engines carry `tuning/<arch>-hipblaslt-<version>.txt` beside the binary
@@ -292,6 +318,7 @@ not measure the fork on Windows when KV streaming is on, `strata tune` never pic
 line at the start; nothing is refused. If you have an RX 6000 card on Windows and want to help, run it once with `STRATA_SH_STREAM=1` and
 `--kv-resident` and tell us in [#3895](https://github.com/Niko1221/Strata/pull/3895) whether the first request answered, with the card and the driver.
 
+
 ## Speed switches
 
 Switches for the prompt path. A switch you set yourself, to anything, is never overridden by an architecture default. Put
@@ -299,7 +326,7 @@ them in the server config's `env`, or in the shell.
 
 | Switch | Cards | Default | Effect |
 | --- | --- | --- | --- |
-| `STRATA_HIP_WMMA` | gfx12; gfx11 on request | gfx12 Linux: on with int8 KV. Windows and gfx11: `=1` | QSA prompt attention on the matrix cores. `=0` off; `=auto` takes it only for batches of `STRATA_HIP_WMMA_MIN_Q` (64) or more queries. Not bitwise: greedy text can differ from about token 50 on. |
+| `STRATA_HIP_WMMA` | gfx12; gfx11 on request | gfx12 Linux: on with int8 KV. Windows and gfx11: `=1` | QSA prompt attention on the matrix cores. `=0` off; `=auto` takes it for batches of `STRATA_HIP_WMMA_MIN_Q` (64) or more queries, on gfx12 and now also on gfx11 (RX 7000, Strix Halo gfx1151, Radeon 780M); the 64 was measured on the R9700 only. Not bitwise: greedy text can differ from about token 50 on. |
 | `STRATA_PF_FUSED` | gfx12 native IQ packs; integrated gfx11 | gfx12 Linux: on for IQ3_S, IQ3_XXS and Q2_0 gate/up. Integrated gfx11 on Linux (Radeon 780M / 760M gfx1103, 890M / 880M gfx1150, Strix Halo gfx1151): on. IQ2 formats on gfx12, discrete gfx11 and Windows (the Strix Halo on Windows has it in its own set): `=1` | Prompt experts on int8 matrix-core kernels instead of MMQ. `=0` keeps MMQ in a build that has it (the release builds of 0.2.16 and later have none: `=0` there runs the prompt experts on the native int8 kernels, #6251); `STRATA_PF_FUSED_NATIVE=0` keeps MMQ with the flag set. Radeon 780M, Q2_0: prompt x1.30 at 2K tokens and x1.13 at 8K, no change at 300 and 1,000 tokens; forced-token KL against the FP16 path (24 prompts of 2,048 tokens, 64 tokens each) 0.0060 against 0.0054 for MMQ (ratio 1.10, 95% CI 0.93 to 1.37). The 890M / 880M and Strix Halo take it by the same rule and were not run. |
 | `STRATA_SCORES_THREAD` | gfx12, gfx1100 | gfx12: on; gfx1100: `=1` | Exact long-prompt QSA scorer (below). `=0` off. |
 | `STRATA_SELECT_WMMA=1` | gfx12 | Off | Matrix-core block scorer for the QSA top-k; selects slightly differently |
@@ -312,6 +339,18 @@ them in the server config's `env`, or in the shell.
 | `STRATA_PLE_AUTO_RAM=0` | all | On where the RAM fits | Keep the n-gram table in RAM when `--ple-io` was not given (RDNA4: 8K prompt +22.5%, see [RDNA4](#rdna4-gfx1201)); `=0` keeps the direct reads |
 | `STRATA_TOPK_OLD=1`, `STRATA_TOPK_STREAM=0` | HIP | Off | Run the original top-k kernel, or the register kernel in the 90K-135K band |
 
+### Opt-in in-place Q8_0 packing (`STRATA_Q8_INPLACE=1`)
+
+On gfx11 the default `STRATA_Q8_PACKED=1` keeps a second, packed copy of the dense Q8_0 matrices for decode. On Qwen4-35B-A3B
+that copy is 110 matrices and 1,275 MiB of VRAM. When the experts do not all fit on the card, that memory is worth more as expert
+slots. `STRATA_Q8_INPLACE=1` packs the same matrices in place instead: the same decode kernel reads them, so the answers are the
+same bits as with `STRATA_Q8_PACKED=1`, and the start log says `+0.0 MiB VRAM`.
+
+One RX 7900 XTX under Windows 11, engine 0.1.78, nokeepai Qwen4-35B-A3B Q6_K (29.6 GiB of experts), `--kv int8`, MTP `--spec 3`,
+warm server, median of 9 answers of 128 tokens: 5,433 -> 5,923 expert slots, decode 121.2 -> 128.3 tok/s with MTP and
+93.7 -> 97.2 tok/s without, 8K prompt 2,851 -> 3,083 tok/s. A pack with few Q8_0 dense matrices has little to win back (ISTA-DASLab
+IQ3_S: 6 matrices, 51 MiB). It stays opt-in; it was measured on this one card only.
+
 ### Opt-in chunked prompt GDN on gfx11
 
 `STRATA_GDN_CHUNKED=1` runs the prompt's gated DeltaNet recurrence in 16-token chunks on the gfx11 matrix cores, with FP16
@@ -319,7 +358,7 @@ operands and FP32 accumulation, and fuses the output norm. It is off by default 
 token-by-token FP32 recurrence. The CUDA switch of the same name uses a separate FP32 implementation. `=2` is the same as 1
 here.
 
-The HIP path accepts gfx1100, gfx1101, gfx1102, gfx1150 and gfx1151 and prompt chunks of at least 64 tokens. Other cards,
+The HIP path accepts gfx1100, gfx1101, gfx1102, gfx1150, gfx1151 and gfx1152 and prompt chunks of at least 64 tokens. Other cards,
 shorter chunks, an output row stride not divisible by eight, and `STRATA_GDN_REC_HEADS` use the existing recurrence. Speed
 and numerical checks were run on gfx1151 only.
 
@@ -385,6 +424,19 @@ Windows or other ROCm versions.
 Merge the field into the existing config (this is not a complete run config), change one setting at a time, restart the
 engine, and remove it to go back. If the engine runs in a systemd unit, limit it with `MemoryMax`, never `MemoryHigh`:
 `MemoryHigh` counts the page cache that `--mmap-experts` reads from.
+
+**RX 6000 cards (gfx103x) with a large CPU expert complement (#9873).** On a discrete RDNA2 card the engine maps tens of GB
+of host memory through KFD SVM for the experts that stay in RAM. With the IOMMU in Translated mode the kernel's DMA address
+allocator can exhaust itself: `kfd_svm: svm_range_dma_map_dev: failed -12 dma_map_page` repeats tens of thousands of times,
+followed by segfaults and, in the reported case, a kernel oops and a frozen machine. The engine now sets
+`GPU_PINNED_MIN_XFER_SIZE` by default on discrete gfx103x under Linux (pageable copies go through the runtime's staging buffers
+instead of becoming userptr mappings), which keeps most fresh copies off the SVM DMA-map path; the registered expert arena
+itself is still a userptr by design. If the flood still appears, boot with `iommu=pt` (IOMMU Passthrough): it was clean for a
+full day of the same load on the reported RX 6650 XT (62 GiB RAM, Ubuntu 24.04, kernel 7.0.0-44). `HSA_USERPTR_FOR_PAGED_MEM=0`
+is the in-process fallback; it cost about 8-11% decode throughput on that machine (44.7 against 48.7-50.1 tok/s) with
+`iommu=pt` already on, so it is not the default. One RX 6650 XT is one machine; gfx1032 has no other report yet. If you see
+the `failed -12` flood, send the kernel log excerpt, `dmesg | grep -i iommu`, and whether `iommu=pt` or
+`HSA_USERPTR_FOR_PAGED_MEM=0` cleared it.
 
 ## RDNA4 (gfx1201)
 
@@ -489,8 +541,9 @@ is not the default. A newer `linux-firmware` is the likely cure and is a host ch
 
 ## Community-validated cards
 
-Run by their owners, not on the maintainers' machines. Setup accepts them like gfx1100 and gfx1201. A hipBLASLt table ships
-for gfx1200; gfx1101 has none (make one with [Tuning table](#tuning-table) and compare the prompt speed).
+Run by their owners, not on the maintainers' machines. Setup accepts them like gfx1100 and gfx1201. hipBLASLt tables
+ship in `terminal/tools/hip` for gfx1200 (`100202`) and gfx1101 (`100401`, hipBLASLt 1.4.1); other hipBLASLt versions
+have none (make one with [Tuning table](#tuning-table) and compare the prompt speed).
 
 > **Measured on:** the machine in each row, Coder IQ1_M, MTP, owner-calibrated tables.
 
@@ -509,6 +562,15 @@ The shipped gfx1200 table (`gfx1200-hipblaslt-100202.txt`) against plain hipBLAS
 | 130,091 tokens | 719 tok/s | 363-370 tok/s | 1.98x |
 
 ## RDNA2 (gfx1030)
+
+**A distribution's rocBLAS with only generic RX 6000 kernels.** Fedora 45's rocBLAS 10.2 ships the gfx1030..1036 kernels
+only for the generic target `gfx10-3-generic` and looks for files named after the card (`*gfx1030*`). It finds none,
+and an engine built against it stops at its first prompt with `prefill gemm: cublasGemmEx: cuBLAS status 6` after a
+`rocBLAS warning: No paths matched ... gfx1030`. The server works around it: it makes a folder of links where the
+generic files also answer to the card's names (in `~/.cache/strata/rocblas-generic`) and points `ROCBLAS_TENSILE_LIBPATH`
+at it, and says so at start. A `ROCBLAS_TENSILE_LIBPATH` you set yourself is kept. The released packages carry their
+own rocBLAS and are not affected. Measured on an RX 6900 XT (HIP 0.1.78, 2026-12-09): a 4K prompt at 478 tok/s and
+16K at 509 through the server, with the links.
 
 The RX 6800 / 6800 XT / 6900 XT / 6950 XT run the same kernels: wave32 and 64 KiB of LDS per workgroup. RDNA2 has no
 `v_dot4_i32_iu8`, so `dp4a` uses the plain signed `v_dot4_i32_i8` (`__builtin_amdgcn_sdot4`). There is no WMMA; the QSA scorer
@@ -572,584 +634,123 @@ Other gfx103x and RDNA2-adjacent cards (community reports):
 | gfx1030, Radeon Pro V620 32 GB, Windows 11 | Windows names it "AMD Radeon Pro V620", which no name rule maps; setup and Control read its PCI id 0x73A1 as gfx1030. Ryzen 7 7840HS, 62 GB RAM, driver 32.0.12033.5037, the card on a 2.8 GB/s host-to-device link (the engine's PCIe probe). GSQ-RCO IQ2_XS, `--max-context 262144 --kv k8v4 --kv-resident 32768`, MTP with `--spec 4 --spec-min-p 0.5`, `--conversation-cache-mib 23000`, a speed-projection control vector (`--cvec-mode project`). Engine 0.1.41: decode 47-60 tok/s, prompts of 43K-118K tokens 308-324 tok/s. Engine 0.1.44.1: decode 39-55 tok/s; a 20K-token prompt 395 tok/s; with `STRATA_HIP_PROMPT_F16=1`, prompts of 44K and 46K tokens 650 and 534 tok/s. Read from the server log, not a benchmark run |
 | gfx1032, RX 6600 / 6600 XT / 6650 XT (#1375) | Unvalidated. In the ready-made RX 6000 engine from 0.2.16 (built, not tested on a real RX 6600). One RX 6650 XT 8 GB (Fedora, ROCm 7.1.1) built the engine for gfx1032 and served a model end to end; no parity or KL run. Ran under Windows as the helper expert GPU of an RX 6800 ([SECOND_GPU.md](SECOND_GPU.md)): +8-18% decode over the 6800 alone. |
 | gfx1150, Radeon 890M (#1217) | Builds and runs as an unvalidated target. MINISFORUM N5 PRO, 96 GB, TheRock ROCm 7.14.1, IQ3_XXS: decode 15-19 tok/s, prompts 125-130 tok/s on plain hipBLAS and 1.5-1.7x faster with `gfx1150-hipblaslt-100401.txt`. Setup does not install for it: build with `-DCMAKE_HIP_ARCHITECTURES=gfx1150` and point `STRATA_HIPBLASLT_TUNING` at the table. [Report](bench-results/2026-10-07-community-gfx1150/README.md). |
-| gfx1152, Radeon 860M / 840M (#1625) | Builds with a warning; portable kernels; no report; setup does not install for it |
+| gfx1152, Radeon 860M / 840M (#1625) | Builds and runs as an unvalidated target; setup installs for it (the same RDNA 3.5 kernels as gfx1151; the engine compiles for `gfx1152` and the wave32 16x16x16 WMMA fragments are the gfx11 form, checked on a Radeon 840M of a Ryzen AI 5 340 with AMD's ROCm 10.2 apt packages, December 2026). No model run reported |
 
 On Windows, setup's ready-made engine runs an RX 6800 beside a 780M iGPU (HIP numbers the RX 6800 as 1).
 
-### Fork-only: gfx1030 on 2x Radeon PRO V620 (opt-in switches and measurements)
+## RX 7900 XT, Navi 22 cards, RX 6800, RX 6800 XT and RX 6900 XT: the opt-in `STRATA_RDNA23` path
 
-Fork text (not upstream): the RDNA2 switches and numbers measured on this fork's 2x Radeon PRO V620 (gfx1030) rig. Every
-switch below is opt-in unless it says otherwise. Items that name the MMQ prompt path (`STRATA_PF_DIRECT`, the `STRATA_MMQ_*`
-build options, the llama.cpp patches in `engine/third_party/llama.cpp-patches`) describe the fork's MMQ prompt path, which
-upstream removed in own-stack step 10; they apply to a build that carries that path again.
-On Linux, use `./setup.sh --backend hip --hip-prefill-mmq /path/to/llama.cpp` to build that path.
-Setup applies the fork patches to that checkout and remembers it for rebuilds. Pass `--hip-prefill-mmq off` to switch back.
+`STRATA_RDNA23=1` turns on a set of speed changes measured on an RX 7900 XT (gfx1100) and an RX 6700 XT (gfx1031) with a Zen 5
+host (AVX-512). It is off by default; unset or `0`, the engine runs as without it. It applies to the RX 7900 XT (gfx1100), to the
+three desktop Navi 22 cards (RX 6700 XT, RX 6750 XT, and RX 6700 on gfx1031), and to the RX 6800, RX 6800 XT and RX 6900 XT
+(gfx1030, [RX 6800 XT](#rx-6800-xt-gfx1030), [RX 6800](#rx-6800-gfx1030)), which take the RX 6700 XT's RDNA2 path: the card must
+name itself "RX 7900 XT", "RX 6700 XT",
+"RX 6750 XT", "RX 6700", "RX 6800", "RX 6800 XT", or "RX 6900 XT" (an XTX or a laptop chip with the same PCI ID is refused;
+the PCI ID counts only when the driver reports no model name). On two RX 6900 XT (gfx1030, 80 CUs / 40 WGPs, 16 GB) with a layer
+split and a Zen 3 host (AVX2): Qwen4-35B-A3B UD-IQ4_XS prompt read +50% at 32K to +104% at 4K over the default path, decode +1 to +6%
+([details](bench-results/2026-12-16-rdna23-rx-6900-xt/README.md)). Any other card, NVIDIA included, prints one refusal line and runs
+the default paths. The AVX-512 expert rows and the q4lite CPU expert pool run only on a CPU with AVX-512; an AVX2 CPU keeps the
+default code for those. The `strata` CPU prompt share that the switch arms on the Navi 22 cards (`STRATA_RDNA23_NO_PF_SHARE` below)
+runs on an AVX2 CPU too, with the AVX2 expert kernels. On an RX 6700 with a Ryzen 7 5700X3D (AVX2) it computed about half of the
+missed experts of an 80K and a 128K prompt and took 10% and 22% off their prompt time (the n-gram reads left out); under EXACT it
+computed none.
 
-- **`STRATA_RDNA2_SGEMM=1`, measured (the table row above):**
-  The exact calls on the card (opA = T, opB = N, FP32 out): N 10240 x T 8192 x K 2560 86.7 -> 27.7 ms including
-  the widening; N 320 x T 8192 x K 10240 (BF16) 10.9 -> 7.5 ms. Against a float64 reference on random inputs in
-  [-1, 1], the SGEMM route is as close as or closer than the native call on all 10 FP16 / BF16 shapes checked; the
-  two differ by at most 4.3e-6 of the largest output. A 9-task code-repair benchmark (the model patches seeded bugs
-  in a browser game until 38 browser checks pass) solved 9/9 on the first try with both, model time 458 -> 374 s.
-  With the switch on and `STRATA_HIP_PROMPT_F16` unset the SGEMM route runs; with `STRATA_HIP_PROMPT_F16=1`
-  the FP16 route above runs first and the SGEMM route takes the products it leaves (`beta != 0`). Same RX 6800, one
-  session, fresh 12K-token prompts: native 310, SGEMM 439, FP16 (#835) 494 tok/s; `STRATA_F16_RANGE=1` on the Coder
-  IQ1_M peaked at 105.3 (activations) and 424.8 (FP16 outputs) with nothing beyond 65504, and the repair benchmark
-  solved 9/9 on the first try with both (model time 374 s SGEMM, 307 s FP16). The SGEMM route is the slower of the
-  two; no value passes through FP16, so it has no 65504 limit to stay under. It is not bit-identical to the native
-  call (at most 4.3e-6 of the largest output apart), which can flip a near-tied greedy token like any such change.
-- **rocBLAS solution table** (for the `STRATA_HIP_PROMPT_F16=1` route above; with it off, nothing runs through the
-  table): rocBLAS picks the kernel for each of those FP16 GEMMs from its own table by shape, and
-  on gfx1030 that pick is far from the best kernel the library holds for some shapes: the GDN input projection
-  (N = 10240, K = 2560) below about 1,150 tokens runs at 5 TFLOPS where the best of rocBLAS's own 237 solutions for the
-  same shape runs at 32-38 (7x; the kernel choice flips at T = 1152). `tools/hip/tune_rocblas` enumerates the library's
-  solutions per shape and token bucket, checks each against the default kernel's output and writes the winners as
-  `tools/hip/<arch>-rocblas-<version>.txt`; the engine reads the table through `STRATA_ROCBLAS_TUNING` (a file, or
-  the directory, from which it takes the file of its own rocBLAS build) and runs those solutions in place of rocBLAS's
-  choice, the default kernel for every shape without a row. Solution indices are valid for one architecture and one
-  rocBLAS build (the full version string, `5.6.0.8d1ae90e` for ROCm 10.0.0's), and the engine refuses any other
-  table. Shipped: `gfx1030-rocblas-5.6.0.8d1ae90e.txt` (ROCm 10.0.0, the `/opt/rocm` setup installs on Ubuntu), measured
-  on an RX 6900 XT. Other gfx1030 cards (RX 6800 / 6800 XT / 6950 XT, Radeon PRO W6800 / V620) run it as well - the
-  indices are valid on every gfx1030 - but have fewer CUs or other clocks, so their own table may pick differently;
-  `tune_rocblas` makes one in about 5 minutes ([Tuning table](#tuning-table)), and a report of what it changed is welcome. Setup
-  points the engine at the directory when a table for the card's architecture exists, and the engine's log says
-  `rocBLAS tuning enabled (... rows ...)` or why not. Measured on the 2x RX 6900 XT machine above (one card, #835 +
-  this, `STRATA_PREFILL_TIMING=1`, temperature 0, the same answers with and without): a 799-token prompt's GPU time
-  3,329 -> 2,985 ms (the GDN projections 443 -> 177 ms, `hc read` 270 -> 77), 495 tokens 2,477 -> 2,139 ms (365 ->
-  146), 8,874 tokens 11,978 -> 11,459 ms (the 682-token tail chunk's projections, `hc read` 1,200 -> 898); a
-  1,108-token prompt did not change (3,391 -> 3,395 ms): its GDN time fell 598 -> 201 ms and the whole saving
-  reappeared as `wait copy`, the experts' PCIe transfer, which bounds that prompt. Per-run lines and the tuner's
-  summary: [bench/results/2026-10-05-rdna2-rocblas-table](bench-results/2026-10-05-rdna2-rocblas-table/README.md). Decode does not use these GEMMs and is unchanged. See [Tuning
-  table](#tuning-table) for making a table for another rocBLAS build.
+It changes the answers in the last bits. `STRATA_RDNA23_EXACT=1` (with `STRATA_RDNA23=1`) keeps the parts that are meant to give
+the same bits as the default kernels and leaves the lossy ones off: on a q4lite (`strata-q4-lite`) prompt the CPU takes no expert
+the GPU would run on its matrix cores, on `strata` the adaptive expert overlap (`STRATA_ADAPT_OVERLAP` / `_RESIDENT`) is not
+turned on, and the drafter's reduced vocabulary is off. EXACT means the same greedy answers and the golden test's top-1 and KL
+inside its band, not bit for bit. What still differs from the switch-off path:
 
-- **Decode IQ expert gate/up (`STRATA_EXP_IQ2S=1`, opt-in):** use with `STRATA_EXP_MODE=8`. It covers
-  IQ2_S, IQ3_XXS and IQ3_S gate/up. IQ2_S's shared codebook holds two-bit magnitude selectors; a byte
-  permutation forms the signed weights. IQ3 uses a small sign-mask table. Activations are read from global
-  memory. Unset or `0` keeps the original kernel. Set it before starting the engine. On one PRO V620 (gfx1030),
-  Linux, the 24-layer lab at 4 tokens x 10 experts gave gate/up per layer (IQ4_NL-down pair): IQ2_S
-  84.4 -> 73.0 us, IQ3_XXS 87.6 -> 77.1, IQ3_S 89.7 -> 84.0. Small IQ3 calls now keep the original
-  kernel: IQ3_XXS with up to 10 entries and IQ3_S with up to 20 entries. This pack uses ten entries per token.
-  That restores IQ3_S at 1 token from 42.3 to 40.1 us, and at 2 tokens from 60.5 to 60.4 us.
-  All 240 cases at 1–8 tokens match both the original q8_1 intermediate and final output bit for bit.
-  [Before/after timings, two-GPU probe rows and limits](bench-results/2026-10-20-gfx1030-iq2s-decode/README.md).
-  Other HIP cards, Windows, CUDA and SYCL were not tested.
+- the AVX-512 expert rows of the `strata` CPU prompt share use the C library's `expf` where the GPU expert uses the GPU's `__expf`,
+  so a SiLU can differ in the last bit;
+- these RDNA23 defaults are believed to give the same bits but are not gated by EXACT and have no identity gate yet:
+  `STRATA_FUSE_HITS`, `STRATA_ONE_TOKEN_COMMIT`, `STRATA_QFUSE_HC`, `STRATA_I8_DEFER`, `STRATA_GU_NT512`, `STRATA_PF_SHARE_OWN`,
+  `STRATA_KQ_SPLIT` and the tile-8 int8 kernels for K-quants.
 
-- **Decode Q2_0 expert down (`STRATA_EXP_DOWN=1`, opt-in, HIP):** for the 2560-by-640 expert shape.
-  A small shared lookup table expands packed weights into signed bytes. The kernel reads activations directly
-  from global memory and processes eight rows per warp. Unset or `0` keeps the existing down path.
-  On one PRO V620 (gfx1030), Linux, the 24-layer lab behind IQ2_S gate/up gave down per layer:
-  T=1 20.1 -> 12.8 us, T=4 44.8 -> 40.7 us, T=8 74.8 -> 66.3 us. All Q2_0 rows at T=1–8 improved.
-  The measured base uses `STRATA_EXP_MODE=8`, `STRATA_EXP_IQ2S=1`, `STRATA_EXPERT_DOWN_L=1`, and `STRATA_TSUM=1`.
-  All 240 hash cases match the original q8 intermediate and final output bit for bit.
-  [Part 2 timings, probe rows and limits](bench-results/2026-10-20-gfx1030-iq2s-decode-part2/README.md).
-  Other cards, shapes and model packs were not tested.
+The other switches act only when `STRATA_RDNA23=1` took the card:
 
-- **IQ prompt expert tiles (`STRATA_PF_IQ2S=1`, `STRATA_PF_IQ3=1`, opt-in, gfx103x):** 256 weight rows by
-  16 token rows, scalar activation loads and packed signs. The switches cover IQ2_S and IQ3_XXS / IQ3_S,
-  respectively; unset keeps MMQ. With MMQ's q8_1 activations every tested output matched bit for bit
-  (`hip_prefill_iq{22,18,21}_*` CTests). On one PRO V620, Linux, amdclang 24 from `/opt/rocm`, best of five after
-  warmup, 16 experts x 40 rows, W[1280 x 2560]: IQ2_S 9.9 -> 11.2 T MAC/s, IQ3_XXS 10.6 -> 12.3,
-  IQ3_S 10.5 -> 11.4; at 320 rows: 13.4 -> 16.0, 15.7 -> 17.6, 15.6 -> 16.9. On 2x PRO V620 with
-  `sc117-abl-iq3_s`, `strata_bench.py --runs 1`, two baselines and one IQ2_S run: 4K 1,897-1,902 -> 1,937 tok/s,
-  16K 2,511-2,520 -> 2,546. Adding IQ3 in a separate A/B: 4K 1,930-1,932 -> 1,958, 16K 2,527-2,556 -> 2,570;
-  that extra gain is close to run variation. Both prompt answers started with “The”. The pack has no IQ2_S / IQ3
-  down matrix: K=640 cannot hold 256-value blocks, so down parity uses K=768. Other GPUs, Windows, CUDA, SYCL,
-  longer prompts and end-to-end residual identity were not tested.
-  Tried on the same kernels and dropped (2026-10-20, one PRO V620, `hip_prefill_expert_bench`, every variant the
-  same bits as the 16-row tile, gate+up 16 experts x 40 / 80 / 320 rows): 8, 12, 24 or 32 token rows a tile instead
-  of 16 (IQ3_S 11.4 -> 9.8 / 10.6 / 10.7 / 9.4 T MAC/s at 40 rows; 24 rows gains 5% on IQ2_S at 320 rows only); two
-  weight rows a thread on 128 threads (9-12% slower); the kernels compiled for 64-lane waves in a translation unit
-  of their own (`-mwavefrontsize64`, 5-12% slower). End to end the two switches are still worth having on: on 2x
-  PRO V620 with `STRATA_HC_DOWNSK=8 STRATA_HC_UPMIX16=1 STRATA_PF_NOWIDEN=1` and the strata-sync base settings
-  (which leave them off), alternated, `--runs 1`: 4K 1,976.3 / 1,976.0 -> 2,045.6 / 2,047.9 / 2,032.3 / 2,045.4
-  tok/s, 16K 2,622.0 / 2,619.4 -> 2,700.6 / 2,702.7 / 2,698.9 / 2,697.0 (+3.4%, +3.0%). `STRATA_PA_DOT4_CFG=16` on top
-  of that loses: 1,967.1 / 1,967.4 and 2,587.7 / 2,589.2 (-3.7%, -4.1%). With the IQ tiles on, the routed experts' gate / up are
-  still the largest GPU phase of the first stage on a 16K prompt (1,065 of 5,434 ms).
+| Switch | Engine | Default under `STRATA_RDNA23=1` | Effect |
+| --- | --- | --- | --- |
+| `STRATA_RDNA23_CPU_MOE=0` | strata-q4-lite | on | No hybrid CPU / GPU experts (the AVX-512 CPU pool takes the experts that live in RAM for short chunks) |
+| `STRATA_RDNA23_THREADS=N` | strata-q4-lite | physical cores, at most 16 | Threads of that CPU pool (1 to 64) |
+| `STRATA_RDNA23_HC=0` | strata-q4-lite | on | No fused 8-bit hyper-connection decode read |
+| `STRATA_RDNA23_MTP=0` | strata-q4-lite | on | No RDNA23 drafter settings (eager verify windows, the spec K and lookup below) |
+| `STRATA_RDNA23_SPEC_K=N` | strata-q4-lite | `--spec`, 3 when `--spec 2` and experts live in RAM | Draft length (1 to 8) |
+| `STRATA_RDNA23_LOOKUP=N` | strata-q4-lite | 3 | Lookup draft minimum match when `--lookup` was not given; `0` keeps the `--lookup` default |
+| `STRATA_RDNA23_PF_DIRECT=0` | strata-q4-lite | on (7900 XT) | No direct code-list prompt experts |
+| `STRATA_RDNA23_PF_STAGE=0` | strata-q4-lite | on | No VRAM stage buffer for prompt experts that live in RAM |
+| `STRATA_RDNA23_PF_STAGE_MB=N` | strata-q4-lite | 160 (at least 32) | Size of that stage buffer; it is added to the VRAM reserve unless `--vram-reserve` was given |
+| `STRATA_RDNA23_PF_HEADROOM_MB=N` | strata-q4-lite | 128 (at least 64) | VRAM the stage buffer leaves free when the card is short |
+| `STRATA_RDNA23_RDNA2_PF=0` | strata-q4-lite | on (6700 XT) | No RDNA2 prompt kernels for chunks of 16+ tokens (EXACT already leaves out the lossy ones: the dense matrix-core floor 16 and the 6700 XT expert rows) |
+| `STRATA_RDNA23_NO_PLE_MMAP=1` | strata-q4-lite | the n-gram table is mapped | Read the n-gram table as without the switch |
+| `STRATA_RDNA23_SELFTEST=1` | strata-q4-lite | off | Print the CPU pool's self-test (the AVX-512 pool against the scalar CPU expert, bit for bit; the GPU is not part of it) and exit; also `--rdna23-selftest` |
+| `STRATA_RDNA23_NO_PF_SHARE=1` | strata | the CPU prompt share is armed on the Navi 22 cards | No CPU share of the prompt experts |
+| `STRATA_RDNA23_FORCE_7900_SHARE=1` | strata | off | Arm that CPU share on the 7900 XT too |
+| `STRATA_RDNA23_NO_I8_CPU=1` | strata | on | No int8 CPU expert pairs in the CPU prompt share (under EXACT they run only for chunks of 1,536 tokens or more) |
+| `STRATA_RDNA23_KEEP_PCIE=1` | strata | `--pcie-frac 0` when not given | Keep the default `--pcie-frac` (missed experts may run on the GPU over PCIe); EXACT keeps it too |
+| `STRATA_RDNA23_SPEC=N` | strata | `--spec` | Draft length with `--mtp` (2 up to the verify width) |
+| `STRATA_RDNA23_MTP_SUB=1` | strata | on, off under EXACT | Take the drafter's reduced vocabulary under EXACT too |
+| `STRATA_RDNA23_NO_MTP_SUB=1` | strata | on | No reduced drafter vocabulary |
+| `STRATA_RDNA23_PLE_QD=N` | strata | 256 when `--ple-inflight` was not given | n-gram table reads in flight (1 to 1024) |
 
-- **Q4_0 / Q4_1 prompt experts on 256 x 32 tiles (`STRATA_PF_Q4_WIDE=1`, opt-in, gfx103x):** a plain Q4_0 GGUF's
-  prompt experts do not go through rocBLAS or llama.cpp's MMQ on RDNA2 but through Strata's own int8 kernel
-  (`src/prefill/moe_q4.cu`, on by default there, `STRATA_PF_Q4=0` turns it off). Its 64 x 32 tile waits on shared
-  memory: every 4 dots need a 16-byte read of activations from LDS. With the switch the Q4_0 products read a tile's
-  token rows through scalar loads instead (no shared memory, no barrier), fold the zero point into the weight bytes,
-  and give each thread one weight row against 32 token rows; the Q4_1 products keep shared memory and put two weight
-  rows on a thread. The output is the same, bit for bit (`hip_prefill_q4_parity` compares every output of both
-  shapes; a 3.2K-token prompt's final residuals, `STRATA_PREFILL_DUMP_R` with the CPU share off, are the same file
-  with and without). Measured on 2x Radeon PRO V620 (gfx1030, 32 GB each, Ryzen 9 9950X, 92 GB, Linux, ROCm in
-  `/opt/rocm`, rocBLAS 5.8.0), this branch: the kernel alone, 16 experts x 320 token rows, gate+up 6.4 -> 22.3 T MAC/s,
-  down 6.2 -> 23.6 (Q4_0) and 7.6 -> 15.9 (Q4_1) - llama.cpp's MMQ on the same card and shapes runs its i-quant
-  kernels at 13-18 (`hip_prefill_expert_bench`). End to end, bartowski's Swift Q4_0 on both cards (`--layer-split 24`,
-  the `q4_0-stage13-q.json` settings, `tools/strata_bench.py --runs 1`, the same day, two runs each): a 4K prompt
-  1,083-1,090 -> 1,294-1,298 tok/s, a 16K prompt 1,393-1,398 -> 1,595-1,597 tok/s; decode unchanged. With
-  `STRATA_PREFILL_TIMING=1` the 16K prompt's `gemm gate/up` fell 2,556 -> 888 ms and `gemm down` 1,227 -> 386 ms of a
-  10.4 s timeline; about a quarter of that saving came back as waiting for the streamed experts' copies
-  (`embed+steps` and `wait copy`, +600 ms), which is what bounds that prompt now. An i-quant pack does not use this
-  kernel and is unchanged (IQ3_S: 1,400 / 1,830 tok/s without, 1,406 / 1,833 with). Not measured: one card, a
-  gfx1031 / gfx1032 card, Windows.
+Two existing settings change with it: `STRATA_Q4_OPT` (the qwen4-opt kernels of a HIP q4_lite build run only on these cards with
+`STRATA_RDNA23=1`; `STRATA_Q4_OPT=0` turns them off) and `STRATA_KQ512_MIN` (the token floor of the AVX-512 CPU expert rows is 1
+instead of 8).
 
-- **The dense projections around the rocBLAS GEMMs (`STRATA_DQ8=1`, `STRATA_HC_GATED16=1`, `STRATA_HC_DOWNINJ=1`,
-  opt-in):** `STRATA_DENSE_TIMING=1` (debug) prints, per prompt, the GPU time of every dense projection by step and
-  shape. On 2x Radeon PRO V620 with the IQ3_S pack at 2048-token chunks the large products already run at rocBLAS's
-  best (N 10240 K 2560 at 35 TFLOP/s, N 2560 K 6144 at 31, N 6144 K 2560 at 34, N 10240 K 320 at 32), so a kernel of
-  our own for them had nothing to win; the time was around them. (1) `STRATA_DQ8=1`: the dequantization of Q4_0, Q5_0,
-  Q4_K, Q5_K, Q6_K and IQ4_XS weights with four threads per 32-value group and one 16-byte store each, as Q8_0
-  already ran. The same bits (`hip_dq8_parity`: every type into FP16, BF16, FP32 and padded FP16). A 10240 x 2560
-  Q6_K weight: 1.42 -> 0.08 ms, which was 2.0 ms in front of a 3.0 ms GEMM in every GDN layer of every chunk; the
-  other types 0.11 -> 0.06-0.07 ms. (2) `STRATA_HC_GATED16=1`: the hyper-connection up projection's T x 10240 FP16
-  output is not widened in place; the mix widens each value as it reads it. The same bits. (3)
-  `STRATA_HC_DOWNINJ=1`: the down (N 320) and inject (N 4) projections, which read the same T x 10240 image, as one
-  N 324 product; it takes what N 320 takes, and the N 4 product cost 0.19 ms on its own. Another rocBLAS kernel may
-  run, so the sums can round differently: against an FP64 reference of the same FP16 operands both sequences are at
-  rel L2 3.1e-4 for silu(down) and 2.0e-4 for inject (`hip_hc_read_parity`, which also checks (2) bit for bit). The
-  table gained rows for N 324 K 10240, and for the GDN alpha / beta projections as the engine calls them (N 48 into
-  rows of 96: `ldy` 96 had no row, so they ran the default kernel, 0.123 -> 0.056 ms at 2048 tokens). End to end, a
-  3K-word prompt's final residuals (`STRATA_PREFILL_DUMP_R`, the CPU share off) are the same file with (1) + (2);
-  with (3) and the new rows they differ by rel L2 3.5e-2, where the new rows alone give 4.2e-2 and running without
-  the table 3.3e-2 (any change of a GEMM's summation order moves them that far), and the answer's text is the same.
-  Measured on 2x Radeon PRO V620 (gfx1030, 32 GB each, Ryzen 9 9950X, 92 GB, Linux, ROCm in `/opt/rocm`, rocBLAS
-  5.8.0), this branch, `--layer-split 24`, the `iq3_s-stage13-q.json` settings plus `STRATA_PA_DOT4=1
-  STRATA_GDN_HEAD=1 STRATA_GDN_PP=2 STRATA_GDN_NOY=1` in both arms, `tools/strata_bench.py --temperature 1.0 --top-p
-  0.95 --top-k 20 --runs 1`, the same night, two runs each: a 4K prompt 1,497-1,499 -> 1,600-1,602 tok/s, a 16K
-  prompt 1,963-1,964 -> 2,094-2,099 tok/s; with (1) + (2) only, one run: 1,588 / 2,082. Of the first stage's
-  8.62 s of marked GPU time on the 16K prompt (8.04 s with all three), dequantization fell 386 -> 53 ms, the hyper-connection GEMMs + widening
-  + mix 812 -> 660 ms. bartowski's Swift Q4_0 (its dense weights are Q4_0 and Q8_0, which were not slow), one run
-  each: 1,136 -> 1,157 and 1,468 -> 1,489 tok/s. Decode does not use these paths. Not measured: one card, another
-  gfx103x card, Windows, K-quant expert packs; tried and dropped as measured no gain: one GEMM for the GDN qkv + gate
-  projections (both already at 34-35 TFLOP/s), a retune of N 640 / N 512 at 2048 tokens (best 0.283 against the
-  default's 0.285 ms; 0.201 against 0.218).
-- **The hyper-connection products on v_dot2 (`STRATA_HC_DOWNSK=8`, `STRATA_HC_UPMIX16=1`, opt-in, gfx103x, the
-  FP16 prompt path):** two hand-written FP16 GEMMs on `v_dot2_f32_f16` that read the BF16 weights as they are
-  (each value converted in the kernel as the FP16 path converts it, so no conversion pass and no FP16 copy).
-  (1) `STRATA_HC_DOWNSK=<S>`: the [down; inject] product of `STRATA_HC_DOWNINJ` (N 324, K 10240) with K split in
-  S parts (S divides 10240 into 64-value steps: 1, 2, 4, 5, 8, 10, 16 or 20; the other values up to
-  31 run `STRATA_HC_DOWNINJ`'s product). rocBLAS's best kernel for that shape runs at 17 TFLOP/s here, because at 2048 tokens its tiles make
-  about 48 workgroups for 72 compute units; rocBLAS's own split (strided batched, FP16 in, FP32 out) has no tuned
-  kernel on gfx1030 and ran 1.8-3.2 ms. Here each workgroup sums a 128 x 112 tile of one part in FP32 into `gated`,
-  and the SiLU kernel adds the S parts in order and rounds each output to FP16 as the FP16-out GEMM does. S = 8:
-  down + inject + SiLU at 2048 tokens 0.778 -> 0.563 ms (`hip_hc_downsk_parity --bench`; 1024 tokens 0.412 ->
-  0.329, 4096 tokens 1.231 -> 1.056); in the engine (`STRATA_DENSE_TIMING=1`, first stage, 16K prompt) the
-  product went from 0.832 ms plus 0.051 ms of weight conversion and 0.022 ms of widening to 0.587 ms. (2)
-  `STRATA_HC_UPMIX16=1`: the up projection (N 10240, K 320) with the mix as its epilogue, as `STRATA_HC_UPMIX` does
-  on gfx11 and CUDA: a thread sums 8 tokens x 8 rows (2 outputs with their 4 streams), rounds each sum to FP16 and
-  runs `gr_mix_r`'s arithmetic in its order, so the T x 10240 `gated` image is not written nor read back. Up +
-  mix at 2048 tokens 0.686 -> 0.606 ms, 4096 tokens 1.507 -> 1.175 (`hip_hc_upmix16_parity --bench`; at 1024
-  tokens 0.287 -> 0.293, no gain). Both change only the order of the FP32 sums: against an FP64 reference of the
-  same FP16 operands the outputs are as far as the default's (silu(down) rel RMS 3.0-3.2e-4 in both, inject
-  1.7-2.1e-4, `mixed` 5.7-6.1e-5), finite, and the same bits run to run; 0.4-0.6% of the FP16 SiLU values and 0.3%
-  of `mixed` differ from the default's. A 3K-word prompt at temperature 0 (the CPU share off): the final residuals
-  are the same bits run to run without the switches, 4.0e-2 (rel L2) from them with (1), 3.5e-2 with (1) + (2) -
-  what any change of a GEMM's summation order does (see the paragraph above); the answer's text is the same with
-  (1) + (2), and with (1) alone it takes another word from its 21st on (both read well). Measured end to end on 2x Radeon PRO V620 (gfx1030,
-  ROCm in `/opt/rocm`, rocBLAS 5.8.0), the IQ3_S abliterated pack, `--layer-split 24`, the coordinator's base
-  settings (with `STRATA_HC_DOWNINJ=1`, `STRATA_HC_GATED16=1` and the rocBLAS table) in every arm,
-  `tools/strata_bench.py --temperature 1.0 --top-p 0.95 --top-k 20 --runs 1`, the arms alternated on one binary:
-  without the switches a 4K prompt 1,888.5 / 1,892.5 / 1,886.8 / 1,890.6 tok/s and a 16K prompt 2,505.0 / 2,506.3 /
-  2,499.8 / 2,504.3; with (1) 1,912.6 / 1,920.1 / 1,913.2 and 2,540.7 / 2,552.6 / 2,532.4 (+1.4%, +1.5%); with (1)
-  + (2) 1,849.3 / 1,933.5 / 1,934.7 / 1,939.1 and 2,572.4 / 2,566.2 / 2,561.7 / 2,567.3 (+2.4% on the 4K prompt
-  without its one low run, the first after a rebuild and not explained, and +2.5% on the 16K). With `STRATA_DENSE_TIMING=1` the first
-  stage's marked GPU time on the 16K prompt went 6,779 -> 6,644 (1) -> 6,549 ms (1) + (2); the up projection, its
-  weight conversion and the mix 0.79-0.83 ms -> 0.65 ms a half.
-  Kernel shapes tried for (1) at 2048 tokens: 16 x 7 sums a thread on 8-byte LDS reads 0.53 ms; 8 x 7 sums
-  0.56-0.58; 16-byte reads 0.58; 64 x 112, 256 x 112, 128 x 168 and 128 x 84 tiles 0.60-0.70; padding the
-  20,480-byte row strides of X and W changed nothing; double-buffered LDS spilled registers; the same kernel built
-  for 64-lane waves (`-mwavefrontsize64`) ran 0.79 ms against 0.54 (2 waves a SIMD at 254 VGPRs instead of 4). With the loads and
-  barriers taken out the inner loop alone runs at about 29 TFLOP/s, so what is left is the LDS-to-register traffic
-  and the register budget (the kernel uses 254 of 256 VGPRs). Not measured: one card, another gfx103x card,
-  Windows, other packs; CUDA and SYCL builds not built (the new code is HIP-only, with no-op stubs elsewhere).
-- **The FP16 GEMM outputs read without the in-place widening (`STRATA_PF_NOWIDEN=1`, opt-in, HIP, the FP16
-  prompt path, the same bits):** every dense product here is rocBLAS FP16 in / FP16 out, and `widen_rows_f16` then
-  turns the halves into floats in place: about 105 ms of the first stage's GPU time on a 16K prompt
-  (`STRATA_DENSE_TIMING=1`; GDN qkv 26 ms, gate 14, QSA q 12, the shared expert's gate + up 9, the out
-  projections 9, the shared expert's down 9, the rest under 6 each). With the switch the GDN qkv / gate, the QSA q,
-  both attention out projections and the shared expert's gate / up stay as the GEMM wrote them
-  (`Gemm::keep_f16_next`, now also honoured by `native()` and `f16()` when the weight fits the scratch in one piece)
-  and their readers widen each value as they load it: `gdn_conv`'s fused conv + L2 kernel (`STRATA_GDN_CONVL2`),
-  the recurrence's grid-stride out norm (`STRATA_GDN_HEAD`), `split_q`, `gate_attn`, `gr_write_norm_rs` and
-  `swiglu_pair`. Any other variant of those readers gets the rows widened first. `__half2float` is what the
-  widening stores, so the readers see the same floats: `hip_pf_nowiden_parity` checks each reader on the halves
-  against itself on the widened rows (T 1 .. 2048, the same bits), and one 3K-word prompt at temperature 0 (the CPU
-  share off) gives the same final residuals and the same answer with and without the switch, also with
-  `STRATA_HC_DOWNSK=8 STRATA_HC_UPMIX16=1` on in both arms. Widening left on the
-  first stage: 33 ms; its marked GPU time 6,779 -> 6,606 ms (the readers also read half the bytes). On 2x Radeon
-  PRO V620, the IQ3_S abliterated pack, the settings of the paragraph above, the arms alternated on one binary:
-  without 1,890.6 / 1,895.3 tok/s (4K prompt) and 2,500.9 / 2,503.8 (16K), with 1,924.6 / 1,925.8 / 1,923.9 and
-  2,549.7 / 2,551.5 / 2,546.4 (+1.8%, +1.9%). On top of `STRATA_HC_DOWNSK=8 STRATA_HC_UPMIX16=1` (1,937.6 /
-  2,566.7 the same hour): 1,970.7 / 1,966.8 / 1,971.2 and 2,613.2 / 1,924.5 / 2,613.5 (+1.7% and
-  +1.7% without the one low 16K run, not explained (other agents share the box)); against
-  no switch at all +4.1% / +4.4%. Not done: the shared expert's down output
-  (read by the MoE combine's four variants, 9 ms), the router / QSA k / v / indexer products (N 512, 6 ms), GDN
-  alpha / beta (4 ms). Not measured: one card, other gfx103x cards, Windows, other packs; CUDA and SYCL not built
-  (the readers' templates default to their FP32 form there).
-- **Streamed prompt experts by routing (`STRATA_PF_STREAM_ROUTED=1`, opt-in):** a pack that does not fit VRAM (Q4_0
-  here: 19.6K of 24.6K expert pairs resident; UD-Q4_K_XL: 17.5-18.8K) streams the rest per prompt chunk. From 1,024
-  tokens a chunk on, the engine copies EVERY non-resident expert of every layer, in a fixed order, so that the copies
-  run ahead of the routing. `STRATA_PF_STREAM_STATS=1` prints what that costs, per chunk and stage: on Q4_0 a
-  2,048-token chunk copies 2,450-2,484 experts (6.5 GiB) of which the routing picked 480-1,530; on UD-Q4_K_XL an
-  8,192-token chunk copies 3,970-4,448 (11.8-13.3 GiB) for 1,740-1,935 picked. The experts that are not in VRAM are
-  the rarely used ones, so most of those bytes are never read. On this PC the first card's slot is PCIe 4.0 x8 and the
-  second card's x4 (`current_link_width` of the root port above each card in sysfs), and the
-  second stage (layers 24-47) was waiting for its copies: 6.5 GiB a chunk is about a second on that link, as long as
-  the whole chunk took. With the switch a layer's copies are queued when its routing is known, only for the experts it
-  picked, and the layer walks its resident experts first, the streamed ones last (the row tables are rebuilt for that
-  order as `STRATA_MMQ_RESIDENT_SORT_NE` rebuilds them). The same bytes reach the same products: a 1,832- and a
-  5,504-token prompt's final residuals (`STRATA_PREFILL_DUMP_R`) are the same file with and without, on Q4_0 and
-  UD-Q4_K_XL, and the same as the build this branch started from. `=2` keeps the routed list in id order (the A/B
-  arm; measured on the commit before the reorder, with `STRATA_PF_DIRECT=1`: Q4_0 1,713 / 2,162 tok/s in id order,
-  1,765 / 2,218 with the streamed experts last; UD `stage13-q` 1,357 / 1,703 and 1,401 / 1,770). It applies only
-  where every streamed expert is copied from page-locked memory and no helper card takes part; any other chunk
-  keeps the fixed list - a ONE-chunk prompt on two cards does (the idle stage helps and streams a share over its
-  own link: a 1,825-token prompt still copied 1,498 + 1,519 experts for 462 + 396 picked).
+### RX 6800 XT (gfx1030)
 
-- **Prompt experts read where they lie (`STRATA_PF_DIRECT=1`, opt-in, gfx103x):** an MMQ launch takes a group of 16
-  experts from one buffer, so each expert was first copied out of its cache slot (1.5-4 MB, about 9% of the GPU time of
-  a 2,048-token chunk: `dequant` in `STRATA_PREFILL_TIMING`). With the switch the gate/up product of every MMQ type
-  takes a pointer per expert (`third_party/llama.cpp-patches/0003`: `mmq_args::x_each`), and so do both products of
-  the Q4_0 / Q4_1 kernel. llama.cpp's own down products keep the copy: they read K in steps of 256 values, 128 past
-  each row of a 640-column matrix and past the matrix for its last row, and only the group buffer's zeroed tail makes
-  that harmless. `hip_prefill_expert_bench` runs every expert type both ways with the experts apart and FP16 NaNs
-  between them: the same output hash, the same speed.
+The RX 6800 XT (Navi 21: 72 CUs, which HIP counts as 36 on Windows, and 16 GB) takes the RX 6700 XT's path: the guard gives it the
+same card value, so the engine's lines still name an RX 6700 XT. Its PCI ID (0x73BF) is also the RX 6800 and the RX 6900 XT;
+the name and the unit counts tell them apart. Only the shared guard (`rdna23_opt.hpp`, the `strata` binary) takes it; the guard of
+`strata-q4-lite` (`q4_rdna23.cu`) was not measured on it and is unchanged.
 
-- **IQ4_NL down products on Strata's 256 x 32 tile (`STRATA_PF_NL=1`, opt-in, gfx103x):** 39 of the IQ3_S pack's 48
-  layers keep the down projection in IQ4_NL, which is Q4_0's block with a table behind the code. The Q4_0 tile for
-  that format, reading llama.cpp's own q8_1 activations and adding each 32 values as its MMQ kernel does: the bench's
-  output hash is MMQ's (one known exception: MMQ also adds four zero terms past a 640-column row, which can turn an
-  output of exactly -0 into +0). The kernel itself is about MMQ's speed where an expert has 40 rows (16 experts, down:
-  0.100 -> 0.095 ms) and faster where it has many (x 320 rows 15.2 -> 17.2 T MAC/s; a skewed 5,120 rows 0.610 ->
-  0.493 ms); what it brings is that it never reads past a matrix, so with `STRATA_PF_DIRECT=1` those layers lose the
-  down copy too. Gate/up in IQ4_NL (no pack here) stays with MMQ, which is faster at K 2560 (0.166 against 0.193 ms).
+Measured on one RX 6800 XT, Windows 11, a Ryzen 7 5700X (AVX2: the AVX-512 parts stay off), PCIe 4.0 x16, 32 GB DDR4; engine
+0.1.76 hip-rdna2 (`strata`, guard patched to the rule above), Qwen4-35B-A3B GSQ-RCO IQ3_XXS, `--kv int8 --max-context 29696
+--vram-reserve-mib 1280 --expert-cache auto`, MTP `--spec 3`, about 8,650 of the 10,240 experts in VRAM. Each start: nine 512-token
+answers at temperature 0.6, three 7,301-token prompts, four 256-token greedy answers; starts interleaved, means of the starts:
 
-- **Q5_1 down products on the same tile (`STRATA_PF_Q51=1`, opt-in, gfx103x):** UD-Q4_K_XL keeps the down projection
-  of 43 of its 48 layers in Q5_1. The tile calls llama.cpp's own `vec_dot_q8_1_q8_1_impl` on registers, so the output
-  hash is MMQ's (the same -0 note). It is NOT faster than MMQ as a kernel (16 experts, down: x 40 rows 0.105 -> 0.111
-  ms, x 320 rows 14.1 -> 13.4 T MAC/s, a skewed 5,120 rows 0.653 -> 0.624 ms); it is there so that those layers'
-  down matrices are read in place with `STRATA_PF_DIRECT=1`. End to end that is small: see the table.
+| Run config `env` | Starts | Decode, sampled (tok/s) | Prompt, 7.3K tokens (tok/s) | Decode, greedy (tok/s) |
+| --- | --- | --- | --- | --- |
+| none | 8 | 119.9 (108.9-125.7) | 1,126 (1,091-1,159) | 105.0 (93.8-114.7) |
+| `STRATA_RDNA23=1` | 7 | 124.8 (118.7-130.0) | 1,241 (1,200-1,273) | 102.2 (95.3-114.1) |
+| `STRATA_RDNA23=1 STRATA_RDNA23_EXACT=1` | 6 | 130.9 (125.0-137.8) | 1,084 (1,060-1,121) | 110.5 (98.6-125.7) |
 
-  Why there is no such kernel for the IQ3_S pack's gate/up types: a two-card prompt reads 2,048-token chunks, which
-  route about 40 rows to an expert, and there MMQ is close to the Q4_0 tile. 16 experts x 40 rows of gate+up on a
-  V620: Q4_0 tile 0.157 ms (13.4 T MAC/s; 22.4 at 320 rows), MMQ IQ4_XS 0.165, IQ3_XXS 0.195, IQ3_S 0.199, IQ2_S
-  0.211, Q4_K 0.192, Q5_K 0.193 (0.133 of IQ3_S's 0.199 ms is there at ONE row an expert: the decode into shared
-  memory, which a register tile would pay again in table lookups). `hip_prefill_expert_bench --rows 40` prints them.
+On this AVX2 host the two settings trade: `STRATA_RDNA23=1` reads prompts 10% faster (exact permutation test on the start means,
+p < 0.001) and its decode gain (+4%, p = 0.10) is not established; with `STRATA_RDNA23_EXACT=1` decode is 9% faster (p = 0.003)
+and prompts 4% slower (p = 0.01). Under EXACT the engine keeps the default expert placement (the same resident pairs and pinned
+ranges as without the switch), so the decode gain comes from the kernels; without EXACT the placement changes (`--pcie-frac 0`,
+the CPU share), which is where the prompt gain and the decode cost would come from. `STRATA_RDNA23_KEEP_PCIE=1` (1 start) and
+`STRATA_RDNA23_NO_MTP_SUB=1` with it (2 starts) did not change this picture. Greedy answers already differ between two starts of
+the unchanged engine (from the 25th character on), so they cannot show whether the path changes the answers; they read the same.
+No start failed and no refusal line was printed.
 
-  Measured on 2x Radeon PRO V620 (gfx1030, 32 GB each, PCIe 4.0 x8 and x4, Ryzen 9 9950X, 92 GB, Linux, ROCm in
-  `/opt/rocm`), `--layer-split 24`, `tools/strata_bench.py --temperature 1.0 --top-p 0.95 --top-k 20 --runs 1`, the
-  same night, `STRATA_PF_Q4_WIDE=1 STRATA_PA_DOT4=1 STRATA_GDN_HEAD=1 STRATA_GDN_PP=2 STRATA_GDN_NOY=1` in every
-  arm, prompt tok/s at 4K / 16K (the range where an arm ran more than once):
+### RX 6800 (gfx1030)
 
-  | pack, settings | without | with | switches |
-  |---|---|---|---|
-  | Swift Q4_0, `q4_0-stage13-q` | 1,320-1,323 / 1,632-1,638 | 1,753-1,765 / 2,207-2,218 | ROUTED, DIRECT |
-  | UD-Q4_K_XL, `stage12-u` (8,192-token chunks) | 969-974 / 1,485-1,499 | 1,122 / 1,613-1,618 | ROUTED, DIRECT |
-  | the same | | 1,141 / 1,630 | ROUTED, DIRECT, Q51 |
-  | UD-Q4_K_XL, `stage13-q` (2,048-token chunks) | 841 / 990 | 1,401-1,421 / 1,769-1,781 | ROUTED, DIRECT |
-  | the same | | 1,431-1,441 / 1,763-1,787 | ROUTED, DIRECT, Q51 |
-  | IQ3_S (all experts resident), `iq3_s-stage13-q` | 1,495 / 1,959-1,965 | 1,517 / 1,984-1,985 | DIRECT |
-  | the same | | 1,573-1,576 / 2,053-2,055 | DIRECT, NL |
-  | the same | | 1,577-1,578 / 2,049-2,051 | `STRATA_MMQ_RESIDENT_SORT_NE=1` alone |
-  | the same | | 1,635-1,638 / 2,119-2,122 | DIRECT, NL, `STRATA_MMQ_RESIDENT_SORT_NE=1` |
+The RX 6800 (Navi 21: 60 CUs, which HIP counts as 30 on Linux, and 16 GB) takes the same path, and the engine's lines name an RX 6700 XT
+here too. Measured on one card, Linux, ROCm 10.2, a Ryzen 9 5950X (AVX2: the AVX-512 parts stay off), PCIe 4.0 x16, 128 GB DDR4-3200;
+Qwen4-35B-A3B UD-IQ4_XS, `--max-context 65536 --kv int8 --kv-resident 32768 --spec 2 --expert-cache auto --prefill 4096`, no draft
+model. Four rounds in alternating order, a fresh start for every run, 400 greedy tokens after each prompt, median tok/s:
 
-  With the routed stream the UD pack is faster on 2,048-token chunks and its own prompt buffers than on the
-  8,192-token chunks that were its best setting before (a small chunk no longer pays a full pass over the streamed
-  experts). Decode is not touched by any of them (chat decode medians of 56-89 tok/s over the arms, no pattern).
-  The residual dumps of all arms above match per pack. Not measured: one card, a card whose experts are not
-  page-locked (the routed stream then does not engage), `--prefill-pipe` values other than 1, prompts past 16K,
-  Windows, CUDA (DIRECT, NL and Q51 are gfx103x-only; the routed stream is not backend-specific but has only run here).
+| Run config `env` | Prompt 1.1K / 8.5K / 31.6K tokens | Decode after each |
+| --- | --- | --- |
+| none | 604 / 1,064 / 1,120 | 71.1 / 71.6 / 71.6 |
+| `STRATA_RDNA23=1` | 1,318 / 1,780 / 1,857 | 76.9 / 77.7 / 73.7 |
+| `STRATA_RDNA23=1 STRATA_RDNA23_NO_PF_SHARE=1 STRATA_VERIFY_ASYNC_LAUNCH=0` | 1,241 / 1,806 / 1,811 | 79.6 / 82.0 / 78.0 |
 
-- **K-quant MMQ wide-LDS activation windows (`-DSTRATA_MMQ_WIDE_LDS=ON`, llama.cpp patch 0002) on a real model:**
-  the same V620 pair, a second build with only that option changed. Kernel, 16 experts of gate+up, stock -> wide:
-  Q4_K x 40 rows 0.192 -> 0.182 ms, x 160 rows 11.3 -> 13.1 T MAC/s, x 320 rows 14.0 -> 16.3; Q5_K 0.194 -> 0.192 ms,
-  11.1 -> 13.0, 13.7 -> 16.1; the same output hashes, `hip_prefill_kquant_parity` passes. UD-Q4_K_XL end to end with
-  the routed stream and direct experts: `stage13-q` 1,401-1,421 / 1,769-1,781 -> 1,415-1,433 / 1,766-1,800 tok/s,
-  `stage12-u` 1,122 / 1,613-1,618 -> 1,142 / 1,640; the residual dumps are the same file. So it is correct and worth
-  about 1% of a UD prompt on gfx1030, at the edge of what these runs resolve: small, because at 40 rows an expert the
-  tile is J = 40 and most of its time is the weight decode, not the activation window.
+With the CPU prompt share on, two starts gave different greedy text on 8 of 8 long prompts. `STRATA_RDNA23_NO_PF_SHARE=1` made two starts
+give the same text on 8 of 8. The path still answers in other words than the default path. All three rows answered 60 of 60 retrieval
+questions (8K and 16K tokens) correctly.
 
-- **QSA block scores on the FP32 tiled scorer (`STRATA_SELECT_SIMT=1`, opt-in, as on CUDA below sm_80):** without
-  matrix cores the prompt path's QSA selection scores every (query, KV block) pair on the warp kernel, the one prompt
-  term that grows with the context. The switch runs the FP32 tiled scorer instead (FP32 in another summation order:
-  not bitwise the warp kernel, so off by default), tiled 32/128/16/8 on gfx103x. `qsa_select_bench`, 256 queries:
-  2.69 -> 0.587 ms at 128K (the original 32/64/32/4 tiling: 0.695), 0.67 -> 0.169 ms at 32K; FP64 gate passed,
-  selections identical 256/256. Every tiling gives the same bytes (each score is one fmaf chain over k in order), and
-  the fastest tiling was the same with 60 and 72 of the card's 80 CUs (`HSA_CU_MASK`). On the 2x RX 6900 XT split
-  (0.1.40.3, IQ3_S, `--kv int8 --kv-resident 32768`, two cold starts per arm, ABBA) a 128K-token prompt reads 1,735 ->
-  1,861 and 1,727 -> 1,858 tok/s (+7.4%), 32K +0.8%; decode is not affected (the text changes with the scores' order,
-  so its speed is not compared). Measurements:
-  [bench/results/2026-10-07-rdna2-qsa-select-simt](bench-results/2026-10-07-rdna2-qsa-select-simt/README.md).
-- **The prompt's small kernels on a second stream (`STRATA_PF_SIDE_STREAM=1`, opt-in), and prompt chunks for the
-  two-card pipeline (`STRATA_PREFILL_PIPE=283`).** Where a 16,051-token prompt's time goes on 2x Radeon PRO V620
-  (IQ3_S abliterated pack, layer split 24, every expert in VRAM, `STRATA_PF_IQ2S=1 STRATA_PF_IQ3=1`), GPU ms of stage 0
-  by `STRATA_PREFILL_TIMING=1` (stage 1 within 2% on every line): expert gate/up 1067, GDN input projections 820,
-  hyper-connection read 669, QSA attention 584, expert down 547, QSA projections 435, GDN out projection 317,
-  router + shared expert 264, GDN recurrence 256, of 5,697. A kernel trace (rocprofv3) of the same prompt: 5.43 s of
-  kernels in a 6.07 s span on stage 0, of which the FP16 GEMMs of rocBLAS are 2.0 s at 31-35 TFLOP/s (the card's
-  FP16 peak is 40.5), the expert tiles 1.9 s and the attention 0.58 s; the card stood idle 0.22 s in ~6 us gaps between
-  dependent kernels and 0.14 s in gaps of 0.05-2 ms, most of them while the host grouped a layer's routed ids after
-  the per-layer sync. The two stages run 2,048-token chunks in step (740 ms a chunk each, 6 and 12 ms of it the
-  hand-off copy), so only shorter kernels or fewer gaps make the 16K prompt faster.
-  `STRATA_PF_SIDE_STREAM=1` gives the prompt path a second stream with its own rocBLAS handle and dequantization
-  scratch (62 MiB per card, made at the first chunk of 1,024 tokens or more; without the room it says so and
-  everything stays on one stream) and runs there what does not depend on the big product beside it: the MoE half's
-  shared expert beside the router, the host's grouping and the routed experts; the GDN alpha / beta beside qkv and the
-  gate z beside the conv and the recurrence (whose 96 blocks leave most of the card free; only the norm after it reads
-  z, and it waits for z by an event, `gdn_set_z_ready`); the QSA k / v / indexer projections, K's norm and RoPE, the
-  indexer's appends and the selection beside the q projection, the K/V append and q's norm and RoPE. The same kernels
-  on the same inputs, joined by events before any reader: the final residuals of a 3,000- and a 9,000-word prompt
-  (`STRATA_PREFILL_DUMP_R`) hash the same as with the switch off, and so do the greedy answers.
-  `STRATA_PF_DEFER_SHARED=1` is the small step without a second stream: the shared expert is queued right after the
-  routing sync (as the routed-only walk already did) and fills part of the grouping gap; the same bits.
-  The chunks: with `--prefill-pipe` (`STRATA_PREFILL_PIPE`) 1 a 4K prompt reads as two 2,048-token chunks, and the
-  second card waits for the first chunk and the first card for the last one: a chunk costs about 87 ms plus 0.31 ms a
-  token on each card here (from the timed 1,021- and 2,048-token chunks), b/a = 283 tokens, and with that ratio the
-  planner takes four 1,024-token chunks at 4K, 1,024-1,280-token chunks for 2.7-3.5K, 768 for 1.5K and keeps 2,048
-  at 16K (the best count there). The chunk geometry changes the rounding (as every `--prefill-pipe` value does):
-  a 3,190-token prompt read in 1,280-token chunks ends in other residuals and a greedy answer that begins the same and
-  then differs; no quality measurement was made.
-  Prompt tok/s, `tools/strata_bench.py --runs 1 --temperature 1.0 --top-p 0.95 --top-k 20`, the agent row the median
-  first-token time of its five follow-up turns (1.5-3.5K new tokens each):
+## RX 7900 XTX: the opt-in `STRATA_XTX_Q4` path
 
-  | arm | 4K | 16K | agent turn |
-  |---|---|---|---|
-  | without (7 runs) | 1949 (1939-1957) | 2568 (2564-2571) | 1.91-2.37 s |
-  | `STRATA_PF_DEFER_SHARED=1` (2) | 1958, 1956 | 2578, 2578 | 1.92, 1.97 s |
-  | `STRATA_PF_SIDE_STREAM=1`, the shared expert only (2) | 1996, 2000 | 2632, 2637 | 1.88, 1.91 s |
-  | `STRATA_PF_SIDE_STREAM=1`, all of it (2) | 2022, 2023 | 2675, 2673 | 1.86, 2.55 s |
-  | `STRATA_PREFILL_PIPE=283` (2) | 2183, 2175 | 2564, 2563 | 1.68, 1.69 s |
-  | both (2) | 2232, 2238 | 2676, 2675 | 1.60, 1.62 s |
+`STRATA_XTX_Q4=1` turns on the Qwen4-35B-A3B Q4_OPT paths of a HIP q4_lite build (`include/strata/core/q4_opt.hpp`) on an RX 7900
+XTX: among them the fused 256 x 8 router + all-resident expert plan, which runs on wave32 HIP through `hip_compat`'s ballot
+emulation of `__match_any_sync`. It is off by default; unset, the engine runs as without it, and `STRATA_Q4_OPT=0` still turns every
+Q4_OPT path off. It applies only when every visible HIP device is an RX 7900 XTX (gfx1100, 96 CUs, 24 GiB, discrete): any other
+card, or a machine with another GPU visible to strata, prints one refusal line and runs the default paths.
 
-  That is +14.6% at 4K and +4.2% at 16K with both. The agent turns are noisy at one run: a run with a turn of
-  3-3.5 s appeared with the switches off (2.37) and on (2.55). Tried in the same series and not faster: `ROC_ACTIVE_WAIT_TIMEOUT=50000`
-  (the host spins on the per-layer sync instead of sleeping) and `HIP_FORCE_DEV_KERNARG=1` (1947 / 2563).
-  Not measured: one card, other packs, other cards than gfx1030 (the switches are not gfx-specific; `STRATA_PREFILL_PIPE=283`
-  is this rig's ratio, not a default for others), prompts past 16K, decode (the switches are prompt-only), CUDA and
-  SYCL builds (not built).
-- **Expert tiles at 2,048-token chunks: the tiles' heights and a Q2_0 down tile (`STRATA_PF_IQ_TJ=20`,
-  `STRATA_PF_Q2=1`, `STRATA_PF_NL_TJ=20`, opt-in, MMQ's / the default's bits).** At the two-card split's 2,048-token
-  chunks an expert gets about 40 token rows. The IQ tiles took 16 a block (three decodes of the weights for 40 rows),
-  the IQ4_NL down tile 32, and the IQ3_S pack's nine Q2_0 down layers still ran on llama.cpp's MMQ (197 ms of a 16K
-  prompt's stage 0, about twice the IQ4_NL tile's time a layer, plus the copy of those matrices into the group buffer).
-  `STRATA_PF_IQ_TJ` (8 / 12 / 16 / 20 / 24 / 32) and `STRATA_PF_NL_TJ` (16 / 20 / 24 / 40) set the heights; every
-  height gives the same bits, as each output's sum runs over the same values in the same order. `STRATA_PF_Q2=1` runs
-  the Q2_0 down products on the IQ4_NL tile's pattern from MMQ's D4 activations with MMQ's arithmetic: 0 different
-  bits against MMQ on every output of `hip_prefill_expert_bench --type 42` (with `STRATA_PF_DIRECT=1` too, which then
-  reads those matrices in place). Microbench, 16 experts x 40 rows / a skewed 5,120 rows, ms: IQ3_XXS gate/up
-  0.950 -> 0.908 skewed at 20 rows (even at 40), IQ4_NL down 0.101 / 0.499 at 32, 0.086 / 0.461 at 16, 0.096 / 0.434
-  at 20; Q2_0 down MMQ 0.100 / 0.625, the tile at 24 rows 0.089 / 0.483. End to end (2x PRO V620, IQ3_S,
-  `STRATA_PF_SIDE_STREAM=1` in every arm, prompt tok/s at 4K / 16K, one bench run each unless two are given):
-  `STRATA_PF_IQ_TJ` 16: 2023 / 2671, 2025 / 2675; 20: 2033 / 2694, 2037 / 2694, 2033 / 2691, 2023 / 2687; + `STRATA_PF_Q2=1`:
-  2055 / 2707; + `STRATA_PF_NL_TJ=16`: 2058 / 2717, 2051 / 2711; + `STRATA_PF_NL_TJ=20` instead: 2058 / 2727, 2057 / 2718: with all three +1.5% / +1.2% over `STRATA_PF_IQ_TJ=20` alone and +1.7% / +1.9% over the side stream alone.
-  The final residuals of the 3,000- and 9,000-word prompts are unchanged with all three. Before these, a kernel trace
-  with `STRATA_PF_SIDE_STREAM=1` showed that the gap while the host groups a layer's routed ids (0.7 ms a layer without
-  the switch) is already filled by the shared expert on the second stream (0.05-2 ms gaps on stage 0: 143 -> 43 ms), so
-  grouping on the GPU was not built.
-- **Decode: the hyper-connection read on the whole card (`STRATA_HC_WIDE=3`, opt-in).** A verify window reads the
-  hyper-connection weights twice per layer (four BF16 matrices of 6.5 MB); on a two-card split of 2x Radeon PRO V620
-  that was about a quarter of a window's GPU time (`STRATA_VERIFY_PROFILE=1`: 4.3 of 16.7 ms per window on the first
-  card, IQ3_S, windows of about 4 tokens). The default down projection is 41 blocks of one warp per row (328 wavefronts), and the up projection does
-  each row's pending write and gate on single lanes. Bit 1 runs the down projection as one block per row (2,592
-  wavefronts, the row's eight tiles side by side, their 40 chunk dots per lane added in the default order); bit 2 moves
-  the up projection's per-element epilogue onto threads that work on 32 neighbouring columns. Every output is bitwise
-  the default read's (`fused_gr_bench 300 1 8 24 3`: 32 of 32 cases of 1-8 tokens equal, the q8_1 image included).
-  One read with another layer's weights every call, in microseconds: 88.2 -> 62.8 at 4 tokens, 65.0 -> 50.2 at 2,
-  111.7 -> 82.0 at 6. Decode on 2x V620 (layer split 24, `--spec 5`, the draft layer, `--pipeline-windows 2`, every
-  expert in VRAM, greedy, three fixed questions, one run each, with `STRATA_GR_NORM_FAST=1`, the split norm kernel of
-  gfx12): IQ3_S 133.5 / 81.0 / 78.7 -> 140.7 / 85.2 / 82.6 tok/s (the answers identical, 400 / 260 / 202 tokens);
-  `STRATA_GR_NORM_FAST=1` alone 134.2 / 81.6 / 79.2. Unsloth UD-Q4_K_XL (71% of the experts in VRAM, `--adapt-every 0
-  STRATA_IQ_MT_MIN=1` so two runs give the same text): 98.2 / 50.2 / 65.0 -> 101.0 / 51.8 / 67.4, the answers
-  identical, also after 3.2K- and 12.7K-token prompts. Prompt speed is unchanged (the prompt path does not use these
-  kernels). Measured on gfx1030 only; other cards keep the default until someone measures them.
-- **Decode: the gfx1151 table's decode switches on gfx1030** (the same 2x V620, IQ3_S, the same three questions, one
-  run each, against 133.5 / 81.0 / 78.7 tok/s; none is on by default here): `STRATA_TSUM=1` 135.3 / 82.2 / 79.7, the
-  answers identical, and 142.9 / 86.6 / 83.8 together with `STRATA_HC_WIDE=3 STRATA_GR_NORM_FAST=1`.
-  `STRATA_EXPERT_V2=1`, `STRATA_LFUSE=1`, `STRATA_GDN_SPLIT=1` and `STRATA_PLE_BATCH=1`: the same text, speed within
-  0.3%. `STRATA_MMVF_ROWS=1` 132.6 / 80.4 / 78.1 and `STRATA_ATTN_LANECELL=1` 132.7 / 80.6 / 78.2: the same text,
-  slower. `STRATA_Q8_PACKED=1 STRATA_Q6_PACKED=1`: 122.9 / 70.7 / 76.8, slower, and the answers differ from the
-  default's on this card (they did not on gfx1151).
-- **Decode: the output head, the routing and the sampler as fewer, wider launches (`STRATA_HEAD_WIDE=1`,
-  `STRATA_ROUTE_PLAN=1` or `2`, `STRATA_HEAD_SAMPLE=1`; opt-in, measured on gfx1030 only).** Measured in a captured
-  graph on a Radeon PRO V620, a kernel costs about 4 us before it does anything (`router_chain_bench`: an empty kernel
-  2.6 us, a one-row BF16 projection 3.9 us), and a verify window is about 750 of them per card.
-  - `STRATA_HEAD_WIDE=1`: the head is a Q6_K matrix of 248,320 x 2,560 (497 MiB). The default launch reads it at
-    538 GB/s for one column (0.97 ms), but takes 1.17 / 1.38 / 1.63 ms for 3 / 4 / 5 columns, then 0.04-0.05 ms for the
-    greedy pick and 0.01 ms for the non-finite check. The switch runs persistent workgroups whose threads keep their
-    activation words in registers, ask for the next row's weights while the current row is computed, and keep each
-    workgroup's first logit in the pick's order; one small launch merges those. Logits, picks and flags are bitwise
-    the default's (`hip_head_parity`: 608 cases of 1-8 columns with tied maxima and non-finite scales, 0 mismatches,
-    with and without `STRATA_TSUM=1`). Head + pick + check, 1 / 2 / 3 / 4 / 5 columns, in microseconds
-    (`hip_head_lab`, synthetic weights of the real shape, the card idle, medians of 9 batches of 20):
-    1034 / 1090 / 1220 / 1432 / 1702 -> 1011 / 1016 / 1022 / 1032 / 1107.
-  - `STRATA_ROUTE_PLAN=1`: the routing top-10 and the all-resident plan in one launch instead of two (only in the
-    zero-doorbell graph, without `STRATA_ROUTE_PRIOR` / `STRATA_ROUTE_RESIDENT`). `=2` also runs the router's BF16
-    projection in that launch: 512 workgroups compute a row each and a 513th waits for them, with the stores fenced
-    and counted by an atomic add and the logits read back with device-scope atomic loads (what rocPRIM's look-back
-    scan does). Ids, weights and the plan's bytes are the separate kernels' (`hip_route_plan_parity`: 600 cases, and
-    for `=2` 150,000 launches on changing activations and weights in one reused buffer, 0 mismatches). The router
-    chain of one layer in a 48-layer graph, 1 / 3 / 5 tokens, in microseconds: 15.3 / 16.5 / 18.5 -> 13.3 / 14.6 /
-    16.6 (`=1`) -> 11.5 / 12.6 / 16.4 (`=2`).
-  - `STRATA_HEAD_SAMPLE=1`: a sampled request's draws as nodes of the window's graph. The graph is captured once, so
-    the sampler ran after it as two launches of its own and a second sync; here its parameters (the chain, the seed,
-    the window's first position) are staged in mapped memory with the window's inputs and read at run time. Requests
-    with penalties or a logit bias, and `STRATA_SPEC_PROB`'s judged windows, sample after the graph as before. The
-    token is `sample_tokens`' for the same parameters (`hip_head_parity`: 400 parameter sets, 0 mismatches).
-  - Decode on 2x V620 (IQ3_S, layer split 24, `--spec 3 --spec-min-p 0.7`, the draft layer, `--pipeline-windows 2`,
-    every expert in VRAM, with `STRATA_HC_WIDE=3 STRATA_GR_NORM_FAST=1 STRATA_TSUM=1 STRATA_DQ8=1
-    STRATA_HC_GATED16=1` and the prompt switches above on in both arms; three fixed questions of 400 new tokens,
-    greedy and sampled with temperature 1.0, top-p 0.95, top-k 20, seed 7, `STRATA_SPEC_GUMBEL=1`; one run each, the
-    off arm run twice, pooled tok/s): greedy 116.2 -> 117.3-117.4, sampled 107.2 -> 108.4 with all three (`ROUTE_PLAN=2`,
-    two runs), 117.1 / 108.2 with `ROUTE_PLAN=1`; the texts identical in every arm. Alone: `STRATA_HEAD_WIDE=1` (its
-    `STRATA_HEAD_WIDE_V=2` kernel) 116.4 / 107.4, `STRATA_ROUTE_PLAN=1` 116.7 / 107.7. An answer that copies its
-    prompt (windows of 5 tokens): 175.8 -> 180.8-181.1 (three runs; 177.5 in a fourth with the earlier
-    `STRATA_HEAD_WIDE_V=2` kernel; its drafts depend on timing, so it varies more).
-    Not measured: other models, one card, windows wider than 5 tokens, a card where some experts are not in VRAM (the
-    routing switches then do nothing), CUDA (`STRATA_HEAD_WIDE` and `STRATA_ROUTE_PLAN=2` are HIP kernels; the other
-    two compile there but were not built).
-- **Decode: the dense projections one wavefront per row, and fewer launches per window (gfx1030, all opt-in).**
-  A verify window's dense projections (GDN qkv / gate / out, QSA q / k / v / out, the head) run on `native_mmvq`'s
-  kernels: a block of four wavefronts per two rows, partial sums through shared memory, a barrier. With
-  `STRATA_MMVQ_ROW=1` one wavefront does a row: each lane plays the default layout's four threads in turn and adds
-  their sums in the default order, so every output is bitwise the default kernel's (`hip_mmvq_row_parity`: 10 GGUF
-  types, 1-8 columns, 12 layouts, with and without `STRATA_TSUM`, 3,840 runs each way equal). One call on a V620, a
-  different one of 1.2 GB of weight copies every call so that the card's 128 MB third-level cache does not hold them
-  (six copies in rotation are read from that cache and flatter every kernel), microseconds, default -> row:
-
-  | matrix | 1 column | 2 | 3 | 4 | 6 |
-  |---|---|---|---|---|---|
-  | Q6_K 2560 -> 10240 | 48.8 -> 49.5 | 50.8 -> 50.2 | 53.0 -> 51.1 | 58.7 -> 55.1 | 88.7 -> 66.0 |
-  | Q5_K 2560 -> 10240 | 43.8 -> 42.1 | 48.8 -> 42.7 | 65.5 -> 46.0 | 86.1 -> 51.9 | 109.5 -> 66.1 |
-  | Q4_K 2560 -> 6144 | 26.8 -> 25.1 | 30.6 -> 25.7 | 37.8 -> 28.0 | 48.6 -> 30.4 | 63.6 -> 39.5 |
-  | IQ4_XS 2560 -> 6144 | 28.2 -> 27.0 | 29.9 -> 28.3 | 32.8 -> 29.4 | 35.3 -> 30.0 | 42.0 -> 33.1 |
-  | Q4_0 2560 -> 10240 | 37.5 -> 35.6 | 37.4 -> 35.9 | | 40.3 -> 36.8 | |
-  | Q6_K 2560 -> 248320 (head) | 978 -> 978 | 988 -> 988 | 1041 -> 1032 | 1206 -> 1092 | 2011 -> 1423 |
-
-  Not faster and left on the default kernels by the switch's table: Q8_0 6144 -> 2560 (40.2 -> 40.4 at 4 columns; it
-  reads at about 415 GB/s, the head at 430-530), Q4_0 6144 -> 2560, and matrices of a few hundred rows (Q6_K
-  2560 -> 512: 6.6 -> 7.4). At 1-3 columns the Q6_K matrices are at the card's memory speed either way; the gain is
-  where the default kernel is short of arithmetic (Q4_K / Q5_K, and everything from 4 columns up).
-  `STRATA_MMVQ_ROW=2` takes the kernel for every type and shape (not timed: Q3_K, Q5_0, IQ4_NL, Q2_0).
-
-  A dependent kernel costs about 2.4 us in a window graph whatever it does, so the other switches remove launches
-  from the chain, each bitwise: `STRATA_MMVQ_SET=1` runs the projections that read the same input as one launch (a GDN
-  layer's qkv and gate, a QSA layer's k, v and q; `hip_mmvq_row_parity` checks sets of 2 and 3 of six types);
-  `STRATA_NORM_ROPE=2` the fused RMSNorm + RoPE launch with the rotation written as the
-  unfused kernel writes it (`hip_norm_rope_parity`: bitwise on gfx1030; `=1`, the CUDA form, differs in the rotated
-  high half and changes the text). Existing switches measured in the same series: `STRATA_FUSE_CONVAB=1`,
-  `STRATA_DF_PLE=1`, `STRATA_HEAD_MIX_MULTI=1`, and `STRATA_ROUTE_PLAN=1` (above).
-
-  The series below was run on a tree without the head, routing and sampling switches above and before gfx103x had
-  its switches on by default; its `STRATA_ROUTE_PLAN=1` arm ran an earlier one-launch kernel of the same ids, weights
-  and plan words, not the one in this tree. Not measured again on this tree, and not with `STRATA_HEAD_WIDE=1`, which
-  takes the head away from the kernels `STRATA_MMVQ_ROW` replaces.
-
-  Decode on 2x Radeon PRO V620 (layer split 24, IQ3_S, every expert in VRAM, `iq3_s-stage13-q` with `--spec 3
-  --spec-min-p 0.7` and `STRATA_HC_WIDE=3 STRATA_GR_NORM_FAST=1 STRATA_TSUM=1` on in every arm; three fixed questions
-  of 400 new tokens greedy, the same three sampled with seed 7, one copy-heavy answer; pooled tok/s, one run an arm,
-  two runs of the first arm gave 116.2 and 116.3; the greedy and sampled texts are the same hashes in every arm):
-
-  | arm (each adds to the one above) | greedy | sampled | copy-heavy |
-  |---|---|---|---|
-  | without | 116.3 | 107.2 | 175.8 |
-  | `STRATA_MMVQ_ROW=1` | 117.6 | 108.4 | 185.2 |
-  | `STRATA_ROUTE_PLAN=1` | 118.1 | 108.8 | 186.0 |
-  | `STRATA_MMVQ_SET=1` | 119.5 | 110.1 | 187.4 |
-  | `STRATA_FUSE_CONVAB=1` | 120.1 | 110.6 | 188.1 |
-  | `STRATA_NORM_ROPE=2` | 121.0 | 111.2 | 189.2 |
-  | `STRATA_DF_PLE=1 STRATA_HEAD_MIX_MULTI=1` | 121.9 | 112.2 | 191.3 |
-
-  In place of the SET and CONVAB arms, `STRATA_DF_BRANCH=1` (the same projections on side streams) gave 120.0 /
-  110.3 / 189.0, and 120.3 with `STRATA_NORM_ROPE=2`: the two are alternatives, not a sum. `STRATA_LFUSE=1` on top of
-  the second arm: 118.2 (its launches are on the shared expert's own stream here). Tried and removed: the router's
-  BF16 projection one wavefront per row, bitwise equal but 8.6 -> 24.6 us a call and 118.1 -> 111.5 tok/s (a 2.6 MB
-  matrix wants more wavefronts in flight, not fewer). Swift Q4_0 (`q4_0-stage13-q`, the same
-  changes; its text and speed move from run to run with the adaptive tier, about 2 tok/s): one run each,
-  106.5 / 106.4 / 155.5 without, 104.6 / 106.0 / 159.3 with the first five switches, 109.5 / 109.5 / 159.3 with
-  `STRATA_FUSE_WAIT=1 STRATA_FUSE_HITS=1` as well: nothing that these runs resolve. With `--adapt-every 0 STRATA_IQ_MT_MIN=1`, so that two runs give
-  the same text: 96.9 / 93.4 / 145.1 -> 99.7 / 95.9 / 148.5 with the five switches, the greedy and sampled hashes
-  equal. Not measured: one card,
-  `--spec 5`, UD-Q4_K_XL and IQ3_XXS, long contexts, any card other than gfx1030 (the row kernel and the sets are
-  compiled for every wave32 AMD card but nothing here says they are faster elsewhere; `STRATA_NORM_ROPE=2` must pass
-  `hip_norm_rope_parity` on a card before it is used there).
-- **Decode: fewer nodes in the window graph (`STRATA_NODE_FUSE=1`, opt-in).** With the switches above a 4-token
-  verify window still held 663 nodes on the first card and 651 on the second (IQ3_S, layer split 24, counted with
-  `STRATA_VERIFY_NODES=1`). `STRATA_NODE_FUSE=1` takes them to 514 and 508 (1-token windows: 652 -> 540, 648 -> 532)
-  with launches that compute every value bitwise as the launches they replace:
-  - the MoE combine of a layer made inside the next layer's first hyper-connection norm (one launch less a layer);
-  - the GDN conv + L2 norm and the a/b gates made by the recurrence kernel's own blocks before the recurrence starts
-    (two less a GDN layer; h, gate and beta are still stored for the commit);
-  - a QSA layer's three per-head RMSNorm + RoPE launches (k, q, indexer q) as one, and the indexer tail's window
-    snapshot made by the indexer append (three less a QSA layer);
-  - the shared expert reads the q8_1 image of its input that the hyper-connection read already wrote, and runs gate
-    and up through `STRATA_MMVQ_SET`'s kernel (two less a layer, on the shared expert's own stream);
-  - two one-launch forms that existed but were off on HIP: the n-gram block's window steps in one pass
-    (`STRATA_DF_PLE=1`'s path, about 25 nodes on the first card) and the head's hyper-connection read as one launch
-    set (`STRATA_HEAD_MIX_MULTI=1`'s path), which now also writes the head projection's q8_1 input.
-
-  Any other value of the variable is a bit mask of the single fusions (listed in
-  `include/strata/kernels/node_fuse.hpp`). `hip_node_fuse_parity` checks the four new kernels against the launches
-  they replace for 1-8 tokens; `verify_batch_parity`, `gr_parity` and `hip_head_parity` pass with the engine's switches
-  for the two existing forms.
-
-  Decode on 2x Radeon PRO V620 (IQ3_S abliterated, every expert in VRAM, `--spec 8 --spec-min-p 0.7 --mtp-max-t 3
-  --pipeline-windows 2` with this card's defaults and `STRATA_IDX_PAIR=1 STRATA_QSA_GATE_Q8=1`;
-  `tools/decode_probe.py --warm`: three questions of 400 new tokens greedy, the same three sampled with seed 7, one
-  copy-heavy answer; pooled tok/s, the arms alternated):
-
-  | run | greedy | sampled | copy-heavy |
-  |---|---|---|---|
-  | without, 1 | 127.0 | 116.0 | 348.4 |
-  | `STRATA_NODE_FUSE=1`, 1 | 129.2 | 118.0 | 353.5 |
-  | without, 2 | 126.9 | 116.0 | 347.9 |
-  | `STRATA_NODE_FUSE=1`, 2 | 129.2 | 117.9 | 353.2 |
-  | without, 3 | 127.0 | 116.0 | 348.2 |
-  | `STRATA_NODE_FUSE=1`, 3 | 129.2 | 117.9 | 353.2 |
-  | all but the combine (`=508`), 2 runs | 128.7, 128.7 | 117.5, 117.5 | 351.8, 352.1 |
-
-  +1.8% greedy, +1.7% sampled, +1.5% copy-heavy; the greedy and sampled texts are the same hashes in every run. Single
-  fusions alone gave much less than their sum in the whole (one run each, greedy: the GDN one 127.7, the combine
-  126.7, the n-gram and head forms 127.0, the QSA and shared-expert ones 127.2): the two cards run as a pipeline, and
-  shortening one card's stage (the n-gram block is only on the first, the head only on the second) shows little until
-  the other's is shorter too.
-  UD-Q4_K_XL (experts partly in RAM, so the doorbell graph; `--adapt-every 0 STRATA_IQ_MT_MIN=1`, 200 new tokens):
-  the two runs without gave different greedy texts, so that config does not repeat here; both runs with the switch
-  gave the second run's text, the sampled text was the same in all four, and the speeds (72.6-73.6 greedy) are inside
-  that config's run-to-run spread. A 12.7K-token and a 6.4K-token prompt (one run each, greedy, 200 new tokens): the
-  same texts, decode 93.1 -> 94.6 and 94.3 -> 95.8 tok/s. Not measured: CUDA and SYCL builds
-  (the new kernels are compiled for every backend; the SYCL port keeps its own copies and is untouched), one card,
-  Q4_0, a stage split into two token groups (the GDN fusion stays off there), batch windows, contexts past 13K.
-- **Decode: 7-8 token windows keep the wide hyper-connection down (`STRATA_HC_WIDE8=1`, opt-in).** With
-  `STRATA_NODE_FUSE=1` on, the stage profile (`STRATA_VERIFY_PROFILE=1 STRATA_DECODE_TIMING=1`) of a copy-heavy answer
-  (7.4 tokens a window) showed the hyper-connection down at 0.99 ms and the up at 0.94 ms per window over a card's 18
-  GDN layers, twice their time at 2 tokens. The cause: `STRATA_HC_WIDE`'s one-block-per-row down ran only when the
-  whole window fit one launch of the staged kernel's token chunk, 6 tokens on a 64 KB LDS card, so a 7- or 8-token
-  window fell back to the staged kernel in two launches. The row kernel keeps no tokens in dynamic shared memory;
-  `STRATA_HC_WIDE8=1` gives it all 8 in one launch (its token loop). Every token's sums are the row kernel's:
-  `hip_node_fuse_parity` compares the read with `STRATA_HC_WIDE=3 STRATA_HC_WIDE8=1` against the default (staged,
-  chunked) read, 1-8 tokens, with and without the pending write, every output bitwise. Same setup as the table above,
-  `STRATA_NODE_FUSE=1` in both arms, alternated:
-
-  | run | greedy | sampled | copy-heavy |
-  |---|---|---|---|
-  | without, 1 / 2 / 3 | 129.2 / 129.1 / 129.2 | 117.9 / 117.8 / 117.8 | 353.2 / 353.2 / 353.0 |
-  | `STRATA_HC_WIDE8=1`, 1 / 2 / 3 | 129.2 / 129.2 / 129.1 | 117.6 / 117.6 / 117.5 | 372.0 / 372.0 / 372.1 |
-
-  Copy-heavy +5.3%, greedy unchanged, sampled -0.3%: the first sampled question, 164.3 -> 163.5 in all three pairs,
-  offers 224 draft tokens instead of 219 and keeps the same 196: faster stages change how many drafts the pipelined
-  windows carry, not the text (which part of the pipeline sizes them by timing was not traced). Same hashes in every
-  run. Not measured: windows of 7-8 tokens on cards whose staged chunk is 8 already (they take the row kernel without
-  the switch).
-- **Decode: the wide up kernel's sums as one transposed butterfly (`STRATA_HC_UP_TSUM=1`, opt-in).** The wide
-  hyper-connection up kernel summed each row's dot once per token with a 5-step xor butterfly, 20-40 cross-lane moves
-  a row at 4-8 tokens; its time grew by about 5 us a token. `STRATA_HC_UP_TSUM=1` sums them as one transposed
-  butterfly (`s26_tsum.cuh`, which the Q8 read already used: every level adds the pairs the butterfly adds, so each
-  sum is the same bits), from 4 tokens on (at 2-3 the exact-T kernels stay faster). `fused_gr_bench`, cold weights,
-  up incl. a stamp, 4 / 5 / 6 / 7 / 8 tokens: 30.9 / 35.4 / 42.8 / 48.7 / 53.8 -> 26.2 / 30.9 / 35.9 / 38.8 / 42.6 us.
-  `hip_node_fuse_parity` compares the read with it against the wide read without it, 1-8 tokens, every output
-  bitwise. Same setup, `STRATA_NODE_FUSE=1 STRATA_HC_WIDE8=1` in both arms, alternated:
-
-  | run | greedy | sampled | copy-heavy |
-  |---|---|---|---|
-  | without, 1-4 | 129.3 / 128.4 / 129.3 / 129.3 | 117.7 / 117.2 / 117.7 / 117.7 | 371.9 / 372.0 / 371.7 / 372.0 |
-  | `STRATA_HC_UP_TSUM=1`, 1-4 | 129.4 / 129.4 / 129.4 / 129.4 | 117.4 / 117.3 / 117.3 / 117.3 | 381.5 / 184.8 / 381.8 / 381.5 |
-
-  Copy-heavy +2.6%, greedy +0.1%, sampled -0.3% (the second sampled question offers 186 drafts instead of 181 and
-  keeps the same 116: the window sizing above again). Pair 2 was disturbed (its copy-heavy answer ran at half speed
-  with the same drafts, and that pair's run without was slow too); a fourth pair replaced it. Same hashes in every run.
+Like the CUDA Q4_OPT build it changes the answers in the last bits: the router on the logits picks the same experts as the full
+softmax, but its weights are within fp32 rounding of it, so greedy text can diverge after some tokens.
 
 ## gfx906 (Instinct MI50 / MI60, Radeon VII): wave64, built from source
 
@@ -1234,8 +835,12 @@ Tables in `terminal/tools/hip`:
 | File | Card, calibrated with | Notes |
 | --- | --- | --- |
 | `gfx1100-hipblaslt-100100.txt`, `-100200.txt`, `-100202.txt` | RX 7900 XTX | 100202 is for system ROCm 7.2.4 |
+| `gfx1100-hipblaslt-100202-qwen4.txt` | RX 7900 XTX, ROCm 7.2.1 | 70 rows with the shapes of Qwen4-35B-A3B. Nothing selects it by itself; point `STRATA_HIPBLASLT_TUNING` at it |
 | `gfx1100-hipblaslt-100401.txt` | RX 7900 XTX, ROCm 10.0.0 | 43 rows; setup uses it only with hipBLASLt 1.4.1 |
-| `gfx1100-hipblaslt-100500.txt` | RX 7900 XTX, ROCm 10.2.0a20261003 nightly | 32 rows |
+| `gfx1100-hipblaslt-100500.txt` | RX 7900 XTX, ROCm 10.2.0a20261003 nightly | 94 rows: the 32 original rows plus the Qwen4-35B-A3B shapes (32 measured on an RX 7900 XT, 30 from #9769) |
+| `gfx1100-hipblaslt-100500-rocm102.txt` | RX 7900 XT, ROCm 10.2 release (`/opt/rocm/core-10.2`, hipBLASLt 1.5.0) | 73 rows (36 bf16, 37 f16; T = 8192, 16384, 32768 and smaller). Opt-in: setup does not use it, point `STRATA_HIPBLASLT_TUNING` at it. For the release library only; the file above is for the nightly |
+| `gfx1101-hipblaslt-100401.txt` | RX 7800 XT, ROCm 7.14.1 (`gfx110X-all`) | 63 rows; covers the 43 `gfx1100-hipblaslt-100401.txt` shapes plus `T=4096/8192/20736` buckets; setup uses it only with hipBLASLt 1.4.1 |
+| `gfx1101-hipblaslt-100500.txt` | RX 7800 XT, Windows, ROCm 10.2.0a20260930 (hipBLASLt 1.5.0) | 32 rows, calibrated on one card; opt-in. Per-GEMM 1.3x to 15.5x against plain hipBLAS; end-to-end prompt speed was unchanged where the expert copies dominate (16 GB card, Qwen4-35B-A3B UD-Q2_K_XL). |
 | `gfx1201-hipblaslt-100202.txt` | R9700, for hipBLASLt 1.2.2 | 24 of the gfx1100 table's 26 shapes |
 | `gfx1201-hipblaslt-100500.txt` | R9700, ROCm 10.2.0a20260914 (`gfx120X-all` nightly) | 32 rows. The engine can check only the version number, so recalibrate for a different 1.5.0 build. |
 | `gfx1200-hipblaslt-100202.txt` | RX 9060 XT | See [Community-validated cards](#community-validated-cards) |
@@ -1250,10 +855,16 @@ Tables in `terminal/tools/hip`:
 | `gfx1100-hipblaslt-100401.txt` | RX 7900 XTX, Swift 1.5 IQ3_XXS, 262144 ctx, hipBLASLt 1.4.1, medians of 3 | 1.7K tokens 682 -> 1,038 tok/s; 6.5K tokens 857 -> 1,524 tok/s |
 | 43-row revision | RX 7900 XTX, Qwen3.8-Flash-Next GSQ-RCO IQ2_XS, 3,151-token prompt | 711 -> 938 tok/s (+31.9%) |
 | `gfx1100-hipblaslt-100500.txt` | RX 7900 XTX, engine 0.1.38 lineage | 131,071-token prompt 926 -> 1,687 tok/s |
+| `gfx1101-hipblaslt-100401.txt` | RX 7800 XT, Qwen3.8-Flash-Next GSQ-RCO IQ3_S, 262144 ctx, hipBLASLt 1.4.1, 3 interleaved pairs | 5.6K tokens 931 -> 1,129 tok/s (+21.4%); 23.4K 1,295 -> 1,701 (+31.3%); 48.9K 1,415 -> 1,911 (+35.0%) |
 | `gfx1201-hipblaslt-100202.txt` | R9700, full IQ3_XXS, `--kv int8 --kv-resident 32768` | 32K prompt 638 -> 1,177 tok/s; 7K prompt 656 -> 1,164 tok/s |
 | `gfx1201-hipblaslt-100500.txt` | One R9700, 4,210-token prompts | 1,531 -> 1,590 tok/s (+3.9%) |
 | `gfx1151-hipblaslt-100400.txt` | Strix Halo | 3.1x to 14.1x faster per GEMM (median 6.2x); whole-model prompt speed not measured |
 | `gfx1103-hipblaslt-100401.txt` | Radeon 780M, Q2_0, 4K prompt, 32K context, MTP | 90 -> 187 tok/s; 277 with the WMMA opt-ins |
+
+Both gfx1100 `100500` files carry the same version number, but their solution ids come from two different hipBLASLt 1.5.0 builds
+(the 20261003 nightly and the ROCm 10.2 release), and the engine checks only the number. Use the file that was tuned on the library
+the engine loads, and look for `fallbacks=0` with `STRATA_HIPBLASLT_VERBOSE=1`; an id that does not exist in the loaded build falls back
+to plain hipBLAS, an id that exists but names another kernel is not detected.
 
 Tuning on the R9700 with hipBLASLt 1.2.0 or 1.4.1 gave 0 to 3% end to end (within noise), so no table ships for those and
 Linux `rx9070` uses plain hipBLAS. A 1.2.0 table is not bit-identical: first-token KL 0.0157 mean against plain over 24
@@ -1283,20 +894,6 @@ names the architecture and version (`STRATA_ROCBLAS_TUNING_V1 gfx1030 5.6.0.8d1a
 solution rocBLAS refuses at run time falls back to the default kernel for that call, and after three refusals for good.
 `hip_prefill_rocblas_gemm` (with `STRATA_ROCBLAS_TUNING` set) is the smoke test.
 
-Fork-only: the header may also name the width of the card it was measured on (`STRATA_ROCBLAS_TUNING_V1 gfx1030
-5.6.0.8d1ae90e mp=40`: HIP's `multiProcessorCount`, which on RDNA counts workgroup processors of two CUs each, so 40 on an
-RX 6900 XT; older tables without `mp=` still load). One architecture covers cards of several widths - gfx1030 is the RX 6800
-and Radeon PRO W6800 (60 CUs, mp 30), the RX 6800 XT and Radeon PRO V620 (72, mp 36; the W6800 and V620 are the RDNA2 cards on
-ROCm's support list) and the RX 6900 XT / 6950 XT (80, mp 40), and smaller RDNA2 cards run as gfx1030 through
-`HSA_OVERRIDE_GFX_VERSION` - with the same memory system, so where kernels are close the fastest one can differ; a table from
-another width still loads (its solutions are valid there) and the engine logs the mismatch. `tune_rocblas --to-cache` writes
-the card's own table to a per-device cache directory (`STRATA_TUNING_CACHE`, default `$XDG_CACHE_HOME/strata`, else
-`%LOCALAPPDATA%\Strata\cache` on Windows, else `~/.cache/strata`) as `<arch>-mp<N>-rocblas-<version>.txt`, and with
-`STRATA_ROCBLAS_TUNING` pointing at a directory the engine takes that file first, then `<arch>-mp<N>-rocblas-<version>.txt` in
-the directory, then `<arch>-rocblas-<version>.txt`; its `rocBLAS tuning enabled` line names the file. The tool also checks
-that the fastest solutions run at smaller, odd token counts and write nothing outside the N x T result; a `default` row is
-what keeps a neighbouring bucket's solution from reaching token counts where rocBLAS's own choice measured best.
-
 **Build identity.** A packaged rocBLAS can report a bare version string: a ROCm-distribution or Nixpkgs rocBLAS 7.2.x
 reports `5.2.0.` on every rebuild, with no tweak hash, and the table's version gate matches exactly that string. Solution
 **indices are per-build** - they index the kernel set the library was built with - so a rebuilt library under an unchanged
@@ -1305,13 +902,14 @@ while its indices name the wrong kernels: the symptom is `rocBLAS solution ... r
 default-kernel fallback after three refusals, and no wrong results. Re-run `tune_rocblas` against the exact library the
 engine loads after any rebuild of the rocBLAS package, even when the version string did not change, and replace the table.
 
-Shipped: `gfx1030-rocblas-5.6.0.8d1ae90e.txt` (ROCm 10.0.0, the `/opt/rocm` setup installs on Ubuntu), measured on an RX 6900 XT.
-Other gfx1030 cards run it too, but a table calibrated for them may pick differently; `tune_rocblas` makes one in about 5
-minutes. Data: [2026-10-05-rdna2-rocblas-table](bench-results/2026-10-05-rdna2-rocblas-table/README.md).
+Shipped: `gfx1030-rocblas-5.6.0.8d1ae90e.txt` (ROCm 10.0.0, the `/opt/rocm` setup installs on Ubuntu), measured on an RX 6900 XT,
+and `gfx1030-rocblas-5.5.0.cd957402.txt` (the rocBLAS of the Ubuntu/Debian `amdrocm-*7.14` packages), measured on a two-card
+gfx1030 32 GB split. Other gfx1030 cards run them too, but a table calibrated for them may pick differently; `tune_rocblas`
+makes one in about 5 minutes. Data: [2026-10-05-rdna2-rocblas-table](bench-results/2026-10-05-rdna2-rocblas-table/README.md).
 
 ### Community-made AMD changes (`STRATA_AMD_COMMUNITY_TUNING`, on by default)
 
-Four changes were made and measured by contributors on cards we do not have (no gfx1010 and no gfx1030 here). They are on by default
+Five changes were made and measured by contributors on cards we do not have (no gfx1010 and no gfx1030 here). They are on by default
 under one switch, `STRATA_AMD_COMMUNITY_TUNING`, and each one applies only to the card or the exact library build it was made for. `STRATA_AMD_COMMUNITY_TUNING=0` turns the tables and the selector default off. On a gfx1010 or gfx103x card the engine prints one line saying what is active. If one of them hurts on your card, set the switch to 0 and
 tell us. The numbers below are the contributors', not ours.
 
@@ -1320,15 +918,26 @@ tell us. The numbers below are the contributors', not ours.
 | Integer dot product through the SDWA byte-select sequence, as gfx1012 already had (#4855, Keoian) | gfx1010 only (RX 5700 / 5700 XT), device code | 2x RX 5700 XT, Qwen3.8-Flash-Next Q2_0, decode 22.38 -> 28.77 tok/s (12 of 12 pairs faster), identical greedy text in 6 of 6 fixed-placement runs |
 | `gfx1030-rocblas-5.4.0.ad84daa81c.txt` (#3343, elightcap) | gfx1030, the rocBLAS build `5.4.0.ad84daa81c` (TheRock `gfx103X-all` 7.13.0a20260515 wheels) | RX 6900 XT, UD-Q4_K_XL, `STRATA_HIP_PROMPT_F16=1`: 268-395-token follow-up on a cached conversation 1,851 -> 1,635 ms (median), fresh 745-1,569 tokens -3.3%, fresh 4,859-6,690 tokens -1.0% |
 | `gfx1030-rocblas-5.2.0.dabb6df2b98-dirty.txt` (#3924, schmittcn) | gfx1030, the rocBLAS build `5.2.0.dabb6df2b98-dirty` (Arch Linux ROCm 7.2.4) | RX 6900 XT, Coder IQ1_M, GPU timeline of prompts below 1,152 tokens 12-18% shorter, 1.3K-1.5K tokens 2-4%, 11K-12K tokens 4-9%; 11 of 12 answers identical (one differs by FP16 rounding of a different kernel) |
+| `gfx1030-rocblas-5.5.0.cd957402.txt` (this PR, WhatIsMyOldUserName) | gfx1030, the rocBLAS build `5.5.0.cd957402` (the Ubuntu/Debian `amdrocm-*7.14` packages) | 2x Radeon Pro V620 32 GB layer split, 96 GB RAM, Qwen3.8-Flash-Next IQ3_S, `STRATA_HIP_PROMPT_F16=1` (default on discrete gfx103x), engine 0.1.66: 4K prompt 850 -> 951.5 tok/s (+12.0%), 16K +1.2%, agent TTFT -11.3%, decode exactly flat; generated inside the KVM/VFIO guest against its own libraries |
 | `STRATA_SELECT_SIMT=2` (the simt2 QSA block scorer) as the default (#3073, Vop3p) | gfx103x (RX 6000) only; any `STRATA_SELECT_SIMT` value you set wins, `=0` keeps the warp kernel | 2x RX 6900 XT, IQ3_S, prompt time -1.35% at 31K and -6.53% at 119K tokens (10 of 10 interleaved cold-start pairs each); another summation order than the warp kernel, so values change in the last bits (their KL against a double-precision reference 0.0220, against main 0.0256) |
+| `gfx1030-rocblas-5.8.0.txt` (#9561, elightcap) | gfx1030, the rocBLAS build `5.8.0.` (Arch Linux `rocblas 10.2-2`; the version string ends in the dot, the file name drops it) | RX 6900 XT, UD-Q4_K_XL, `STRATA_HIP_PROMPT_F16=1`, against no table, 2 mirrored rounds: fresh 1,052 / 2,047 / 3,988 / 7,881-token prompts 529 -> 735 / 966 -> 1,038 / 1,088 -> 1,265 / 1,432 -> 1,474 tok/s (median of 6 each); 1,640-token follow-up on a cached conversation 2,011 -> 1,915 ms (median of 18) |
 
 What the exact-build rule leaves out: a table loads only when the architecture and the full rocBLAS version string of the running library match the table's header.
-So these two tables do nothing on a gfx1031 / gfx1032 / other card, on AMD's own Ubuntu ROCm 7.2.4 packages (they report `5.2.0.dabb6df2b9`), on a later TheRock nightly, on
+So these tables do nothing on a gfx1031 / gfx1032 / other card, on AMD's own Ubuntu ROCm 7.2.4 packages (they report `5.2.0.dabb6df2b9`), on a later TheRock nightly, on
 Windows, or on any other rocBLAS build; the engine then logs that the table was refused and rocBLAS's default kernels run. Different GEMM solutions round FP16 differently, so answers can differ in the last bits. The tables need
 `STRATA_HIP_PROMPT_F16=1` and `STRATA_ROCBLAS_TUNING` (setup sets the latter to `terminal/tools/hip` on gfx103x); an engine package that does not carry `terminal/tools/hip` has no table to load.
 
 The dot product change is device code, so the environment variable cannot undo it on a build that has it: build with `-DSTRATA_AMD_COMMUNITY_TUNING=OFF` to compile the portable loop for gfx1010
 again (`-DSTRATA_GFX1012_PORTABLE_DOT=ON` does the same, for gfx1010 and gfx1012). Other architectures compile the same code either way.
+
+## Experimental gfx12 grid padding
+
+Set `STRATA_GRID_PAD=1` before starting the engine to add empty workgroups to selected decode matvecs on gfx12
+near wave-slot boundaries. This includes one-token Q5_K and multi-token MMVQ fallbacks. Padding is off by default.
+CUDA and other AMD architectures keep their original grid sizes, even with `=1`.
+Historic R9700 timings from #2492 are archival; they do not establish a speedup on a later revision or another card.
+The current HIP wave MMVQ path can bypass these padded fallbacks. Compare the default path and an explicit
+`STRATA_MMVQ_WAVE=0` control before attributing a timing change to padding.
 
 ## Strix Halo: 8-bit hyper-connection weights (default on gfx1151)
 

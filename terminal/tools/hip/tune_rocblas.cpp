@@ -24,6 +24,7 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <rocblas/rocblas.h>
+#include "../../../engine/include/strata/core/rocblas_lib_hash.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -315,7 +316,11 @@ int main(int argc, char** argv) {
         f << "# rocBLAS solution indices for the prompt path's FP16-out GEMMs; valid for this architecture and rocBLAS build only\n";
         f << "# rows: type N K ldy T solution   (type f16o: FP16 in, FP16 out, FP32 compute; Gemm::f16_inplace)\n";
         f << "# solution: rocBLAS's solution index, or `default` where its own choice measured best at that bucket\n";
-        f << "STRATA_ROCBLAS_TUNING_V1 " << arch << " " << ver << " mp=" << mp << "\n";
+        const std::string os_tag = strata::core::rocblas_fp::current_os_tag();
+        const std::string lib_hash =
+            strata::core::rocblas_fp::rocblas_lib_sha256_16(reinterpret_cast<const void*>(&rocblas_get_version_string));
+        f << "STRATA_ROCBLAS_TUNING_V2 " << arch << " " << ver
+          << " os=" << os_tag << " lib=" << lib_hash << " mp=" << mp << "\n";
         size_t tuned = 0;
         for (const auto& r : rows) {
             f << "f16o " << r.s.n << " " << r.s.k << " " << r.s.ldy << " " << r.s.t << " ";

@@ -1,15 +1,15 @@
 #include "strata/core/native_head.hpp"
+#include "strata/core/p2p_safe.hpp"
+#include "strata/core/kqp_amd.hpp"
+#include "strata/core/env_flag.hpp"
 #include "strata/core/spill_gate.hpp"
 #include "strata/core/run_manifest.hpp"
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/native_mmvq.hpp"
-#include "strata/kernels/head_screen.hpp"
-#include "strata/kernels/head_dump.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/vhead_bitplane.hpp"
 #include "strata/platform/memory.hpp"
-#include "strata/platform/host_immune.hpp"
 
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -45,9 +45,35 @@ NativeHead::~NativeHead() {
     unload();
 }
 
+#ifdef STRATA_RTX30_CUDA
+bool NativeHead::ensure_bitplane(uint64_t min_free_bytes) const {
+    if (bitplane_ != nullptr) return true;
+    if (host_ != nullptr || weights_ == nullptr) return false;
+    if (!(type_ == 8 || type_ == 12 || type_ == 13 || type_ == 14)) return false;
+    if (type_ == 14 && strata::kernels::native_q6_k_packed_enabled()) return false;
+    const char* env_vh = std::getenv("STRATA_VHEAD_BITPLANE");
+    if (env_vh != nullptr && env_vh[0] == '0') return false;
+    if (!strata::kernels::vhead_bitplane_supported()) return false;
+    ScopedDev on_dev(device_);
+    size_t free_b = 0, total_b = 0;
+    if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && free_b > min_free_bytes) {
+        bitplane_ = strata::kernels::vhead_bitplane_create(type_, weights_, n_in_, n_out_);
+        if (bitplane_ != nullptr) {
+            ++bitplane_gen_;
+            std::fprintf(stderr, "strata: exact bit-plane LM head enabled (%s, +%.1f MiB VRAM; STRATA_VHEAD_BITPLANE=0 disables)\n",
+                         strata::gguf_type_name((uint32_t) type_),
+                         (double) strata::kernels::vhead_bitplane_bytes(bitplane_) / (1024.0 * 1024.0));
+            return true;
+        }
+    } else {
+        (void) cudaGetLastError();
+    }
+    return false;
+}
+
+#endif  // STRATA_RTX30_CUDA
 void NativeHead::unload() {
-    strata::kernels::head_dump_flush();
-    if (bitplane_) { strata::kernels::vhead_bitplane_destroy(bitplane_); bitplane_ = nullptr; }
+    if (bitplane_) { strata::kernels::vhead_bitplane_destroy(bitplane_); bitplane_ = nullptr; ++bitplane_gen_; }
     if (peer_device_ >= 0) {
         ScopedDev on1(peer_device_);
         if (ev_done_) cudaEventDestroy((cudaEvent_t) ev_done_);
@@ -73,7 +99,6 @@ void NativeHead::unload() {
         if (weights_) strata::kernels::native_q6_k_unpack(weights_);
         if (weights_) strata::kernels::native_q8_0_sm60_release(weights_);
         if (scratch_) cudaFree(scratch_);
-        if (screen_copy_) cudaFree(screen_copy_);
         if (host_) cudaFreeHost(host_);   // the mapped-host fallback (weights_ is its device alias)
         else if (weights_) cudaFree(weights_);
         (void) cudaGetLastError();
@@ -81,12 +106,9 @@ void NativeHead::unload() {
         if (weights_) strata::kernels::native_q6_k_unpack(weights_);
         if (weights_) strata::kernels::native_q8_0_sm60_release(weights_);
         if (scratch_) cudaFree(scratch_);
-        if (screen_copy_) cudaFree(screen_copy_);
         if (host_) cudaFreeHost(host_);
         else if (weights_) cudaFree(weights_);
     }
-    screen_copy_ = nullptr;
-    screen_bytes_ = 0;
     scratch_ = nullptr;
     weights_ = nullptr;
     host_ = nullptr;
@@ -140,12 +162,12 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         const char* sp = std::getenv("STRATA_PEER_HEAD_SPLIT");
         const char* np = std::getenv("STRATA_PEER_NO_P2P");
         if (sp != nullptr && std::atoi(sp) != 0 && peer_device >= 0 && peer_device != dev0 && dev0 >= 0 && !ask_host &&
-            !strata::kernels::native_q6_k_packed_enabled() && !(tensor->type == 8 && std::getenv("STRATA_Q8_SM60") != nullptr) &&
+            !strata::kernels::native_q6_k_packed_enabled() && !(tensor->type == 8 && strata::core::env_flag_is_exact_1(std::getenv("STRATA_Q8_SM60"))) &&
             n_out >= 2 && !(np != nullptr && std::atoi(np) != 0)) {
             int p01 = 0, p10 = 0;
             cudaDeviceCanAccessPeer(&p01, dev0, peer_device);
             cudaDeviceCanAccessPeer(&p10, peer_device, dev0);
-            if (p01 && p10) {
+            if (p01 && p10 && strata::core::p2p_topology_safe(dev0, peer_device)) {
                 cudaError_t e0 = cudaDeviceEnablePeerAccess(peer_device, 0);
                 if (e0 == cudaErrorPeerAccessAlreadyEnabled) { (void) cudaGetLastError(); e0 = cudaSuccess; }
                 cudaError_t e1 = cudaSuccess;
@@ -267,39 +289,22 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         n_in_ = (int) n_in;
         n_out_ = (int) n_out;
         type_ = (int) tensor->type;
-        strata::kernels::head_dump_prepare(n_in_);
-        if (!host_ && !strata::kernels::native_q6_k_packed_enabled() &&
-            strata::kernels::head_screen_enabled(type_) &&
-            strata::kernels::head_screen_supported(type_, n_in_, n_out_, 1)) {
-            const size_t sb = strata::kernels::head_screen_copy_bytes(type_, n_out_, n_in_);
-            if (cudaMalloc(&screen_copy_, sb) == cudaSuccess) {
-                try {
-                    strata::kernels::head_screen_pack(type_, weights_, n_out_, screen_copy_, nullptr, n_in_);
-                    const auto e = cudaDeviceSynchronize();
-                    if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e));
-                    screen_bytes_ = sb;
-                    std::fprintf(stderr, "strata head: certified %s screen copy (%llu MiB); exact GGUF rows retained\n",
-                                 type_ == 8 ? "Q8_0" : "Q6_K", (unsigned long long)(sb >> 20));
-                } catch (const std::exception& e) {
-                    cudaFree(screen_copy_); screen_copy_ = nullptr;
-                    std::fprintf(stderr, "strata head: screen copy failed (%s); exact head retained\n", e.what());
-                }
-            } else {
-                (void)cudaGetLastError(); screen_copy_ = nullptr;
-                std::fprintf(stderr, "strata head: screen copy did not fit; exact head retained\n");
-            }
-        }
         if (type_ == 14 && strata::kernels::native_q6_k_packed_enabled())   // STRATA_Q6_PACKED=1
             strata::kernels::native_q6_k_pack(weights_, n_in_, n_out_, "output head");
         if (type_ == 8)   // STRATA_Q8_SM60=1 (a no-op otherwise); the MTP draft head reads the same matrix
             strata::kernels::native_q8_0_sm60_pack(weights_, n_in_, n_out_, "output head");
-        if (host_ == nullptr && (type_ == 8 || type_ == 14) && strata::kernels::vhead_bitplane_enabled() &&
-            !(type_ == 14 && strata::kernels::native_q6_k_packed_enabled())) {
+        if (host_ == nullptr && (type_ == 8 || type_ == 12 || type_ == 13 || type_ == 14) &&
+            strata::kernels::vhead_bitplane_enabled() &&
+            !(type_ == 14 && strata::kernels::native_q6_k_packed_enabled() && !strata::core::kqp_amd_active())) {
+#ifdef STRATA_RTX30_CUDA
+            (void) ensure_bitplane(1536ull << 20);
+#else  // not STRATA_RTX30_CUDA: the base text
             size_t free_b = 0, total_b = 0;
             // Require >= 1.5 GiB VRAM headroom so small-VRAM cards keep their expert slots.
             if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && free_b > (1536ull << 20)) {
                 bitplane_ = strata::kernels::vhead_bitplane_create(type_, weights_, n_in_, n_out_);
                 if (bitplane_ != nullptr) {
+                    ++bitplane_gen_;
                     std::fprintf(stderr, "strata: exact bit-plane LM head enabled (%s, +%.1f MiB VRAM; STRATA_VHEAD_BITPLANE=0 disables)\n",
                                  strata::gguf_type_name((uint32_t) type_),
                                  (double) strata::kernels::vhead_bitplane_bytes(bitplane_) / (1024.0 * 1024.0));
@@ -307,6 +312,7 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
             } else {
                 (void) cudaGetLastError();
             }
+#endif  // STRATA_RTX30_CUDA
         }
         if (strata::core::manifest::enabled()) {   // STRATA_MANIFEST: what the head holds and where
             namespace mf = strata::core::manifest;
@@ -315,7 +321,7 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
                                 host_ != nullptr ? "held in mapped pinned host memory (short of VRAM or STRATA_HEAD_HOST)" : "held in VRAM",
                                 std::string("type ") + strata::gguf_type_name((uint32_t) type_) +
                                     (type_ == 14 && strata::kernels::native_q6_k_packed_enabled() ? ", repacked (STRATA_Q6_PACKED)" : "") +
-                                    (type_ == 8 && std::getenv("STRATA_Q8_SM60") != nullptr ? ", repacked (STRATA_Q8_SM60)" : ""));
+                                    (type_ == 8 && strata::core::env_flag_is_exact_1(std::getenv("STRATA_Q8_SM60")) ? ", repacked (STRATA_Q8_SM60)" : ""));
         }
         return true;
     } catch (const std::exception& error) {
@@ -325,8 +331,8 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
 }
 
 bool NativeHead::to_host(std::string& err) {
-    if (is_split() || weights_ == nullptr || host_ != nullptr || (type_ == 14 && strata::kernels::native_q6_k_packed_enabled()) || (type_ == 8 && std::getenv("STRATA_Q8_SM60") != nullptr)) return false;   // (repacked/split stays in VRAM)
-    if (bitplane_) { strata::kernels::vhead_bitplane_destroy(bitplane_); bitplane_ = nullptr; }
+    if (is_split() || weights_ == nullptr || host_ != nullptr || (type_ == 14 && strata::kernels::native_q6_k_packed_enabled()) || (type_ == 8 && strata::core::env_flag_is_exact_1(std::getenv("STRATA_Q8_SM60")))) return false;   // (repacked/split stays in VRAM)
+    if (bitplane_) { strata::kernels::vhead_bitplane_destroy(bitplane_); bitplane_ = nullptr; ++bitplane_gen_; }
     { int d = 0; cudaDeviceProp pr{}; if (cudaGetDevice(&d) != cudaSuccess || cudaGetDeviceProperties(&pr, d) != cudaSuccess || !strata::spill_allowed(strata::kSpillMetalBuild, pr.integrated != 0)) { (void) cudaGetLastError(); return false; } }   // (Q6_K / Q8_0 may be repacked in place: those stay)
     void* hp = nullptr;
     void* dp = nullptr;
@@ -599,10 +605,6 @@ bool NativeEmbed::load(const std::vector<std::string>& shards, int64_t n_embd, i
         }
         cudaError_t host_err = cudaHostAlloc(&host_, bytes_, cudaHostAllocMapped | cudaHostAllocPortable);
         if (host_err != cudaSuccess) {
-            if (strata::platform::host_immune()) {
-                err = "native embedding: GTT host allocation failed; STRATA_HOST_IMMUNE does not grow VRAM on failure";
-                return false;
-            }
             // Under WSL2 the driver's pinned/mapped host budget (~1 GiB) can be spent by the GPU contexts
             // themselves (three cards). The table is only gathered from, so keep it in the current device's VRAM
             // instead: it costs its size there and reads faster than over PCIe.
@@ -629,10 +631,6 @@ bool NativeEmbed::load(const std::vector<std::string>& shards, int64_t n_embd, i
             // device-to-device copy into it does not land: tests/hip/mapped_alias). The table is only gathered from,
             // so without an alias it goes into VRAM like the unpinnable case above, instead of failing the start.
             if (cudaHostGetDevicePointer(&d, host_, 0) != cudaSuccess || d == nullptr) {
-                if (strata::platform::host_immune()) {
-                    err = "native embedding: GTT host mapping failed; STRATA_HOST_IMMUNE does not grow VRAM on failure";
-                    return false;
-                }
                 cudaGetLastError();
                 d = nullptr;
                 if (cudaMalloc(&d, bytes_) != cudaSuccess ||

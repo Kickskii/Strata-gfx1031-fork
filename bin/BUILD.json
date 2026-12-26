@@ -2,14 +2,33 @@
  "source": "prebuilt",
  "backend": "hip",
  "platform": "windows-x64",
- "version": "0.1.75.2",
+ "version": "0.1.96",
+ "upstream_tag": "v0.2.44",
+ "upstream_base": "Niko1221/Strata@464a7bde8c67caf98a65a971fa8bc9856720941c",
+ "branch": "main",
+ "port_branch": "gfx1031-port-0196",
+ "port_commit": "892e928ca41d383f97f5f5132becab024c1b5061",
+ "legacy_v2_branch": "v2-0.1.75.2",
+ "legacy_v2_commit": "273191b5b308d97cb22b4b5d3c736329fe7fe9fb",
  "archs": [
-  "gfx1030",
-  "gfx1031",
-  "gfx1032"
+  "gfx1031"
+ ],
+ "cmake_flags": [
+  "-DSTRATA_GEOMETRY=q4_lite",
+  "-DSTRATA_PREFILL_MMQ=ON",
+  "-DSTRATA_ENABLE_HIP=ON",
+  "-DSTRATA_NATIVE_EXPERTS=ON",
+  "-DSTRATA_PORTABLE=ON"
  ],
  "rocm": "10.2.0a20260930",
+ "rocblas": "5.8.0.efafc1c1",
+ "rocblas_tuning": "gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt",
  "hipblaslt_version": 100500,
+ "sha256": {
+  "strata.exe": "bac3823e8a2034f8131b154d7a7c9b34cce130253183c6cf06e881ccf3452930",
+  "strata.exe.zip": "e0359f0c5722c3981c0a89a4846f19534f09f5d080ff57766554bf4044fd01d2",
+  "strata-device.exe": "68bf0d8e52f9978af8e683052b09f278dec6b82d3d305184e7e452a0c6bfd7c8"
+ },
  "vision": "gpu",
  "vision_cpu": "strata-vision.exe",
  "vision_gpu": "strata-vision-hip.exe",
@@ -18,6 +37,7 @@
   "gfx1031",
   "gfx1032"
  ],
+ "vision_note": "Carried over from v2-0.1.75.2 (not rebuilt in 0.1.96)",
  "lib_dirs": [
   "rocm/bin"
  ]
