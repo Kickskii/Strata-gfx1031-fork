@@ -219,7 +219,18 @@ namespace StrataLauncher
             bool modelReady = _state.Model.PackOk && _state.Model.TrunkOk && _state.Model.PleOk;
             string hint;
             Color hc;
-            if (_step == 0 && !modelReady) { hint = "Pick a ready pack or prepare from a stock GGUF."; hc = Theme.Warn; }
+            if (_step == 0 && !modelReady)
+            {
+                if (_state.Model.PackOk && _state.Model.TrunkOk && !_state.Model.PleOk)
+                    hint = "Pick an n-gram / PLE GGUF or tick “Run without n-gram” to continue.";
+                else if (_state.Model.PackOk && !_state.Model.TrunkOk)
+                    hint = "Runtime pack loaded — pick trunk40.gguf to continue.";
+                else if (!_state.Model.PackOk && _state.Model.TrunkOk)
+                    hint = "Trunk GGUF loaded — add a runtime pack or prepare from a stock GGUF.";
+                else
+                    hint = "Pick a ready pack or prepare from a stock GGUF.";
+                hc = Theme.Warn;
+            }
             else if (_step == 1 && _state.PythonOk) { hint = "Python runtime is ready."; hc = Theme.Mint; }
             else if (_step == 2 && _state.TuneStatus != "active") { hint = "Optional — you can skip and use the built-in 80-row table."; hc = Theme.Warn; }
             else if (_step == 3) { hint = "Pre-flight complete — head to Setup to launch."; hc = Theme.Mint; }
@@ -265,7 +276,7 @@ namespace StrataLauncher
             WizardModelInfo m = _state.Model;
             bool busy = m.Busy;
             Rectangle left, right;
-            GetStepPanels(_manualExpanded ? 316 : 244, out left, out right, 0.56f);
+            GetStepPanels(_manualExpanded ? 368 : 322, out left, out right, 0.56f);
             const int pad = 22;
 
             // Left Card: Path A
@@ -275,37 +286,60 @@ namespace StrataLauncher
                 new Rectangle(left.Right - pad - 120, left.Y + 16, 120, 16), Theme.Faint,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // 2x2 Pack Artifact Pills
+            // 2x2 Pack Artifact Pills (live preview from last Check when available, else applied Setup state)
+            bool pDense = _hasPreview ? _pvDense : m.PackDenseOk;
+            bool pIndex = _hasPreview ? _pvIndex : m.PackIndexOk;
+            bool pTrunk = _hasPreview ? _pvTrunk : m.TrunkOk;
+            bool pMtp = _hasPreview ? _pvMtp : m.MtpOk;
             int pillGap = 10;
             int pillW = (left.Width - pad * 2 - pillGap) / 2;
-            int py = left.Y + 94;
-            DrawStatusPillBox(g, new Rectangle(left.X + pad, py, pillW, 34), "pack\\dense.bin", m.PackDenseOk, true);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, py, pillW, 34), "index.txt", m.PackIndexOk, true);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad, py + 42, pillW, 34), "trunk40.gguf", m.TrunkOk, true);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, py + 42, pillW, 34), "mtp-rt\\", m.MtpOk, true);
+            int py = left.Y + 90;
+            DrawStatusPillBox(g, new Rectangle(left.X + pad, py, pillW, 32), "pack\\dense.bin", pDense, true);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, py, pillW, 32), "index.txt", pIndex, true);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad, py + 40, pillW, 32), "trunk40.gguf", pTrunk, true);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, py + 40, pillW, 32), "mtp-rt\\", pMtp, true);
 
-            // Optional verdict notice inside left card when present
+            // Dedicated verdict row (clear of divider & EXPAND toggle)
             if (!busy && _verdictKind != 0)
             {
                 Color vh = HueForKind(_verdictKind);
-                using (var db = new SolidBrush(vh)) g.FillEllipse(db, left.X + pad + 2, left.Y + 178, 6, 6);
-                int vw = left.Width - pad * 2 - (_verdictAction.Length > 0 ? 148 : 16);
+                using (var db = new SolidBrush(vh)) g.FillEllipse(db, left.X + pad + 2, left.Y + 177, 6, 6);
+                int vw = left.Width - pad * 2 - (_verdictAction.Length > 0 ? 156 : 16);
                 TextRenderer.DrawText(g, _verdictTitle, Fonts.UISemi(11.5f),
-                    new Rectangle(left.X + pad + 14, left.Y + 171, Math.Max(40, vw), 20), vh,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    new Rectangle(left.X + pad + 14, left.Y + 170, Math.Max(40, vw), 18), vh,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                if (_verdictDetail.Length > 0)
+                {
+                    TextRenderer.DrawText(g, _verdictDetail, Fonts.UI(10.2f, FontStyle.Regular),
+                        new Rectangle(left.X + pad + 14, left.Y + 188, Math.Max(40, vw), 16), Theme.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                }
             }
 
-            // Hairline divider above manual shard toggle
+            // Hairline divider above always-visible N-gram / PLE choice
             using (var dl = new Pen(Theme.LineSoft, 1f))
-                g.DrawLine(dl, left.X + pad, left.Y + 190, left.Right - pad, left.Y + 190);
+                g.DrawLine(dl, left.X + pad, left.Y + 210, left.Right - pad, left.Y + 210);
+
+            WizardPaint.Caps(g, "N-GRAM / PLE TABLE", left.X + pad, left.Y + 219f, m.PleOk ? Theme.Faint : Theme.Warn);
+            string pleStatus = m.NoPle ? "✓ NO N-GRAM"
+                : (m.PleOk ? "✓ LOADED"
+                : ((_hasPreview && _pvPle) ? "FOUND — CLICK USE" : "REQUIRED · PICK OR SKIP"));
+            Color pleCol = m.PleOk ? Theme.Mint : Theme.Warn;
+            TextRenderer.DrawText(g, pleStatus, Fonts.MonoFont(9.5f),
+                new Rectangle(left.Right - pad - 180, left.Y + 217, 180, 16), pleCol,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // Hairline divider above manual trunk40 override toggle
+            using (var dl2 = new Pen(Theme.LineSoft, 1f))
+                g.DrawLine(dl2, left.X + pad, left.Y + 280, left.Right - pad, left.Y + 280);
 
             string togLabel = _manualExpanded ? "COLLAPSE ▾" : "EXPAND ▸";
             Color togC = _hoverManual ? Theme.Text : Theme.Muted;
-            TextRenderer.DrawText(g, "Or pick individual GGUF & PLE shards manually", Fonts.UI(11.5f, FontStyle.Regular),
-                new Rectangle(left.X + pad, left.Y + 197, left.Width - pad * 2 - 96, 22), _hoverManual ? Theme.Text : Theme.Muted,
+            TextRenderer.DrawText(g, "Or pick trunk40.gguf manually", Fonts.UI(11.5f, FontStyle.Regular),
+                new Rectangle(left.X + pad, left.Y + 287, left.Width - pad * 2 - 96, 22), _hoverManual ? Theme.Text : Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, togLabel, Fonts.MonoFont(9.5f),
-                new Rectangle(left.Right - pad - 92, left.Y + 198, 92, 20), togC,
+                new Rectangle(left.Right - pad - 92, left.Y + 288, 92, 20), togC,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // Right Card: Path B (Ember accented border)

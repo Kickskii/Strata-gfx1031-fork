@@ -55,6 +55,10 @@ namespace StrataLauncher
         private string _verdictDir = "";
         private string _verdictShard = "";
 
+        // Live per-artifact preview for the last folder checked via Path A (does not overwrite Setup until Use is clicked)
+        private bool _hasPreview;
+        private bool _pvDense, _pvIndex, _pvTrunk, _pvMtp, _pvPle;
+
         // Controls
         private FieldBox _fbFolder, _fbTrunk, _fbPle, _fbPython;
         private InkButton _btnFolderBrowse, _btnFolderCheck, _btnVerdict;
@@ -99,8 +103,8 @@ namespace StrataLauncher
 
             _cbNoPle = new InkToggle
             {
-                Text = "No PLE",
-                Font = Fonts.UI(11.5f, FontStyle.Regular),
+                Text = "Run without n-gram",
+                Font = Fonts.UI(11f, FontStyle.Regular),
                 BackColor = Theme.Surface,
                 Height = 24
             };
@@ -135,7 +139,24 @@ namespace StrataLauncher
             // Wire events
             _btnFolderBrowse.Click += delegate { BrowseFolder(); };
             _btnFolderCheck.Click += delegate { RaiseFolderCheck(); };
-            _fbFolder.Inner.TextChanged += delegate { if (!_sync) UpdateButtons(); };
+            _fbFolder.Inner.TextChanged += delegate
+            {
+                if (!_sync)
+                {
+                    if (_fbFolder.Inner.Text.Trim().Length == 0 && _hasPreview)
+                    {
+                        _hasPreview = false;
+                        _verdictKind = 0;
+                        _verdictTitle = "";
+                        _verdictDetail = "";
+                        _verdictAction = "";
+                        _verdictMode = 0;
+                        ApplyVisibility();
+                        Invalidate();
+                    }
+                    UpdateButtons();
+                }
+            };
             _fbFolder.Inner.KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; RaiseFolderCheck(); }
@@ -365,6 +386,17 @@ namespace StrataLauncher
             UpdateButtons();
         }
 
+        public void SetFolderPreview(bool active, bool denseOk, bool indexOk, bool trunkOk, bool mtpOk, bool pleOk)
+        {
+            _hasPreview = active;
+            _pvDense = denseOk;
+            _pvIndex = indexOk;
+            _pvTrunk = trunkOk;
+            _pvMtp = mtpOk;
+            _pvPle = pleOk;
+            Invalidate();
+        }
+
         private void SyncVerdictFromState()
         {
             WizardModelInfo m = _state.Model;
@@ -413,11 +445,11 @@ namespace StrataLauncher
             Vis(_btnFolderBrowse, s0 && !busy);
             Vis(_btnFolderCheck, s0 && !busy);
             Vis(_btnVerdict, s0 && !busy && _verdictKind != 0 && _verdictAction.Length > 0);
+            Vis(_fbPle, s0 && !busy);
+            Vis(_btnPleBrowse, s0 && !busy);
+            Vis(_cbNoPle, s0 && !busy);
             Vis(_fbTrunk, s0 && !busy && _manualExpanded);
             Vis(_btnTrunkBrowse, s0 && !busy && _manualExpanded);
-            Vis(_fbPle, s0 && !busy && _manualExpanded);
-            Vis(_btnPleBrowse, s0 && !busy && _manualExpanded);
-            Vis(_cbNoPle, s0 && !busy && _manualExpanded);
             Vis(_btnRemake, s0 && !busy);
 
             Vis(_fbPython, s1);
@@ -448,6 +480,8 @@ namespace StrataLauncher
 
             _btnVerdict.Text = _verdictAction;
             _btnFolderCheck.Enabled = _fbFolder.Inner.Text.Trim().Length > 0;
+            _fbPle.Enabled = !m.NoPle;
+            _btnPleBrowse.Enabled = !m.NoPle;
 
             _btnRemake.Text = "Prepare from Stock GGUF…";
             _btnRemake.Kind = modelReady ? ButtonKind.Secondary : ButtonKind.Primary;
@@ -516,7 +550,7 @@ namespace StrataLauncher
 
             // Step 0 – Model (2-column Path A / Path B)
             Rectangle s0L, s0R;
-            int s0H = _manualExpanded ? 316 : 244;
+            int s0H = _manualExpanded ? 368 : 322;
             GetStepPanels(s0H, out s0L, out s0R, 0.56f);
             const int pad = 22;
             int btnCheckW = 74, btnBrowseW = 128;
@@ -525,17 +559,22 @@ namespace StrataLauncher
             _btnFolderBrowse.SetBounds(s0L.X + pad + fW + 8, s0L.Y + 42, btnBrowseW, 36);
             _btnFolderCheck.SetBounds(s0L.Right - pad - btnCheckW, s0L.Y + 42, btnCheckW, 36);
 
-            _btnVerdict.SetBounds(s0L.Right - pad - 134, s0L.Y + 186, 134, 28);
+            _btnVerdict.SetBounds(s0L.Right - pad - 134, s0L.Y + 173, 134, 28);
 
-            _manualToggleRect = new Rectangle(s0L.X + pad, s0L.Y + 194, s0L.Width - pad * 2, 28);
+            // Always-visible N-gram / PLE choice row
+            const int noPleW = 158;
+            const int browseW = 78;
+            int pleW = Math.Max(80, s0L.Width - pad * 2 - noPleW - browseW - 18);
+            _fbPle.SetBounds(s0L.X + pad, s0L.Y + 240, pleW, 30);
+            _btnPleBrowse.SetBounds(s0L.X + pad + pleW + 8, s0L.Y + 240, browseW, 30);
+            _cbNoPle.SetBounds(s0L.Right - pad - noPleW, s0L.Y + 243, noPleW, 24);
+
+            _manualToggleRect = new Rectangle(s0L.X + pad, s0L.Y + 284, s0L.Width - pad * 2, 28);
             if (_manualExpanded)
             {
-                int rowW = s0L.Width - pad * 2 - 86;
-                _fbTrunk.SetBounds(s0L.X + pad, s0L.Y + 230, rowW, 30);
-                _btnTrunkBrowse.SetBounds(s0L.Right - pad - 78, s0L.Y + 230, 78, 30);
-                _cbNoPle.SetBounds(s0L.X + pad, s0L.Y + 270, 78, 24);
-                _fbPle.SetBounds(s0L.X + pad + 86, s0L.Y + 267, Math.Max(60, rowW - 86), 30);
-                _btnPleBrowse.SetBounds(s0L.Right - pad - 78, s0L.Y + 267, 78, 30);
+                int rowW = s0L.Width - pad * 2 - browseW - 8;
+                _fbTrunk.SetBounds(s0L.X + pad, s0L.Y + 322, rowW, 30);
+                _btnTrunkBrowse.SetBounds(s0L.Right - pad - browseW, s0L.Y + 322, browseW, 30);
             }
 
             _btnRemake.SetBounds(s0R.X + pad, s0R.Bottom - 22 - 38, s0R.Width - pad * 2, 38);

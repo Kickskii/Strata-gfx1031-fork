@@ -639,8 +639,9 @@ namespace StrataLauncher
             using (var lb = new SolidBrush(PalLineSoft)) g.FillRectangle(lb, L, 554, W - 2 * L, 1);
             Font ff = Fonts.MonoFont(15f);
             string left = string.IsNullOrEmpty(d.Build) ? d.DateText : (d.DateText + "  ·  " + d.Build);
-            DrawTextExact(g, left, ff, PalFaint, L, 588);
-            DrawTextExact(g, string.IsNullOrEmpty(d.Site) ? "NOTENSORSTRATA · LOCAL MOE" : d.Site, ff, PalFaint, W - L, 588, StringAlignment.Far);
+            DrawTextExact(g, left, ff, PalFaint, L, 586);
+            DrawTextExact(g, string.IsNullOrEmpty(d.Site) ? "NOTENSORSTRATA · LOCAL MOE" : d.Site, ff, PalFaint, W - L, 586, StringAlignment.Far);
+            DrawTextExact(g, "Kickskii/Strata-gfx1031-fork", Fonts.MonoFont(10.5f), Color.FromArgb(140, PalFaint.R, PalFaint.G, PalFaint.B), W - L, 608, StringAlignment.Far);
         }
 
         private static BenchRowResult FindRow(BenchCardResult bench, string id)
@@ -931,6 +932,7 @@ namespace StrataLauncher
             if (string.IsNullOrEmpty(commit))
                 rightFoot = d.DateText + "  ·  " + (string.IsNullOrEmpty(d.Site) ? "NOTENSORSTRATA · LOCAL MOE" : d.Site);
             DrawTextExact(g, rightFoot, Fonts.MonoFont(13f), PalFaint, R, 574f, StringAlignment.Far);
+            DrawTextExact(g, "Kickskii/Strata-gfx1031-fork", Fonts.MonoFont(9.5f), Color.FromArgb(140, PalFaint.R, PalFaint.G, PalFaint.B), R, 594f, StringAlignment.Far);
         }
 
         private static void DrawBracket(Graphics g, float bx, float by, float dx, float dy, Color col)

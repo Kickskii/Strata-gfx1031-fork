@@ -2005,13 +2005,19 @@ namespace StrataLauncher
         private void InspectFolderForWizard(string dir)
         {
             dir = (dir ?? "").Trim();
-            if (dir.Length == 0) return;
+            if (dir.Length == 0)
+            {
+                _wizard.SetFolderPreview(false, false, false, false, false, false);
+                return;
+            }
             if (!Directory.Exists(dir))
             {
+                _wizard.SetFolderPreview(true, false, false, false, false, false);
                 _wizard.SetFolderVerdict(3, "Folder not found", dir + " does not exist.", "Check again", dir, 3, "");
                 return;
             }
             string pack = null, trunk = null, ple = null, prof = null, mtp = null, shard1 = null, stockSingle = null;
+            bool denseFound = false, indexFound = false;
             long shardBytes = 0;
             try
             {
@@ -2025,7 +2031,11 @@ namespace StrataLauncher
                         if (mtp == null && (File.Exists(Path.Combine(d, "experts.bin")) || File.Exists(Path.Combine(d, "dense.bin")))) mtp = d;
                         continue;
                     }
-                    if (pack == null && File.Exists(Path.Combine(d, "dense.bin")) && File.Exists(Path.Combine(d, "index.txt"))) pack = d;
+                    bool hasDense = File.Exists(Path.Combine(d, "dense.bin"));
+                    bool hasIndex = File.Exists(Path.Combine(d, "index.txt"));
+                    if (hasDense) denseFound = true;
+                    if (hasIndex) indexFound = true;
+                    if (pack == null && hasDense && hasIndex) pack = d;
                 }
                 try
                 {
@@ -2061,16 +2071,22 @@ namespace StrataLauncher
             }
             catch (Exception ex)
             {
+                _wizard.SetFolderPreview(true, false, false, false, false, false);
                 _wizard.SetFolderVerdict(3, "Could not inspect folder", ex.Message, "Check again", dir, 3, "");
                 return;
             }
+            // Update the 4 artifact pills independently for what is actually inside this folder.
+            _wizard.SetFolderPreview(true, denseFound, indexFound, trunk != null, mtp != null, ple != null);
             if (pack != null || trunk != null)
             {
                 bool full = pack != null && trunk != null;
                 var parts = new List<string>();
                 if (pack != null) parts.Add("pack " + Path.GetFileName(pack));
+                else if (denseFound) parts.Add("dense.bin (missing index.txt)");
+                else if (indexFound) parts.Add("index.txt (missing dense.bin)");
                 if (trunk != null) parts.Add(Path.GetFileName(trunk));
                 if (ple != null) parts.Add("PLE " + Path.GetFileName(ple));
+                else if (!_cbNoPle.Checked && !FileOk(_tbPle.Text.Trim())) parts.Add("no n-gram/PLE — pick or skip below");
                 if (prof != null) parts.Add("expert profile");
                 if (mtp != null) parts.Add("MTP draft");
                 string joined = string.Join("  ·  ", parts.ToArray());
@@ -2085,11 +2101,28 @@ namespace StrataLauncher
                         _wizard.SetFolderVerdict(1, "Prepared Strata pack found", joined, "Use this folder", dir, 1, "");
                 }
                 else if (pack == null)
-                    _wizard.SetFolderVerdict(2, "Trunk GGUF found — no runtime pack yet",
-                        joined + "  ·  use “Remake from a stock GGUF” to build pack/", "Use this folder", dir, 1, "");
+                    _wizard.SetFolderVerdict(2, "Trunk GGUF found — no complete pack yet",
+                        joined, "Use this folder", dir, 1, "");
                 else
                     _wizard.SetFolderVerdict(2, "Runtime pack found — no model GGUF yet",
-                        joined + "  ·  pick the trunk GGUF below", "Use this folder", dir, 1, "");
+                        joined + "  ·  pick trunk40.gguf below", "Use this folder", dir, 1, "");
+                return;
+            }
+            if (denseFound || indexFound)
+            {
+                string title = (denseFound && !indexFound)
+                    ? "Partial pack — dense.bin found, missing index.txt"
+                    : (!denseFound && indexFound)
+                        ? "Partial pack — index.txt found, missing dense.bin"
+                        : "Partial pack — dense.bin and index.txt are in different folders";
+                var parts = new List<string>();
+                if (denseFound) parts.Add("dense.bin");
+                if (indexFound) parts.Add("index.txt");
+                if (mtp != null) parts.Add("MTP draft");
+                if (ple != null) parts.Add("PLE " + Path.GetFileName(ple));
+                _wizard.SetFolderVerdict(2, title,
+                    string.Join("  ·  ", parts.ToArray()) + "  ·  needs both files in pack\\",
+                    "Check again", dir, 3, "");
                 return;
             }
             string stock = shard1 ?? stockSingle;
@@ -2106,10 +2139,17 @@ namespace StrataLauncher
                     "Prepare this GGUF", dir, 2, stock);
                 return;
             }
+            if (mtp != null)
+            {
+                _wizard.SetFolderVerdict(2, "Only MTP draft found here",
+                    Path.GetFileName(mtp) + "  ·  missing pack\\ and trunk40.gguf",
+                    "Check again", dir, 3, "");
+                return;
+            }
             if (ple != null)
             {
                 _wizard.SetFolderVerdict(4, "n-gram / PLE table found",
-                    Path.GetFileName(ple) + "  ·  pick it with the N-GRAM / PLE button below",
+                    Path.GetFileName(ple) + "  ·  pick it in N-GRAM / PLE TABLE below",
                     "", dir, 0, "");
                 return;
             }
@@ -2786,12 +2826,11 @@ namespace StrataLauncher
             string foundMtp = null;
             foreach (var d in Directory.GetDirectories(dir, "*mtp*", SearchOption.AllDirectories))
             {
-                if (File.Exists(Path.Combine(d, "experts.bin")) && File.Exists(Path.Combine(d, "dense.bin")))
+                if (File.Exists(Path.Combine(d, "experts.bin")) || File.Exists(Path.Combine(d, "dense.bin")))
                 {
                     foundMtp = d;
                     break;
                 }
-                if (foundMtp == null) foundMtp = d;
             }
             if (!string.IsNullOrEmpty(foundMtp))
             {

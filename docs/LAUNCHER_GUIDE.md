@@ -11,7 +11,7 @@ Never used Strata before? This guide explains **what every button, folder, and f
 
 ## TL;DR — How to Go from Zero to Chatting in 5 Steps
 
-1. **Double-click [`Launch Strata (GUI).bat`](../Launch%20Strata%20(GUI).bat) at the root folder (or [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe)).**
+1. **Double-click [`Launch Strata (GUI).bat`](../Launch%20Strata%20%28GUI%29.bat) at the root folder (or [`bin\StrataLauncher.exe`](../bin/StrataLauncher.exe)).**
 2. **Have Python 3.10–3.12 (64-bit) installed on Windows:** On **`Start Server`** (or **`Prepare GGUF...`**), `StrataLauncher.exe` **automatically checks and installs any missing Python packages** (`jinja2`, `numpy`, `pyyaml`, `regex`, `pillow`, `psutil`, `zstandard`, `requests`, `tqdm`, `colorama`), falling back to creating `terminal\.venv\` automatically if your system Python is read-only. You can also click **`Setup .venv`** in Section 2 beforehand if preferred.
 3. **Prepare a HuggingFace Qwen4 model once (if raw):**
    - If you downloaded a raw HuggingFace shard like `*-00001-of-00002.gguf`, click **`Prepare GGUF...`** in the top toolbar, pick that shard-1 `.gguf` file and an output folder (e.g. `C:\Strata-local\my-model`), and wait ~1–2 minutes.
