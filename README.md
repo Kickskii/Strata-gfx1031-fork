@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="bin/assets/notensorstrata-lockup-dark.svg">
     <img src="bin/assets/notensorstrata-lockup-light.svg" alt="NoTensorStrata (fork gfx1031)" width="420">
@@ -8,7 +8,8 @@
 <h2 align="center">Engine <code>0.1.96</code> (<code>v0.2.44</code>) Windows / AMD RDNA2 Fork</h2>
 
 <p align="center">
-  <a href="#how-to-run"><b>How to Run</b></a> ·
+  <a href="https://github.com/Kickskii/Strata-gfx1031-fork/releases/tag/v0.1.96-rdna2"><b>Latest Release (<code>v0.1.96-rdna2</code>)</b></a> ·
+  <a href="#how-to-run">How to Run</a> ·
   <a href="#branches">Branches</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#what-this-fork-changes">What Changed</a> ·
@@ -23,7 +24,7 @@ Windows 11 (`WDDM`) RDNA2 fork of Strata rebased onto **upstream [`Niko1221/Stra
 > [!WARNING]
 > **Do NOT use root `START-HERE.bat`, `UPDATE.bat`, or `setup.sh`!** Those inherited root scripts pull upstream stock release builds and do **not** run this fork's `0.1.96` `gfx1031` engine, `EXPDEC`, `--kv nvfp4`, or baked RDNA2 defaults.
 >
-> **Launch via [`bin/launch_fork.bat`](bin/launch_fork.bat)** (CLI) or [`Launch Strata (GUI).bat`](Launch%20Strata%20%28GUI%29.bat) / [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) *(updated `StrataLauncher.exe` built for `0.1.96` with `/codepage:65001` UTF-8 & live HW detection; `strata-vision*.exe` carried over from `v2-0.1.75.2`)*. Always pass **`--vram-reserve-mib 1024`** and **`--kv nvfp4`**. Do **not** use `--kv int8` (`STRATA_ATTN_V3` disabled; hung layer 1 on RX 6800M) or `STRATA_VERIFY_ASYNC_LAUNCH=1` (previously caused `0x119 VIDEO_SCHEDULER_INTERNAL_ERROR` BSODs on RX 6800M Windows WDDM).
+> **Launch via [`bin/launch_fork.bat`](bin/launch_fork.bat)** (CLI) or [`Launch Strata (GUI).bat`](Launch%20Strata%20%28GUI%29.bat) / [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) *(in the pre-unpacked [`v0.1.96-rdna2`](https://github.com/Kickskii/Strata-gfx1031-fork/releases/tag/v0.1.96-rdna2) release zip, use the single unified `launch.bat`)*. Always pass **`--vram-reserve-mib 1024`** and **`--kv nvfp4`**. Do **not** use `--kv int8` (`STRATA_ATTN_V3` disabled; hung layer 1 on RX 6800M) or `STRATA_VERIFY_ASYNC_LAUNCH=1` (previously caused `0x119 VIDEO_SCHEDULER_INTERNAL_ERROR` BSODs on RX 6800M Windows WDDM).
 
 ---
 
@@ -52,6 +53,14 @@ Windows 11 (`WDDM`) RDNA2 fork of Strata rebased onto **upstream [`Niko1221/Stra
 
 ## How to Run
 
+### Download Release (Recommended — Pre-unpacked)
+Grab **[`v0.1.96-rdna2`](https://github.com/Kickskii/Strata-gfx1031-fork/releases/tag/v0.1.96-rdna2)** (`strata-0.1.96-rdna2-windows-x64-hip.zip`, `285.43 MiB`, multi-arch `gfx1030;gfx1031;gfx1032`):
+- **Double-click `launch.bat`** to open **`NoTensorStrata (fork)`** (`bin\StrataLauncher.exe`), or run `launch.bat my_config.json 8179` for headless CLI mode.
+- Bundled with pre-unpacked `strata.exe`, `strata-device.exe`, ROCm `10.2.0a20260930` / rocBLAS `5.8.0.efafc1c1` DLLs, `gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt` (80 rows / 63 solutions), `tune_rocblas.exe`, `enable_large_pages.*`, `strata-vision*.exe`, `bin\tests\`, and SIL OFL fonts (`Onest`, `JetBrains Mono`, `Doto`).
+- **SHA-256 (`strata-0.1.96-rdna2-windows-x64-hip.zip`):** `25df9f7e68e157815b47d5aed0f39e9da18416105f55a5d9503a9bfca05c46a4`
+- **SHA-256 (`bin/StrataLauncher.exe`, `372,224 B`):** `34af69dc0f2511802a66b54044ba793ee03e579ffb355548f7138e633f4c7d0f` (full list in `strata-0.1.96-rdna2-SHA256SUMS.txt`).
+
+### From a Git Clone (`bin/`)
 Everything needed to run is inside **[`bin/`](bin/)** (`0.1.96` `gfx1031` `strata.exe.zip` & `strata-device.exe`, ROCm `10.2.0a20260930` / rocBLAS `5.8.0.efafc1c1` DLLs, `gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`, `tune_rocblas.exe`, `enable_large_pages.*`, parity tests, and carried-over `strata-vision*.exe` & `StrataLauncher.exe`).
 
 ### CLI Launch (`bin/launch_fork.bat`)
@@ -69,7 +78,7 @@ Everything needed to run is inside **[`bin/`](bin/)** (`0.1.96` `gfx1031` `strat
    ```
    `launch_fork.bat` automatically sets `STRATA_NO_PRESET=1`, `PYTHONUTF8=1`, and points `STRATA_ROCBLAS_TUNING` at `bin\gfx1031-mp20-rocblas-5.8.0.efafc1c1.txt`. OpenAI-compatible API serves at `http://127.0.0.1:8179/v1`.
 
-*(GUI launcher note: [`Launch Strata (GUI).bat`](Launch%20Strata%20%28GUI%29.bat) and [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) work for selecting models and starting the server — full walkthrough in [`docs/LAUNCHER_GUIDE.md`](docs/LAUNCHER_GUIDE.md) — and are updated for **`0.1.96` (`v0.2.44`)** with live GPU/VRAM/RAM detection, `/codepage:65001` UTF-8 encoding, `STRATA_GFX103_DEFAULTS` / `STRATA_PREFILL_LAYER_MAJOR` toggles, auto-YaRN at `512K`, and WDDM safety guards. Hardware parity tests from V2: `bin\tests\run_tests.bat`. Tuning for other cards: `bin\tune_rocblas.bat --to-cache`.)*
+*(GUI launcher note: [`Launch Strata (GUI).bat`](Launch%20Strata%20%28GUI%29.bat) and [`bin/StrataLauncher.exe`](bin/StrataLauncher.exe) launch the redesigned **`NoTensorStrata (fork)`** 3-screen GUI (`Getting Started`, `Setup`, `Launched`) — featuring live GPU/VRAM/RAM detection, live per-item Path A folder check pills, always-visible `N-GRAM / PLE TABLE` selection (`Browse…` or **Run without n-gram**), `/codepage:65001` UTF-8 typography, `STRATA_GFX103_DEFAULTS` / `STRATA_PREFILL_LAYER_MAJOR` toggles, auto-YaRN at `512K`, WDDM safety guards, 2-pass Stop wipe animation, and built-in **Benchmark** + `1200×630` **Share Cards** (`SESSION PEAK`, `BENCHMARK`, and 6-edition Die Spec Card) with `Kickskii/Strata-gfx1031-fork` footer attribution. User walkthrough: [`docs/LAUNCHER_GUIDE.md`](docs/LAUNCHER_GUIDE.md); maintainer docs: [`tools/win_launcher/README.md`](tools/win_launcher/README.md). Hardware parity tests: `bin\tests\run_tests.bat`. Tuning for other cards: `bin\tune_rocblas.bat --to-cache`.)*
 
 > **Compressed binaries in Git:** Because GitHub rejects files over `100 MiB`, [`bin/strata.exe.zip`](bin/strata.exe.zip) (`63.22 MiB` zip / `225,866,752 B` raw, multi-arch `gfx1030;gfx1031;gfx1032`), [`bin/amd_comgr.dll.zip`](bin/amd_comgr.dll.zip) (`42.25 MiB`), and [`bin/tests/hip_prefill_rocblas_gemm.exe.zip`](bin/tests/hip_prefill_rocblas_gemm.exe.zip) (`34.59 MiB`) are stored zipped and extracted automatically by `bin\launch_fork.bat`, `StrataLauncher.exe`, and `bin\unpack_comgr.bat`. SHA-256 checksums are recorded in [`bin/BUILD.json`](bin/BUILD.json).
 
@@ -221,6 +230,6 @@ cmake --build build-0196-gfx1031 --target strata strata-device
 - **[docs/GFX1031_WINDOWS_PORT.md](docs/GFX1031_WINDOWS_PORT.md)** — `0.1.96` (`v0.2.44`) quick start, build flags, and `S23` benchmarks
 - **[docs/GFX1031_CHANGES_VS_V2.md](docs/GFX1031_CHANGES_VS_V2.md)** — Full changelog vs Fork V2 (`0.1.75.2`) and `0.1.89`
 - **[bin/README.md](bin/README.md)** — Prebuilt runtime layout, SHA-256 notes, and CLI launch guide
-- **[docs/GFX1031_FORK.md](docs/GFX1031_FORK.md)** & **[docs/LAUNCHER_GUIDE.md](docs/LAUNCHER_GUIDE.md)** — Legacy `v2-0.1.75.2` deep dive and `StrataLauncher.exe` guide
+- **[docs/GFX1031_FORK.md](docs/GFX1031_FORK.md)**, **[docs/LAUNCHER_GUIDE.md](docs/LAUNCHER_GUIDE.md)**, & **[tools/win_launcher/README.md](tools/win_launcher/README.md)** — Legacy `v2-0.1.75.2` deep dive, launcher user guide, and launcher maintainer docs
 - **[docs/RDNA2.md](docs/RDNA2.md)**, **[docs/RDNA2_DEAD_ENDS.md](docs/RDNA2_DEAD_ENDS.md)**, & **[docs/UPSTREAM_PRS.md](docs/UPSTREAM_PRS.md)** — RDNA2 switch notes, dead ends, and community PR credits
 - **[docs/](docs/README.md)** — General Strata architecture and model documentation ([MIT License](LICENSE))
