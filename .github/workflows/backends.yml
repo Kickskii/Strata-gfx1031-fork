@@ -132,19 +132,96 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Tools and oneAPI 2026.1
+        shell: bash
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build ccache wget gpg
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build ccache wget gpg python3
           wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" > /etc/apt/sources.list.d/oneAPI.list
-          for i in 1 2 3; do
-            if apt-get update -o Acquire::Retries=3 -o Acquire::CompressionTypes::Order::=gz; then
-              break
+          set -o pipefail
+          APT_LOG="$(mktemp)"
+          if ! apt-get update -o Acquire::Retries=3 2>&1 | tee "$APT_LOG"; then
+            if grep -q "Encountered a section with no Package: header" "$APT_LOG"; then
+              echo "::warning::Intel apt repo index is malformed upstream (extra blank lines / Filename before Package); normalizing GPG-verified Packages.gz locally."
+              rm -rf /var/lib/apt/lists/*
+              rm -rf /tmp/intel-repo && mkdir -p /tmp/intel-repo/dists/all/main/binary-amd64 /tmp/intel-repo/dists/all/main/binary-all
+              wget -q https://apt.repos.intel.com/oneapi/dists/all/InRelease -O /tmp/intel-repo/InRelease
+              gpgv --keyring /usr/share/keyrings/oneapi-archive-keyring.gpg /tmp/intel-repo/InRelease
+              wget -q https://apt.repos.intel.com/oneapi/dists/all/main/binary-amd64/Packages.gz -O /tmp/intel-repo/amd64.gz
+              wget -q https://apt.repos.intel.com/oneapi/dists/all/main/binary-all/Packages.gz -O /tmp/intel-repo/all.gz
+              python3 - <<'PY'
+          import gzip, hashlib, re
+          from pathlib import Path
+          root = Path("/tmp/intel-repo")
+          inrel = (root / "InRelease").read_text(encoding="utf-8", errors="replace")
+          sha256_sec = inrel.split("SHA256:\n", 1)[1]
+          expected = {}
+          for line in sha256_sec.splitlines():
+              m = re.match(r"^\s+([0-9a-f]{64})\s+\d+\s+(\S+)\s*$", line)
+              if m:
+                  expected[m.group(2)] = m.group(1)
+              elif line.strip() and not line.startswith(" "):
+                  break
+          entries = []
+          for arch, gz_name in [("amd64", "amd64.gz"), ("all", "all.gz")]:
+              rel_gz = f"main/binary-{arch}/Packages.gz"
+              raw = (root / gz_name).read_bytes()
+              got = hashlib.sha256(raw).hexdigest()
+              assert rel_gz in expected and got == expected[rel_gz], f"SHA256 mismatch for {rel_gz}: {got} != {expected.get(rel_gz)}"
+              txt = gzip.decompress(raw).decode("utf-8")
+              out_stanzas = []
+              for block in txt.split("\n\n"):
+                  lines = [ln for ln in block.splitlines() if ln.strip()]
+                  if not lines:
+                      continue
+                  pkg_idx = next((i for i, ln in enumerate(lines) if ln.startswith("Package: ")), None)
+                  if pkg_idx is None:
+                      raise SystemExit(f"Malformed stanza without Package: in {rel_gz}: {lines[:3]}")
+                  if pkg_idx != 0:
+                      lines.insert(0, lines.pop(pkg_idx))
+                  out_stanzas.append("\n".join(lines))
+              out_bytes = ("\n\n".join(out_stanzas) + "\n\n").encode("utf-8")
+              out_path = root / "dists/all/main" / f"binary-{arch}" / "Packages"
+              out_path.write_bytes(out_bytes)
+              entries.append((f"main/binary-{arch}/Packages", out_bytes))
+              print(f"Normalized {rel_gz}: {len(out_stanzas)} stanzas (SHA256 verified against signed InRelease)")
+          rel_lines = ["Origin: Intel", "Suite: all", "Codename: all", "Architectures: amd64 all", "Components: main", "SHA256:"]
+          for rel_p, b in entries:
+              rel_lines.append(f" {hashlib.sha256(b).hexdigest()} {len(b)} {rel_p}")
+          (root / "dists/all/Release").write_text("\n".join(rel_lines) + "\n", encoding="utf-8")
+          PY
+              python3 - <<'PY' >/tmp/intel-repo/srv.log 2>&1 &
+          import http.server, os
+          ROOT = "/tmp/intel-repo"
+          class H(http.server.SimpleHTTPRequestHandler):
+              def __init__(self, *a, **kw):
+                  super().__init__(*a, directory=ROOT, **kw)
+              def do_GET(self):
+                  if self.path.startswith("/oneapi/pool/"):
+                      self.send_response(302)
+                      self.send_header("Location", "https://apt.repos.intel.com" + self.path)
+                      self.end_headers()
+                      return
+                  if self.path.startswith("/oneapi/"):
+                      self.path = self.path[len("/oneapi"):]
+                  return super().do_GET()
+              def log_message(self, *a):
+                  pass
+          http.server.ThreadingHTTPServer(("127.0.0.1", 18080), H).serve_forever()
+          PY
+              SRV_PID=$!
+              trap 'kill "$SRV_PID" 2>/dev/null || true' EXIT
+              for _ in $(seq 1 20); do
+                python3 -c "import socket; s=socket.create_connection(('127.0.0.1', 18080), 0.5); s.close()" 2>/dev/null && break
+                sleep 0.25
+              done
+              echo "deb [trusted=yes] http://127.0.0.1:18080/oneapi all main" > /etc/apt/sources.list.d/oneAPI.list
+              apt-get update
+            else
+              exit 1
             fi
-            [ "$i" -eq 3 ] && exit 1
-            rm -rf /var/lib/apt/lists/*
-            sleep 5
-          done
+          fi
+          rm -f "$APT_LOG"
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             intel-oneapi-compiler-dpcpp-cpp-2026.1=2026.1.1-325 intel-oneapi-mkl-devel-2026.1=2026.1.0-236
       - uses: actions/checkout@v4
