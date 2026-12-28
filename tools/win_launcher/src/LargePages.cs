@@ -11,6 +11,8 @@ namespace StrataLauncher
     {
         public bool Active;             // large-page VirtualAlloc succeeded
         public bool PrivilegeAssigned;  // AdjustTokenPrivileges did not return ERROR_NOT_ALL_ASSIGNED
+        public bool IsElevated;         // process token is elevated
+        public bool IsAdminLimited;     // UAC filtered (limited) Admin token: SeLockMemoryPrivilege stripped until elevated
         public int MinPageKb;           // GetLargePageMinimum() in KiB
         public int Win32Error;          // last failing step's error (0 when active)
         public string Detail = "";
@@ -60,6 +62,13 @@ namespace StrataLauncher
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool AdjustTokenPrivileges(IntPtr tok, bool disableAll, ref TOKEN_PRIVILEGES tp, int len, IntPtr prev, IntPtr retLen);
 
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetTokenInformation(IntPtr tok, int infoClass, out int info, int infoLen, out int retLen);
+
+        private const int TokenElevationType = 18;
+        private const int TokenElevation = 20;
+        private const int TokenElevationTypeLimited = 3;
+
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr h);
 
@@ -85,6 +94,12 @@ namespace StrataLauncher
                     r.Detail = "Could not open the launcher token (error " + r.Win32Error + ").";
                     return r;
                 }
+                int elevVal, elevTypeVal, retLen;
+                if (GetTokenInformation(tok, TokenElevation, out elevVal, 4, out retLen))
+                    r.IsElevated = elevVal != 0;
+                if (GetTokenInformation(tok, TokenElevationType, out elevTypeVal, 4, out retLen))
+                    r.IsAdminLimited = elevTypeVal == TokenElevationTypeLimited;
+
                 long luid;
                 if (!LookupPrivilegeValue(null, "SeLockMemoryPrivilege", out luid))
                 {
@@ -139,7 +154,9 @@ namespace StrataLauncher
                 else
                 {
                     r.Win32Error = vaErr;
-                    if (!r.PrivilegeAssigned)
+                    if (!r.PrivilegeAssigned && r.IsAdminLimited && (vaErr == 1314 || vaErr == 1300))
+                        r.Detail = "UAC filtered Admin token (error " + vaErr + ") — restart as Admin for 2 MiB Large Pages.";
+                    else if (!r.PrivilegeAssigned)
                         r.Detail = "SeLockMemoryPrivilege is not granted to this account (error " + vaErr + ").";
                     else
                         r.Detail = "Privilege is held but the large-page allocation failed (error " + vaErr + ").";

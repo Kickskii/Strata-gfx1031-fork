@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -176,6 +177,8 @@ namespace StrataLauncher
         private InkSpin _nudSpec;
         private TextBox _tbSpecMinP;
         private CheckBox _cbVision;
+        private CheckBox _cbVisionGpu;
+        private string _uiLang = "en";
         private InkButton _btnSetupVenv;
 
         private InkCombo _cmbKv;
@@ -308,6 +311,7 @@ namespace StrataLauncher
         private bool _lpActive;
         private bool _lpBusy;
         private bool _lpAssigned;
+        private bool _lpAdminLimited;
         private bool _lpGrantedPending;
         private bool _lpGrantRunOk;
         private bool _lpNotifyAfterProbe;
@@ -377,7 +381,7 @@ namespace StrataLauncher
             AutoFillVisionExe(false);
             if (expandOpt) SetOptionalExpanded(true);
             HookAutoPersist();
-            _tbPythonExe.TextChanged += delegate { if (!_isLoadingState) RefreshGuide(); };
+            _tbPythonExe.TextChanged += delegate { UpdatePythonButtonUi(); if (!_isLoadingState) RefreshGuide(); };
             RefreshLargePagesStatusAsync();
             RefreshRocblasTuningStatusAsync(true);
             DetectDeviceClass();
@@ -890,7 +894,7 @@ namespace StrataLauncher
             _tbHost.TextChanged += delegate { UpdateEndpointHint(); UpdateCliPreview(); };
             _nudPort.ValueChanged += delegate { UpdateEndpointHint(); UpdateCliPreview(); };
 
-            _btnLargePages = MakeButton("Large Pages…", ButtonKind.Secondary, delegate { EnableLargePagesAsync(); });
+            _btnLargePages = MakeButton("Large Pages…", ButtonKind.Secondary, delegate { if (_lpAdminLimited && !_lpActive) RestartAsAdmin(); else EnableLargePagesAsync(); });
             _btnLargePages.Font = Fonts.UISemi(11f);
             _lblLargePages = new Label { Text = "LP: checking...", AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, ForeColor = MutedText, BackColor = BgDark, Font = Fonts.MonoFont(10f) };
             _btnTuneRocblas = MakeButton("Tune rocBLAS", ButtonKind.Secondary, delegate { RunTuneRocblasAsync(); });
@@ -1031,6 +1035,11 @@ namespace StrataLauncher
         private void WireWizard()
         {
             _wizard.StepChanged += delegate(int s) { _wizardStep = s; };
+            _wizard.LanguageChanged += delegate(string lang)
+            {
+                _uiLang = WizardLoc.Normalize(lang);
+                SaveState();
+            };
             _wizard.FolderCheckRequested += delegate(string dir) { InspectFolderForWizard(dir); };
             _wizard.FolderUseRequested += delegate(string dir) { UseWizardFolder(dir); };
             _wizard.RemakeRequested += delegate(string shard)
@@ -1061,8 +1070,10 @@ namespace StrataLauncher
             };
             _wizard.AutoDetectPythonRequested += delegate { AutoDetectPython(); RefreshGuide(); };
             _wizard.SetupVenvRequested += delegate { SetupTerminalVenvAsync(); };
+            _wizard.DownloadPythonRequested += delegate { DownloadPortablePythonAsync(); };
             _wizard.TuneRequested += delegate { RunTuneRocblasAsync(); };
             _wizard.EnableLargePagesRequested += delegate { EnableLargePagesAsync(); };
+            _wizard.RestartAsAdminRequested += delegate { RestartAsAdmin(); };
             _wizard.RecheckLargePagesRequested += delegate { RefreshLargePagesStatusAsync(); };
             _wizard.ExitToSetupRequested += delegate
             {
@@ -1829,7 +1840,7 @@ namespace StrataLauncher
             if (host.Length == 0) host = "127.0.0.1";
             string preset = _rbFast.Checked ? "Fast (RDNA2 hybrid)" : (_rbStrict.Checked ? "Strict (exact)" : "Custom");
             string kv = _cmbKv.Text + "  ·  " + _cmbMaxCtx.Text.Trim() + " ctx";
-            string lp = _lpActive ? "2 MiB active" : (_lpGrantedPending ? "granted — sign out" : "4 KB (off)");
+            string lp = _lpActive ? "2 MiB active" : (_lpAdminLimited ? "4 KB (run as Admin)" : (_lpGrantedPending ? "granted — sign out" : "4 KB (off)"));
             string tune = _rocblasTableStatus == "active" ? "Tuned for this GPU"
                 : (_rocblasTableStatus == "arch" ? "Arch-wide table only"
                 : (_rocblasTableStatus == "missing" ? "Not tuned" : (_rocblasTableStatus ?? "checking")));
@@ -1904,7 +1915,7 @@ namespace StrataLauncher
             string py = _tbPythonExe.Text.Trim();
             bool pyOk = FileOk(py);
             bool venv = false;
-            if (pyOk) { try { venv = IsRepoVenvPython(py); } catch { venv = false; } }
+            if (pyOk) { try { venv = IsIsolatedRepoPython(py); } catch { venv = false; } }
             var s = new WizardSnapshot();
             WizardModelInfo m = s.Model;
             m.PackFolder = pack;
@@ -1936,8 +1947,10 @@ namespace StrataLauncher
             s.LpBusy = _lpBusy;
             s.LpGrantedPending = _lpGrantedPending;
             s.LpPrivilegeAssigned = _lpAssigned;
+            s.LpAdminLimited = _lpAdminLimited;
             s.LpMinKb = _lpMinKb;
             s.LpDetail = _lpDetail ?? "";
+            s.Lang = _uiLang;
             string gpuBase = !string.IsNullOrEmpty(_graph.GpuLabel) ? _graph.GpuLabel.Replace("AMD Radeon ", "") : "Detecting GPU…";
             string gpuArch = !string.IsNullOrEmpty(_detectedArch) ? _detectedArch : _rocblasArch;
             var gpuParts = new List<string> { gpuBase };
@@ -1956,28 +1969,29 @@ namespace StrataLauncher
         // Keep the wizard, the Setup nudge, the nav tabs and the model card in sync.
         private void RefreshGuide()
         {
+            UpdatePythonButtonUi();
             if (_wizard == null || _nudge == null) return;
             WizardSnapshot s = BuildWizardSnapshot();
             bool modelDone = s.Model.PackOk && s.Model.TrunkOk && s.Model.PleOk;
             bool pyDone = s.PythonOk;
             bool tuneDone = s.TuneStatus == "active";
             bool lpDone = s.LpActive;
-            s.StepDone = new bool[] { modelDone, pyDone, tuneDone, lpDone };
-            s.StepBusy = new bool[] { s.Model.Busy, s.PythonBusy, s.TuneBusy, s.LpBusy };
+            s.StepDone = new bool[] { pyDone, tuneDone, modelDone, lpDone };
+            s.StepBusy = new bool[] { s.PythonBusy, s.TuneBusy, s.Model.Busy, s.LpBusy };
             _wizard.SetState(s);
 
-            int done = (modelDone ? 1 : 0) + (pyDone ? 1 : 0) + (tuneDone ? 1 : 0) + (lpDone ? 1 : 0);
+            int done = (pyDone ? 1 : 0) + (tuneDone ? 1 : 0) + (modelDone ? 1 : 0) + (lpDone ? 1 : 0);
             bool allDone = done >= 4;
             bool anyBusy = s.Model.Busy || s.PythonBusy || s.TuneBusy || s.LpBusy;
             bool started = done > 0;
             var todo = new List<string>();
-            if (!modelDone) todo.Add("model");
             if (!pyDone) todo.Add("Python");
             if (!tuneDone) todo.Add("rocBLAS tuning");
+            if (!modelDone) todo.Add("model");
             if (!lpDone) todo.Add("Large Pages");
             string summary;
             if (allDone) summary = "All four checks passed — ready to launch.";
-            else if (!started) summary = "Four quick checks: model, Python, rocBLAS tuning and Large Pages.";
+            else if (!started) summary = "Four quick checks: Python, rocBLAS tuning, model and Large Pages.";
             else summary = "Still to do: " + string.Join(", ", todo.ToArray()) + ".";
             _nudgeShown = !allDone;
             _nudge.SetState(done, 4, summary, anyBusy);
@@ -2257,11 +2271,17 @@ namespace StrataLauncher
             tips.SetToolTip(_cbNoPle, "--no-ple: skip the PLE embedding path entirely.");
             tips.SetToolTip(_cmbPleIo, "--ple-io: how PLE shards are read (direct / mmap / ram).");
 
-            _btnSetupVenv = MakeButton("Setup .venv", ButtonKind.Secondary, delegate { SetupTerminalVenvAsync(); });
+            _btnSetupVenv = MakeButton("Setup .venv", ButtonKind.Secondary, delegate
+            {
+                string p = _tbPythonExe != null ? _tbPythonExe.Text.Trim() : "";
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) DownloadPortablePythonAsync();
+                else SetupTerminalVenvAsync();
+            });
             _btnSetupVenv.Dock = DockStyle.Fill;
             _btnSetupVenv.Font = Fonts.UISemi(11.5f);
             _coreRows[3].Extra.Controls.Add(_btnSetupVenv);
-            tips.SetToolTip(_btnSetupVenv, "Create or repair the terminal .venv used to run the server.");
+            tips.SetToolTip(_btnSetupVenv, "Download portable Python 3.11 (when missing) or create/repair terminal\\.venv.");
+            UpdatePythonButtonUi();
 
             _optRows[0] = MakePathRow(_optionalPanel, tips, "Expert profile", false, "Profile (*.bin)|*.bin|All (*.*)|*.*", 200,
                 "Expert profile (--expert-profile): optional .bin written by Auto-Detect or Prepare.");
@@ -2282,7 +2302,16 @@ namespace StrataLauncher
 
             _optRows[0].Extra.Controls.Add(MakeHintLabel("optional .bin"));
             _optRows[2].Extra.Controls.Add(MakeHintLabel("default: <pack>\\tokenizer"));
-            _optRows[4].Extra.Controls.Add(MakeHintLabel("auto from bin\\ if mmproj set"));
+            _cbVisionGpu = MakeCheck("Use GPU (~951 MiB)", false);
+            _cbVisionGpu.Dock = DockStyle.Fill;
+            _optRows[4].Extra.Controls.Add(_cbVisionGpu);
+            tips.SetToolTip(_cbVisionGpu, "Run vision encoder on GPU (strata-vision-hip.exe: ~8× faster, ~951 MiB VRAM) vs CPU (strata-vision.exe: 0 MiB VRAM, default).");
+            _cbVisionGpu.CheckedChanged += delegate
+            {
+                if (_updatingPreset || _isLoadingState) return;
+                string pick = FindBundledVisionExe(_cbVisionGpu.Checked);
+                if (!string.IsNullOrEmpty(pick)) _tbVisionExe.Text = pick;
+            };
 
             _cbEnableMtp = MakeCheck("MTP", true);
             _nudSpec = MakeNum(0, 8, 3);
@@ -3064,10 +3093,23 @@ namespace StrataLauncher
         }
         private string FindBundledVisionExe()
         {
+            return FindBundledVisionExe(_cbVisionGpu != null && _cbVisionGpu.Checked);
+        }
+
+        private string FindBundledVisionExe(bool preferGpu)
+        {
             string cpu = Path.Combine(_binDir, "strata-vision.exe");
             string hip = Path.Combine(_binDir, "strata-vision-hip.exe");
-            if (File.Exists(cpu)) return cpu;
-            if (File.Exists(hip)) return hip;
+            if (preferGpu)
+            {
+                if (File.Exists(hip)) return hip;
+                if (File.Exists(cpu)) return cpu;
+            }
+            else
+            {
+                if (File.Exists(cpu)) return cpu;
+                if (File.Exists(hip)) return hip;
+            }
             return null;
         }
 
@@ -3253,7 +3295,18 @@ namespace StrataLauncher
             if (_cbShStreamOff.Checked)
                 env["STRATA_SH_STREAM"] = "0";
             env["STRATA_RAM_KEEP_GIB"] = ((int)_nudRamKeep.Value).ToString();
-            env["STRATA_ARENA_PIN_GIB"] = ((int)_nudArenaPin.Value).ToString();
+            int pinGib = (int)_nudArenaPin.Value;
+            int parallelSlots = (int)_nudParallel.Value;
+            if (parallelSlots > 1)
+            {
+                int safePinGib = Math.Max(4, Math.Min(pinGib, 11 - (parallelSlots - 1) * 3));
+                if (safePinGib < pinGib)
+                {
+                    AppendLog(string.Format("[batch] parallel={0}: capping STRATA_ARENA_PIN_GIB from {1} to {2} GiB to reserve pinned memory for extra KV slots (avoids amdhip64_7.dll refusal crashes).", parallelSlots, pinGib, safePinGib));
+                    pinGib = safePinGib;
+                }
+            }
+            env["STRATA_ARENA_PIN_GIB"] = pinGib.ToString();
             env["STRATA_ROUTE_TAIL_SKIP"] = "0";
             // Windows WDDM safety guards for RX 6800M (gfx1031)
             env["STRATA_VERIFY_ASYNC_LAUNCH"] = "0";
@@ -3323,10 +3376,26 @@ namespace StrataLauncher
             }
             if (_cbVision.Checked && !string.IsNullOrWhiteSpace(_tbMmproj.Text))
             {
+                bool wantGpu = _cbVisionGpu != null && _cbVisionGpu.Checked;
                 string visExe = _tbVisionExe.Text.Trim();
                 if (string.IsNullOrEmpty(visExe) || !File.Exists(visExe))
-                    visExe = FindBundledVisionExe() ?? visExe;
-                bool useGpu = visExe.IndexOf("-hip", StringComparison.OrdinalIgnoreCase) >= 0;
+                    visExe = FindBundledVisionExe(wantGpu) ?? visExe;
+                else
+                {
+                    string fn = Path.GetFileName(visExe);
+                    string dir = Path.GetDirectoryName(visExe) ?? _binDir;
+                    if (wantGpu && string.Equals(fn, "strata-vision.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string hipSib = Path.Combine(dir, "strata-vision-hip.exe");
+                        if (File.Exists(hipSib)) visExe = hipSib;
+                    }
+                    else if (!wantGpu && string.Equals(fn, "strata-vision-hip.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string cpuSib = Path.Combine(dir, "strata-vision.exe");
+                        if (File.Exists(cpuSib)) visExe = cpuSib;
+                    }
+                }
+                bool useGpu = wantGpu && visExe.IndexOf("-hip", StringComparison.OrdinalIgnoreCase) >= 0;
                 cfg["vision"] = new Dictionary<string, object>
                 {
                     { "exe", visExe },
@@ -3383,7 +3452,12 @@ namespace StrataLauncher
             }
             if (string.IsNullOrEmpty(py) || !File.Exists(py))
             {
-                MessageBox.Show(this, "Pick an existing Python 3.10+ executable first in 'Server Python (.exe)'.", "Python Missing", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                DownloadPortablePythonAsync();
+                return;
+            }
+            if (IsPortablePython(py))
+            {
+                MessageBox.Show(this, "Portable Python under terminal\\python\\ is already self-contained and does not need a .venv.\nMissing packages are verified and installed automatically on Start Server.", "Portable Python Active", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             string req = Path.Combine(_repoRoot, "terminal", "requirements.txt");
@@ -3393,6 +3467,7 @@ namespace StrataLauncher
                 return;
             }
             _venvBusy = true;
+            UpdatePythonButtonUi();
             RefreshGuide();
             Task.Run(delegate
             {
@@ -3419,6 +3494,7 @@ namespace StrataLauncher
                         BeginInvoke(new Action(delegate
                         {
                             _venvBusy = false;
+                            UpdatePythonButtonUi();
                             RefreshGuide();
                         }));
                     }
@@ -3587,6 +3663,7 @@ namespace StrataLauncher
             if (r == null) return;
             _lpActive = r.Active;
             _lpAssigned = r.PrivilegeAssigned;
+            _lpAdminLimited = r.IsAdminLimited;
             _lpMinKb = r.MinPageKb > 0 ? r.MinPageKb : 4;
             _lpDetail = r.Detail ?? "";
             if (_lpActive)
@@ -3594,7 +3671,7 @@ namespace StrataLauncher
                 _lpGrantedPending = false;
                 _lpGrantRunOk = false;
             }
-            else if (_lpGrantRunOk && (r.Win32Error == 1300 || r.Win32Error == 1314))
+            else if (_lpGrantRunOk && !_lpAdminLimited && (r.Win32Error == 1300 || r.Win32Error == 1314))
             {
                 // The helper granted the account right, but this logon session cannot use it yet.
                 _lpGrantedPending = true;
@@ -3606,16 +3683,38 @@ namespace StrataLauncher
                 {
                     string msg = _lpActive
                         ? "Large Pages are active: 2 MiB pages are now enabled for the engine."
-                        : (_lpGrantedPending
-                            ? "SeLockMemoryPrivilege is granted.\n\nWindows only adds it to new logon sessions: sign out of Windows and sign back in (or reboot) once, then the badge turns green."
-                            : "The helper finished, but 2 MiB Large Pages are still not active (" + (_lpDetail.Length > 0 ? _lpDetail : "unknown error") + ").\n\nCheck bin\\logs\\large_pages.log for details.");
+                        : (_lpAdminLimited
+                            ? "SeLockMemoryPrivilege is active for your Administrator account, but Windows UAC strips it from non-elevated windows.\n\nClick \"Restart as Admin\" to enable 2 MiB Large Pages."
+                            : (_lpGrantedPending
+                                ? "SeLockMemoryPrivilege is granted.\n\nWindows only adds it to new logon sessions: sign out of Windows and sign back in (or reboot) once, then the badge turns green."
+                                : "The helper finished, but 2 MiB Large Pages are still not active (" + (_lpDetail.Length > 0 ? _lpDetail : "unknown error") + ").\n\nCheck bin\\logs\\large_pages.log for details."));
                     try { MessageBox.Show(this, msg, "Large Pages", MessageBoxButtons.OK, MessageBoxIcon.Information); } catch { }
                 }
             }
-            AppendLog("[large-pages] status: " + (_lpActive ? "2 MiB active" : (_lpGrantedPending ? "granted, sign-out pending" : "4 KB")) + (string.IsNullOrEmpty(_lpDetail) ? "" : " (" + _lpDetail + ")"));
+            AppendLog("[large-pages] status: " + (_lpActive ? "2 MiB active" : (_lpAdminLimited ? "4 KB (UAC filtered — restart as Admin)" : (_lpGrantedPending ? "granted, sign-out pending" : "4 KB"))) + (string.IsNullOrEmpty(_lpDetail) ? "" : " (" + _lpDetail + ")"));
             UpdateLargePagesUi();
             RefreshGuide();
             RefreshLaunchedParams();
+        }
+
+        private void RestartAsAdmin()
+        {
+            if (!_smokeUi && string.IsNullOrEmpty(_testConfig)) SaveState();
+            try
+            {
+                var psi = new ProcessStartInfo(Application.ExecutablePath)
+                {
+                    WorkingDirectory = _binDir,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                Process.Start(psi);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[uac] Restart as Admin cancelled or failed: " + ex.Message);
+            }
         }
 
         private void UpdateLargePagesUi()
@@ -3631,6 +3730,11 @@ namespace StrataLauncher
                 {
                     _lblLargePages.Text = "LP: 2 MiB active";
                     _lblLargePages.ForeColor = Theme.Ok;
+                }
+                else if (_lpAdminLimited)
+                {
+                    _lblLargePages.Text = "LP: 4 KB (run as Admin)";
+                    _lblLargePages.ForeColor = Theme.Warn;
                 }
                 else if (_lpGrantedPending)
                 {
@@ -3650,7 +3754,7 @@ namespace StrataLauncher
             }
             if (_btnLargePages != null)
             {
-                _btnLargePages.Text = _lpActive ? "Large Pages: Active" : (_lpGrantedPending ? "Large Pages: Re-run…" : "Enable Large Pages…");
+                _btnLargePages.Text = _lpActive ? "Large Pages: Active" : (_lpAdminLimited ? "Restart as Admin" : (_lpGrantedPending ? "Large Pages: Re-run…" : "Enable Large Pages…"));
                 _btnLargePages.Kind = !_lpActive && !_lpGrantedPending && !_lpBusy ? ButtonKind.Primary : ButtonKind.Secondary;
                 _btnLargePages.Enabled = !_lpActive && !_lpBusy;
             }
@@ -4083,6 +4187,141 @@ namespace StrataLauncher
             return string.Equals(Path.GetFullPath(py), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
         }
 
+        private bool IsPortablePython(string py)
+        {
+            string expected = Path.Combine(_repoRoot, "terminal", "python", "python.exe");
+            return string.Equals(Path.GetFullPath(py), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsIsolatedRepoPython(string py)
+        {
+            return IsRepoVenvPython(py) || IsPortablePython(py);
+        }
+
+        private void UpdatePythonButtonUi()
+        {
+            if (_btnSetupVenv == null) return;
+            string p = _tbPythonExe != null ? _tbPythonExe.Text.Trim() : "";
+            bool hasPy = !string.IsNullOrEmpty(p) && File.Exists(p);
+            _btnSetupVenv.Text = _venvBusy ? (hasPy ? "Setting up…" : "Downloading…") : (hasPy ? "Setup .venv" : "Download Python");
+            _btnSetupVenv.Kind = !hasPy && !_venvBusy ? ButtonKind.Primary : ButtonKind.Secondary;
+            _btnSetupVenv.Enabled = !_venvBusy;
+        }
+
+        private void DownloadPortablePythonAsync()
+        {
+            if (_venvBusy) return;
+            string termDir = Path.Combine(_repoRoot, "terminal");
+            if (!Directory.Exists(termDir))
+            {
+                MessageBox.Show(this, "Could not find terminal directory at:\n" + termDir, "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            string pyDir = Path.Combine(termDir, "python");
+            string pyExe = Path.Combine(pyDir, "python.exe");
+            _venvBusy = true;
+            UpdatePythonButtonUi();
+            RefreshGuide();
+            Task.Run(delegate
+            {
+                string tmpDir = Path.Combine(Path.GetTempPath(), "strata_py_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    Directory.CreateDirectory(tmpDir);
+                    Directory.CreateDirectory(pyDir);
+
+                    string embedUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
+                    string pipUrl = "https://bootstrap.pypa.io/get-pip.py";
+                    string embedZip = Path.Combine(tmpDir, "python-3.11.9-embed-amd64.zip");
+                    string getPip = Path.Combine(tmpDir, "get-pip.py");
+
+                    SetStatus("Downloading portable Python 3.11.9 (~11 MB)...", Color.Gold);
+                    AppendLog("[python] Downloading " + embedUrl);
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "NoTensorStrataLauncher/1.0");
+                        wc.DownloadFile(embedUrl, embedZip);
+                    }
+
+                    AppendLog("[python] Extracting to " + pyDir + " ...");
+                    SetStatus("Extracting portable Python...", Color.Gold);
+                    using (var archive = ZipFile.OpenRead(embedZip))
+                    {
+                        foreach (var entry in archive.Entries)
+                        {
+                            string dest = Path.Combine(pyDir, entry.FullName);
+                            string ddir = Path.GetDirectoryName(dest);
+                            if (!string.IsNullOrEmpty(ddir)) Directory.CreateDirectory(ddir);
+                            if (!string.IsNullOrEmpty(entry.Name))
+                                entry.ExtractToFile(dest, true);
+                        }
+                    }
+
+                    // Enable site-packages & terminal/ imports in the embeddable ._pth file.
+                    string[] pthFiles = Directory.GetFiles(pyDir, "python*._pth");
+                    foreach (string pf in pthFiles)
+                    {
+                        string[] lines = File.ReadAllLines(pf);
+                        bool hasSite = false;
+                        for (int i = 0; i < lines.Length; i++)
+                        {
+                            string t = lines[i].Trim();
+                            if (string.Equals(t, "#import site", StringComparison.Ordinal)) { lines[i] = "import site"; hasSite = true; }
+                            else if (string.Equals(t, "import site", StringComparison.Ordinal)) { hasSite = true; }
+                        }
+                        var outLines = new List<string>(lines);
+                        if (!hasSite) outLines.Add("import site");
+                        if (!outLines.Contains("..")) outLines.Insert(0, "..");
+                        File.WriteAllLines(pf, outLines.ToArray());
+                        AppendLog("[python] Enabled site-packages in " + Path.GetFileName(pf));
+                    }
+
+                    SetStatus("Downloading pip bootstrap...", Color.Gold);
+                    AppendLog("[python] Downloading " + pipUrl);
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "NoTensorStrataLauncher/1.0");
+                        wc.DownloadFile(pipUrl, getPip);
+                    }
+
+                    SetStatus("Bootstrapping pip...", Color.Gold);
+                    AppendLog("[python] Installing pip into portable Python...");
+                    if (RunCaptured(pyExe, "\"" + getPip + "\" --no-warn-script-location", pyDir) != 0)
+                        throw new InvalidOperationException("get-pip.py failed.");
+
+                    SetStatus("Installing runtime packages...", Color.Gold);
+                    var allRuntime = new[] { "jinja2", "numpy", "pyyaml", "regex", "pillow", "psutil", "zstandard", "requests", "tqdm", "colorama" };
+                    if (!PipInstallPackages(pyExe, allRuntime, true, termDir))
+                        throw new InvalidOperationException("Failed to install runtime packages into portable Python.");
+
+                    SetPythonExeThreadSafe(pyExe);
+                    AppendLog("[python] Portable Python ready: " + pyExe);
+                    SetStatus("Portable Python ready", Theme.Ok);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[python] Download/setup failed: " + ex.Message);
+                    SetStatus("Python download failed", AccentRed);
+                    try { BeginInvoke(new Action(delegate { MessageBox.Show(this, "Could not download or set up portable Python:\n\n" + ex.Message + "\n\nCheck internet access or install Python 3.10+ manually from python.org.", "Portable Python Failed", MessageBoxButtons.OK, MessageBoxIcon.Error); })); } catch { }
+                }
+                finally
+                {
+                    try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+                    try
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            _venvBusy = false;
+                            UpdatePythonButtonUi();
+                            RefreshGuide();
+                        }));
+                    }
+                    catch { }
+                }
+            });
+        }
+
         private bool CheckMissingPythonPackages(string py, bool fullRuntime, out List<string> missing, out string errorOut)
         {
             missing = new List<string>();
@@ -4174,7 +4413,7 @@ namespace StrataLauncher
 
             string termDir = Path.Combine(_repoRoot, "terminal");
             string workDir = Directory.Exists(termDir) ? termDir : _repoRoot;
-            bool isRepoVenv = IsRepoVenvPython(py);
+            bool isRepoVenv = IsIsolatedRepoPython(py);
 
             bool installed = PipInstallPackages(py, missing, isRepoVenv, workDir);
             if (installed && CheckMissingPythonPackages(py, fullRuntime, out missing, out checkErr))
@@ -4930,6 +5169,7 @@ namespace StrataLauncher
                     var vis = (IDictionary)d["vision"];
                     if (vis.Contains("mmproj")) _tbMmproj.Text = Convert.ToString(vis["mmproj"]);
                     if (vis.Contains("exe")) _tbVisionExe.Text = Convert.ToString(vis["exe"]);
+                    if (vis.Contains("gpu") && _cbVisionGpu != null) _cbVisionGpu.Checked = Convert.ToBoolean(vis["gpu"]);
                 }
                 if (d.ContainsKey("env") && d["env"] is IDictionary)
                 {
@@ -5073,6 +5313,7 @@ namespace StrataLauncher
                 { "mmproj", _tbMmproj.Text.Trim() },
                 { "vision_exe", _tbVisionExe.Text.Trim() },
                 { "enable_vision", _cbVision.Checked },
+                { "vision_gpu", _cbVisionGpu != null && _cbVisionGpu.Checked },
                 { "python", _tbPythonExe.Text.Trim() },
                 { "kv", _cmbKv.Text },
                 { "max_ctx", _cmbMaxCtx.Text.Trim() },
@@ -5123,6 +5364,7 @@ namespace StrataLauncher
                 if (f.Contains("mmproj")) _tbMmproj.Text = Convert.ToString(f["mmproj"]);
                 if (f.Contains("vision_exe")) _tbVisionExe.Text = Convert.ToString(f["vision_exe"]);
                 if (f.Contains("enable_vision")) _cbVision.Checked = Convert.ToBoolean(f["enable_vision"]);
+                if (f.Contains("vision_gpu") && _cbVisionGpu != null) _cbVisionGpu.Checked = Convert.ToBoolean(f["vision_gpu"]);
                 if (f.Contains("python") && !string.IsNullOrWhiteSpace(Convert.ToString(f["python"]))) _tbPythonExe.Text = Convert.ToString(f["python"]);
                 if (f.Contains("kv") && _cmbKv.Items.Contains(Convert.ToString(f["kv"]))) _cmbKv.SelectedItem = Convert.ToString(f["kv"]);
                 if (f.Contains("max_ctx")) _cmbMaxCtx.Text = Convert.ToString(f["max_ctx"]);
@@ -5180,7 +5422,8 @@ namespace StrataLauncher
                     { "device_class", _cmbDeviceClass.SelectedIndex },
                     { "guide_open", _nudgeShown },
                     { "wizard_done", _wizardDone },
-                    { "wizard_step", _wizardStep }
+                    { "wizard_step", _wizardStep },
+                    { "ui_lang", _uiLang }
                 };
                 WriteJsonUtf8NoBom(_stateFile, st);
             }
@@ -5204,6 +5447,10 @@ namespace StrataLauncher
                 if (st.ContainsKey("wizard_step"))
                 {
                     try { _wizardStep = Convert.ToInt32(st["wizard_step"]); } catch { }
+                }
+                if (st.ContainsKey("ui_lang"))
+                {
+                    try { _uiLang = WizardLoc.Normalize(Convert.ToString(st["ui_lang"])); } catch { }
                 }
                 if (st.ContainsKey("device_class") && _cmbDeviceClass != null)
                 {

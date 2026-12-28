@@ -45,6 +45,7 @@ constexpr int CSP = 32;      // cells a wave takes a step: one per lane
 constexpr int VP = 4;        // p.v: cells whose V loads are in flight together
 constexpr int SLICE = 32;    // K dims a lane holds in registers at a time: one 64-byte cache line
 
+#if defined(__HIPCC__)
 // The four 16-byte pieces of a K row - one cache line - issued together.  As plain loads the scheduler serializes
 // them (load, wait, use: one L1 round trip each) and the step runs at the latency of 32 of them; with 16 bytes per
 // lane per load the wave's instruction touches 32 lines, and a line once per burst is what keeps the L1 from
@@ -373,7 +374,6 @@ bool launch_w32(const float* q, const QsaAttnPools& pools, const int32_t* ids, c
     return true;
 }
 
-#if defined(__HIPCC__)
 template <int NWT, int MR>
 struct __align__(16) SmemFdot2 {
     union {

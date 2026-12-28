@@ -30,6 +30,8 @@ if exist "%HERE%\assets\notensorstrata.ico" set ICON_ARG=/win32icon:"%HERE%\asse
     /reference:System.Drawing.dll ^
     /reference:System.Windows.Forms.dll ^
     /reference:System.Web.Extensions.dll ^
+    /reference:System.IO.Compression.dll ^
+    /reference:System.IO.Compression.FileSystem.dll ^
     "%HERE%\StrataLauncher.cs" ^
     "%HERE%\src\Theme.cs" ^
     "%HERE%\src\Fonts.cs" ^
@@ -44,6 +46,7 @@ if exist "%HERE%\assets\notensorstrata.ico" set ICON_ARG=/win32icon:"%HERE%\asse
     "%HERE%\src\GuideCard.cs" ^
     "%HERE%\src\LargePages.cs" ^
     "%HERE%\src\WizardPaint.cs" ^
+    "%HERE%\src\WizardLoc.cs" ^
     "%HERE%\src\GettingStartedScreen.cs" ^
     "%HERE%\src\GettingStartedScreenPaint.cs" ^
     "%HERE%\src\ShareCardAndBench.cs" ^

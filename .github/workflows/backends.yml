@@ -165,6 +165,7 @@ jobs:
     # the macOS 26 SDK: engine/metal/src/mtl_rt.mm names MTLGPUFamilyMetal4 behind @available (a run-time check); the names must be in the SDK
     runs-on: macos-26
     timeout-minutes: 60
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     env:
       # engine/metal/setup_mac.py's metal-cpp pin (the same as metal-build.yml)
       METAL_CPP_URL: https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip

@@ -186,9 +186,19 @@ int main() {
                 CHECK(find(lin, kv.first.c_str()) != nullptr && *find(lin, kv.first.c_str()) == kv.second);
             }
         }
-        // other architectures: the platform changes nothing (gfx12 adds GPU_ENABLE_PAL_SDMA on Windows)
-        for (const char* a : {"gfx1100", "gfx1030", "gfx1103", "gfx1150", "gfx1152", ""}) {
+        // other architectures: the platform changes nothing (gfx12 adds GPU_ENABLE_PAL_SDMA on Windows; gfx103x adds two Windows guards)
+        for (const char* a : {"gfx1100", "gfx1103", "gfx1150", "gfx1152", ""}) {
             CHECK(arch_default_env(a, false, true) == arch_default_env(a, false, false));
+            CHECK(arch_default_env(a, true, true) == arch_default_env(a, true, false));
+        }
+        for (const char* a : {"gfx1030", "gfx1031", "gfx1032"}) {
+            const auto win = arch_default_env(a, false, true);
+            const auto lin = arch_default_env(a, false, false);
+            CHECK(win.size() == lin.size() + 2);
+            CHECK(find(win, "STRATA_VERIFY_ASYNC_LAUNCH") != nullptr && *find(win, "STRATA_VERIFY_ASYNC_LAUNCH") == "0");
+            CHECK(find(win, "STRATA_VERIFY_DEVICE_HITS") != nullptr && *find(win, "STRATA_VERIFY_DEVICE_HITS") == "1");
+            CHECK(find(lin, "STRATA_VERIFY_ASYNC_LAUNCH") == nullptr);
+            CHECK(find(lin, "STRATA_VERIFY_DEVICE_HITS") == nullptr);
             CHECK(arch_default_env(a, true, true) == arch_default_env(a, true, false));
         }
         for (const char* a : {"gfx1201", "gfx1200"}) {

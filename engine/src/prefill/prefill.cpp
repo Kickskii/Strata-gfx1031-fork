@@ -6975,9 +6975,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (!kva_state_only)   // KVA: the out projection feeds only the residual write and the MoE half
 #endif
                     {
+#ifdef STRATA_WITH_LOOP
                         if (pf_nowiden() && m.f16_io && !loop_on) m.gemm.keep_f16_next();
                         if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, ld_y, gdn_y_bf16 ? m.y_h : nullptr)) return false;
                         bo16 = pf_nowiden() && !loop_on && m.gemm.kept_f16();
+#else
+                        if (pf_nowiden() && m.f16_io) m.gemm.keep_f16_next();
+                        if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, ld_y, gdn_y_bf16 ? m.y_h : nullptr)) return false;
+                        bo16 = pf_nowiden() && m.gemm.kept_f16();
+#endif
                     }
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) strata::kernels::loop_lora_add_f16(m.y_h, (int) (ld_y ? ld_y : ZV), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kGdnOut, (int) T, m.cs);
@@ -7563,9 +7569,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (st.kv_rot || st.kv_hybrid) strata::kernels::fwht256_inplace_cuda(m.attn, T * kNHead, m.cs);
                     pt.mark(kPfQsa, cs);
                     if (!gated) gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs, ld_a);
+#ifdef STRATA_WITH_LOOP
                     if (pf_nowiden() && m.f16_io && !loop_on) m.gemm.keep_f16_next();
                     if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err, 0, ld_a, qsa_o_bf16 ? m.attn_h : nullptr)) return false;
                     bo16 = pf_nowiden() && !loop_on && m.gemm.kept_f16();
+#else
+                    if (pf_nowiden() && m.f16_io) m.gemm.keep_f16_next();
+                    if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err, 0, ld_a, qsa_o_bf16 ? m.attn_h : nullptr)) return false;
+                    bo16 = pf_nowiden() && m.gemm.kept_f16();
+#endif
 #ifdef STRATA_WITH_LOOP
                     if (loop_on) strata::kernels::loop_lora_add_f16(m.attn_h, (int) (ld_a ? ld_a : kQW), m.bo, (int) N, pass, l, strata::kernels::LoopTarget::kQsaO, (int) T, m.cs);
 #endif

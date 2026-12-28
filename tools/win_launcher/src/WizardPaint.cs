@@ -48,8 +48,10 @@ namespace StrataLauncher
         public bool LpBusy;
         public bool LpGrantedPending;
         public bool LpPrivilegeAssigned;
+        public bool LpAdminLimited;
         public int LpMinKb = 4;
         public string LpDetail = "";
+        public string Lang = "en";
 
         // Hardware & arena telemetry for the Pre-Flight Deck
         public string GpuSummary = "";

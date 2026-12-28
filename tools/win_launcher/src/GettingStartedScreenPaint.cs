@@ -8,58 +8,46 @@ namespace StrataLauncher
 {
     internal sealed partial class GettingStartedScreen
     {
-        private static readonly string[] StepTitles = { "Model", "Python runtime", "rocBLAS tuning", "Large Pages" };
-        private static readonly string[] StepHeadings =
-        {
-            "01 · Select or Prepare a Model",
-            "02 · Python Runtime",
-            "03 · rocBLAS Prefill Tuning",
-            "04 · Windows 2 MiB Large Pages"
-        };
-        private static readonly string[] StepDescs =
-        {
-            "Load an existing Strata pack folder, or split a stock GGUF download into one.",
-            "Isolated .venv for pack preparation, tokenizer helpers, and server orchestration.",
-            "Calibrate gfx1031 GEMM kernels for your GPU, or keep the bundled 80-row table.",
-            "Reduces TLB misses across the pinned host-RAM MoE expert arena during hybrid decode."
-        };
+        private string StepTitle(int i) { return Tr("t" + i); }
+        private string StepHeading(int i) { return Tr("h" + i); }
+        private string StepDesc(int i) { return Tr("d" + i); }
 
         private void GetStepState(int i, out string word, out Color hue, out bool done, out bool busy)
         {
             WizardModelInfo m = _state.Model;
             switch (i)
             {
-                case 0:
-                    done = m.PackOk && m.TrunkOk && m.PleOk;
-                    busy = m.Busy;
-                    if (busy) { word = "PREPARING"; hue = Theme.Mint; }
-                    else if (done) { word = "READY"; hue = Theme.Mint; }
-                    else if (m.TrunkOk || m.PackOk || m.PleOk) { word = "INCOMPLETE"; hue = Theme.Warn; }
-                    else { word = "NEEDED"; hue = Theme.Warn; }
-                    break;
-                case 1:
+                case 0: // Python Runtime
                     done = _state.PythonOk;
                     busy = _state.PythonBusy;
-                    if (busy) { word = "SETTING UP"; hue = Theme.Mint; }
-                    else if (done) { word = "READY"; hue = Theme.Mint; }
-                    else { word = "NEEDED"; hue = Theme.Warn; }
+                    if (busy) { word = Tr("w_setting_up"); hue = Theme.Mint; }
+                    else if (done) { word = Tr("w_ready"); hue = Theme.Mint; }
+                    else { word = Tr("w_needed"); hue = Theme.Warn; }
                     break;
-                case 2:
+                case 1: // rocBLAS Tuning
                     done = _state.TuneStatus == "active";
                     busy = _state.TuneBusy;
-                    if (busy) { word = "TUNING"; hue = Theme.Mint; }
-                    else if (done) { word = "TUNED"; hue = Theme.Mint; }
-                    else if (_state.TuneStatus == "error") { word = "UNAVAILABLE"; hue = Theme.Err; }
-                    else { word = "OPTIONAL"; hue = Theme.Muted; }
+                    if (busy) { word = Tr("w_tuning"); hue = Theme.Mint; }
+                    else if (done) { word = Tr("w_tuned"); hue = Theme.Mint; }
+                    else if (_state.TuneStatus == "error") { word = Tr("w_unavailable"); hue = Theme.Err; }
+                    else { word = Tr("w_optional"); hue = Theme.Muted; }
                     break;
-                default:
+                case 2: // Model Setup
+                    done = m.PackOk && m.TrunkOk && m.PleOk;
+                    busy = m.Busy;
+                    if (busy) { word = Tr("w_preparing"); hue = Theme.Mint; }
+                    else if (done) { word = Tr("w_ready"); hue = Theme.Mint; }
+                    else if (m.TrunkOk || m.PackOk || m.PleOk) { word = Tr("w_incomplete"); hue = Theme.Warn; }
+                    else { word = Tr("w_needed"); hue = Theme.Warn; }
+                    break;
+                default: // Large Pages (left as-is, based strictly on live status)
                     done = _state.LpActive;
                     busy = _state.LpBusy;
-                    if (busy) { word = "APPLYING"; hue = Theme.Mint; }
-                    else if (done) { word = "ACTIVE"; hue = Theme.Mint; }
-                    else if (_state.LpGrantedPending) { word = "SIGN OUT"; hue = Theme.Warn; }
-                    else if (_state.LpDetail.Length == 0) { word = "CHECKING"; hue = Theme.Muted; }
-                    else { word = "OPTIONAL"; hue = Theme.Warn; }
+                    if (busy) { word = Tr("w_applying"); hue = Theme.Mint; }
+                    else if (done) { word = Tr("w_active"); hue = Theme.Mint; }
+                    else if (_state.LpGrantedPending) { word = Tr("w_signout"); hue = Theme.Warn; }
+                    else if (_state.LpDetail.Length == 0) { word = Tr("w_checking"); hue = Theme.Muted; }
+                    else { word = Tr("w_optional"); hue = Theme.Warn; }
                     break;
             }
         }
@@ -69,16 +57,16 @@ namespace StrataLauncher
             switch (i)
             {
                 case 0:
-                    return (_state.Model.PackOk && _state.Model.TrunkOk) ? SafeName(_state.Model.PackFolder) : "Pack folder or stock GGUF";
-                case 1:
                     if (_state.PythonOk)
                     {
                         string v = !string.IsNullOrEmpty(_state.PythonVersion) ? _state.PythonVersion : "Python 3.x";
-                        return v + (_state.PythonVenv ? " · .venv" : " · system");
+                        return v + (_state.PythonVenv ? " · isolated" : " · system");
                     }
                     return "Interpreter & .venv";
-                case 2:
+                case 1:
                     return _state.TuneStatus == "active" ? "Calibrated for this GPU" : "80-row fallback active";
+                case 2:
+                    return (_state.Model.PackOk && _state.Model.TrunkOk) ? SafeName(_state.Model.PackFolder) : "Pack folder or stock GGUF";
                 default:
                     return _state.LpActive ? "2 MiB expert arena" : "4 KB standard pages";
             }
@@ -114,15 +102,15 @@ namespace StrataLauncher
             PaintStepHeader(g);
             switch (_step)
             {
-                case 0: PaintStep0(g, phase); break;
-                case 1: PaintStep1(g, phase); break;
-                case 2: PaintStep2(g, phase); break;
-                default: PaintStep3(g, phase); break;
+                case 0: PaintStepPython(g, phase); break;
+                case 1: PaintStepTune(g, phase); break;
+                case 2: PaintStepModel(g, phase); break;
+                default: PaintStepLargePages(g, phase); break;
             }
             PaintFooter(g);
         }
 
-        // ── Banner + Hardware Pill + 4 Horizontal Pre-Flight Step Cards ────────────────────
+        // ── Banner + Hardware Pill + Language Combo + 4 Step Cards (Python/rocBLAS collapse when done) ──
         private void PaintDeckHeader(Graphics g)
         {
             int doneCount = 0;
@@ -133,21 +121,22 @@ namespace StrataLauncher
                 if (d0) doneCount++;
             }
 
-            WizardPaint.Caps(g, string.Format("FIRST-RUN PRE-FLIGHT  ·  {0} OF 4 READY", doneCount), DeckPadX, DeckTop + 2f, Theme.Faint);
-            TextRenderer.DrawText(g, "Ready to run locally.", Fonts.UIBold(24f),
-                new Rectangle(DeckPadX, DeckTop + 18, 360, 34), Theme.Text,
+            WizardPaint.Caps(g, string.Format(Tr("banner_caps"), doneCount), DeckPadX, DeckTop + 2f, Theme.Faint);
+            TextRenderer.DrawText(g, Tr("banner_title"), Fonts.UIBold(24f),
+                new Rectangle(DeckPadX, DeckTop + 18, 390, 34), Theme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
 
-            // Right-aligned Hardware Summary Pill
+            // Right-aligned Hardware Summary Pill (leaving room for the language selector)
             string gpuPart = !string.IsNullOrEmpty(_state.GpuSummary) ? _state.GpuSummary : "Detecting GPU…";
             string cpuPart = !string.IsNullOrEmpty(_state.CpuSummary) ? _state.CpuSummary : "Detecting CPU & RAM…";
             string pillText = gpuPart + "  |  " + cpuPart;
             Font pf = Fonts.MonoFont(10.5f);
-            Size psz = TextRenderer.MeasureText(pillText, pf, new Size(680, 32), TextFormatFlags.NoPadding);
-            int pw = Math.Min(DeckW - 320, psz.Width + 38);
-            if (pw > 160)
+            Size psz = TextRenderer.MeasureText(pillText, pf, new Size(560, 32), TextFormatFlags.NoPadding);
+            int pillRight = DeckPadX + DeckW - LangComboW - 10;
+            int pw = Math.Min(Math.Max(0, pillRight - DeckPadX - 340), psz.Width + 38);
+            if (pw > 150)
             {
-                Rectangle pr = new Rectangle(DeckPadX + DeckW - pw, DeckTop + 18, pw, 32);
+                Rectangle pr = new Rectangle(pillRight - pw, DeckTop + 18, pw, 32);
                 DrawCard(g, pr, Theme.Surface, Theme.LineSoft, 6f);
                 using (var db = new SolidBrush(Theme.Mint)) g.FillEllipse(db, pr.X + 12f, pr.Y + 13f, 6f, 6f);
                 TextRenderer.DrawText(g, pillText, pf,
@@ -155,7 +144,7 @@ namespace StrataLauncher
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
 
-            // 4 Step Cards
+            // 4 Step Cards (completed Python/rocBLAS tabs collapse into compact vertical tabs)
             for (int i = 0; i < 4; i++)
             {
                 Rectangle r = GetStepCardRect(i);
@@ -163,33 +152,51 @@ namespace StrataLauncher
                 GetStepState(i, out word, out hue, out done, out busy);
                 bool active = i == _step;
                 bool hover = i == _hoverStep && !active;
+                bool collapsed = IsTabCollapsed(i);
 
-                Color bg = active ? Color.FromArgb(0x16, 0x17, 0x17) : (hover ? Color.FromArgb(0x14, 0x16, 0x16) : Theme.Surface);
-                Color border = active ? (done ? Theme.Line : Color.FromArgb(0x4a, 0x2a, 0x1c)) : Theme.LineSoft;
+                Color bg = active ? Color.FromArgb(0x16, 0x17, 0x17) : (hover ? Color.FromArgb(0x14, 0x16, 0x16) : (collapsed ? Color.FromArgb(0x10, 0x14, 0x12) : Theme.Surface));
+                Color border = active ? (done ? Theme.Line : Color.FromArgb(0x4a, 0x2a, 0x1c)) : (collapsed ? Color.FromArgb(0x1f, 0x45, 0x35) : Theme.LineSoft);
                 DrawCard(g, r, bg, border, 7f);
 
-                // 2px top status bar: Ember for selected step, Mint for completed step
-                Color topBar = active ? Theme.Ember : (done ? Theme.Mint : (busy ? Theme.Mint : Theme.LineSoft));
-                using (var tb = new SolidBrush(topBar))
-                    g.FillRectangle(tb, r.X + 7, r.Y + 1, r.Width - 14, 2);
-
                 string num = "0" + (i + 1);
-                TextRenderer.DrawText(g, num, Fonts.MonoFont(10.5f),
-                    new Rectangle(r.X + 14, r.Y + 10, 28, 16), active ? Theme.EmberBright : (done ? Theme.Mint : Theme.Faint),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                if (collapsed)
+                {
+                    // Vertical Mint accent bar on the left edge + stacked check/number/short label
+                    using (var vb = new SolidBrush(Theme.Mint))
+                        g.FillRectangle(vb, r.X + 1, r.Y + 10, 2, r.Height - 20);
+                    TextRenderer.DrawText(g, num, Fonts.MonoFont(9.5f),
+                        new Rectangle(r.X + 4, r.Y + 10, r.Width - 8, 16), Theme.Mint,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    WizardPaint.Check(g, r.X + r.Width / 2f, r.Y + 35f, Theme.Mint, 10f);
+                    string shortLbl = i == 0 ? "Python" : "rocBLAS";
+                    TextRenderer.DrawText(g, shortLbl, Fonts.UISemi(10f),
+                        new Rectangle(r.X + 4, r.Y + 49, r.Width - 8, 20), hover ? Theme.Text : Theme.Muted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                }
+                else
+                {
+                    // 2px top status bar: Ember for selected step, Mint for completed step
+                    Color topBar = active ? Theme.Ember : (done ? Theme.Mint : (busy ? Theme.Mint : Theme.LineSoft));
+                    using (var tb = new SolidBrush(topBar))
+                        g.FillRectangle(tb, r.X + 7, r.Y + 1, r.Width - 14, 2);
 
-                string badge = done ? "✓ " + word : word;
-                TextRenderer.DrawText(g, badge, Fonts.MonoFont(9.5f),
-                    new Rectangle(r.X + 44, r.Y + 10, r.Width - 58, 16), done ? Theme.Mint : hue,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(g, num, Fonts.MonoFont(10.5f),
+                        new Rectangle(r.X + 14, r.Y + 10, 28, 16), active ? Theme.EmberBright : (done ? Theme.Mint : Theme.Faint),
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-                TextRenderer.DrawText(g, StepTitles[i], Fonts.UISemi(13.5f),
-                    new Rectangle(r.X + 14, r.Y + 30, r.Width - 28, 22), active || done ? Theme.Text : Theme.Muted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    string badge = done ? "✓ " + word : word;
+                    TextRenderer.DrawText(g, badge, Fonts.MonoFont(9.5f),
+                        new Rectangle(r.X + 44, r.Y + 10, r.Width - 58, 16), done ? Theme.Mint : hue,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-                TextRenderer.DrawText(g, GetStepSubtitle(i), Fonts.MonoFont(10f),
-                    new Rectangle(r.X + 14, r.Y + 52, r.Width - 28, 16), Theme.Faint,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, StepTitle(i), Fonts.UISemi(13.5f),
+                        new Rectangle(r.X + 14, r.Y + 30, r.Width - 28, 22), active || done ? Theme.Text : Theme.Muted,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                    TextRenderer.DrawText(g, GetStepSubtitle(i), Fonts.MonoFont(10f),
+                        new Rectangle(r.X + 14, r.Y + 52, r.Width - 28, 16), Theme.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                }
             }
 
             using (var hline = new Pen(Theme.LineSoft, 1f))
@@ -200,13 +207,13 @@ namespace StrataLauncher
         {
             string word; Color hue; bool done, busy;
             GetStepState(_step, out word, out hue, out done, out busy);
-            string pillWord = _step == 0 && !done && !busy ? "MODEL NEEDED" : (_step == 3 && done ? "2 MiB ACTIVE" : word);
+            string pillWord = _step == 2 && !done && !busy ? Tr("w_model_needed") : (_step == 3 && done ? "2 MiB " + Tr("w_active") : word);
             WizardPaint.Pill(g, pillWord, hue, DeckPadX + DeckW, CardY + 8f);
 
-            TextRenderer.DrawText(g, StepHeadings[_step], Fonts.UIBold(18.5f),
+            TextRenderer.DrawText(g, StepHeading(_step), Fonts.UIBold(18.5f),
                 new Rectangle(DeckPadX, CardY + 2, Math.Max(180, DeckW - 190), 28), Theme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, StepDescs[_step], Fonts.UI(12.5f, FontStyle.Regular),
+            TextRenderer.DrawText(g, StepDesc(_step), Fonts.UI(12.5f, FontStyle.Regular),
                 new Rectangle(DeckPadX, CardY + 30, Math.Max(180, DeckW - 190), 22), Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
@@ -219,24 +226,17 @@ namespace StrataLauncher
             bool modelReady = _state.Model.PackOk && _state.Model.TrunkOk && _state.Model.PleOk;
             string hint;
             Color hc;
-            if (_step == 0 && !modelReady)
+            if (_step == 0 && _state.PythonOk) { hint = Tr("f_py_ok"); hc = Theme.Mint; }
+            else if (_step == 1 && _state.TuneStatus != "active") { hint = Tr("f_tune_skip"); hc = Theme.Warn; }
+            else if (_step == 2 && !modelReady)
             {
-                if (_state.Model.PackOk && _state.Model.TrunkOk && !_state.Model.PleOk)
-                    hint = "Pick an n-gram / PLE GGUF or tick “Run without n-gram” to continue.";
-                else if (_state.Model.PackOk && !_state.Model.TrunkOk)
-                    hint = "Runtime pack loaded — pick trunk40.gguf to continue.";
-                else if (!_state.Model.PackOk && _state.Model.TrunkOk)
-                    hint = "Trunk GGUF loaded — add a runtime pack or prepare from a stock GGUF.";
-                else
-                    hint = "Pick a ready pack or prepare from a stock GGUF.";
+                hint = (_state.Model.PackOk && _state.Model.TrunkOk && !_state.Model.PleOk) ? Tr("f_model_ple") : Tr("f_model_pick");
                 hc = Theme.Warn;
             }
-            else if (_step == 1 && _state.PythonOk) { hint = "Python runtime is ready."; hc = Theme.Mint; }
-            else if (_step == 2 && _state.TuneStatus != "active") { hint = "Optional — you can skip and use the built-in 80-row table."; hc = Theme.Warn; }
-            else if (_step == 3) { hint = "Pre-flight complete — head to Setup to launch."; hc = Theme.Mint; }
-            else { hint = "Step " + (_step + 1) + " of 4  ·  auto-saved to launcher_state.json"; hc = Theme.Faint; }
+            else if (_step == 3) { hint = Tr("f_done"); hc = Theme.Mint; }
+            else { hint = string.Format(Tr("f_step"), _step + 1); hc = Theme.Faint; }
 
-            int hx = DeckPadX + (_step > 0 ? 204 : 118);
+            int hx = DeckPadX + (_step > 0 ? 234 : 134);
             int hw = _btnNext.Left - 14 - hx;
             if (hw > 40)
             {
@@ -270,8 +270,84 @@ namespace StrataLauncher
             return y + 26;
         }
 
-        // ── Step 0: Model (Path A Pack Folder | Path B Stock GGUF Splitter) ────────────────
-        private void PaintStep0(Graphics g, int phase)
+        // ── Step 0: Python Runtime (2-column) ──────────────────────────────────────────────
+        private void PaintStepPython(Graphics g, int phase)
+        {
+            bool py = _state.PythonOk, venv = _state.PythonVenv, busy = _state.PythonBusy;
+            Rectangle left, right;
+            GetStepPanels(216, out left, out right, 0.56f);
+            const int pad = 22;
+
+            DrawCard(g, left, Theme.Surface, Theme.LineSoft, 8f);
+            WizardPaint.Caps(g, "ACTIVE INTERPRETER", left.X + pad, left.Y + 18f, Theme.Faint);
+
+            int pillGap = 10;
+            int pillW = (left.Width - pad * 2 - pillGap) / 2;
+            int ppy = left.Y + 94;
+            string pyVer = !string.IsNullOrEmpty(_state.PythonVersion) ? _state.PythonVersion : (py ? "Python 3.x" : "Python missing");
+            DrawStatusPillBox(g, new Rectangle(left.X + pad, ppy, pillW, 34), pyVer, py, false);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, ppy, pillW, 34), ".venv / portable", venv, false);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad, ppy + 42, pillW, 34), "numpy", _state.PythonNumpyOk || (py && venv), true);
+            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, ppy + 42, pillW, 34), "gguf tools", _state.PythonGgufOk || (py && venv), true);
+
+            TextRenderer.DrawText(g, "Dependencies stay isolated inside terminal\\.", Fonts.UI(11f, FontStyle.Regular),
+                new Rectangle(left.X + pad, left.Bottom - 34, left.Width - pad * 2 - 252, 22), Theme.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+            DrawCard(g, right, Theme.Surface, Theme.LineSoft, 8f);
+            WizardPaint.Caps(g, "RUNTIME CHECKS", right.X + pad, right.Y + 18f, Theme.Faint);
+            int ry = right.Y + 46;
+            int rw = right.Width - pad * 2;
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "Environment", venv ? "Isolated" : (py ? "System Python" : "Not set"), Theme.Text);
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "GGUF splitter", py ? "Available" : "Waiting", py ? Theme.Mint : Theme.Warn);
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "Tokenizer bridge", py ? "Available" : "Waiting", py ? Theme.Mint : Theme.Warn);
+            DrawKvRow(g, right.X + pad, ry, rw, "VRAM usage", "0 MiB (CPU only)", Theme.Muted);
+
+            if (busy)
+                WizardPaint.Progress(g, new RectangleF(right.X + pad, right.Bottom - 12, rw, 3), 0f, Theme.Mint, true, phase);
+        }
+
+        // ── Step 1: rocBLAS Tuning (2-column) ──────────────────────────────────────────────
+        private void PaintStepTune(Graphics g, int phase)
+        {
+            string st = _state.TuneStatus ?? "";
+            bool busy = _state.TuneBusy;
+            bool active = st == "active";
+            Rectangle left, right;
+            GetStepPanels(186, out left, out right, 0.52f);
+            const int pad = 22;
+
+            DrawCard(g, left, Color.FromArgb(0x13, 0x12, 0x11), active ? Theme.LineSoft : Color.FromArgb(0x5a, 0x2c, 0x19), 8f);
+            WizardPaint.Caps(g, "KERNEL CALIBRATION", left.X + pad, left.Y + 18f, active ? Theme.Mint : Theme.EmberBright);
+            TextRenderer.DrawText(g, active ? "GPU tuning table active" : "Run 45-second prefill calibration",
+                Fonts.UIBold(15f), new Rectangle(left.X + pad, left.Y + 44, left.Width - pad * 2, 26), Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            string desc = busy
+                ? "Benchmarking candidate rocBLAS GEMM shapes on your GPU — logs stream to Setup Console."
+                : (active
+                    ? "The calibrated rocBLAS table is cached for this exact GPU and reused automatically."
+                    : "Benchmarks candidate rocBLAS GEMM shapes on your GPU and saves the winning table locally.");
+            TextRenderer.DrawText(g, desc, Fonts.UI(12f, FontStyle.Regular),
+                new Rectangle(left.X + pad, left.Y + 74, left.Width - pad * 2, 42), Theme.Muted,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            if (busy)
+                WizardPaint.Progress(g, new RectangleF(left.X + pad, left.Bottom - 14, left.Width - pad * 2, 4), 0f, Theme.Mint, true, phase);
+
+            DrawCard(g, right, Theme.Surface, Theme.LineSoft, 8f);
+            WizardPaint.Caps(g, "TARGET HARDWARE & BASELINE", right.X + pad, right.Y + 18f, Theme.Faint);
+            int ry = right.Y + 46;
+            int rw = right.Width - pad * 2;
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "ISA Target", "gfx103x (RDNA2)", Theme.Text);
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "Bundled fallback", "80-row gfx1031", Theme.Text);
+            ry = DrawKvRow(g, right.X + pad, ry, rw, "Expected prefill", "~1,570 tok/s (6800M)", Theme.Mint);
+            DrawKvRow(g, right.X + pad, ry, rw, "MMQ kernel", "Wave32 FDOT2", Theme.Text);
+            TextRenderer.DrawText(g, "Safe to skip on gfx1031 — gfx1030/gfx1032 users should run Tune rocBLAS.",
+                Fonts.UI(11f, FontStyle.Regular), new Rectangle(right.X + pad, right.Bottom - 28, rw, 18), Theme.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        }
+
+        // ── Step 2: Model (Path A Pack Folder | Path B Stock GGUF Splitter) ────────────────
+        private void PaintStepModel(Graphics g, int phase)
         {
             WizardModelInfo m = _state.Model;
             bool busy = m.Busy;
@@ -279,14 +355,12 @@ namespace StrataLauncher
             GetStepPanels(_manualExpanded ? 368 : 322, out left, out right, 0.56f);
             const int pad = 22;
 
-            // Left Card: Path A
             DrawCard(g, left, Theme.Surface, Theme.LineSoft, 8f);
             WizardPaint.Caps(g, "PATH A  ·  PREPARED PACK FOLDER", left.X + pad, left.Y + 18f, Theme.Faint);
             TextRenderer.DrawText(g, "Fastest start", Fonts.MonoFont(10.5f),
                 new Rectangle(left.Right - pad - 120, left.Y + 16, 120, 16), Theme.Faint,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // 2x2 Pack Artifact Pills (live preview from last Check when available, else applied Setup state)
             bool pDense = _hasPreview ? _pvDense : m.PackDenseOk;
             bool pIndex = _hasPreview ? _pvIndex : m.PackIndexOk;
             bool pTrunk = _hasPreview ? _pvTrunk : m.TrunkOk;
@@ -299,7 +373,6 @@ namespace StrataLauncher
             DrawStatusPillBox(g, new Rectangle(left.X + pad, py + 40, pillW, 32), "trunk40.gguf", pTrunk, true);
             DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, py + 40, pillW, 32), "mtp-rt\\", pMtp, true);
 
-            // Dedicated verdict row (clear of divider & EXPAND toggle)
             if (!busy && _verdictKind != 0)
             {
                 Color vh = HueForKind(_verdictKind);
@@ -316,7 +389,6 @@ namespace StrataLauncher
                 }
             }
 
-            // Hairline divider above always-visible N-gram / PLE choice
             using (var dl = new Pen(Theme.LineSoft, 1f))
                 g.DrawLine(dl, left.X + pad, left.Y + 210, left.Right - pad, left.Y + 210);
 
@@ -329,7 +401,6 @@ namespace StrataLauncher
                 new Rectangle(left.Right - pad - 180, left.Y + 217, 180, 16), pleCol,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Hairline divider above manual trunk40 override toggle
             using (var dl2 = new Pen(Theme.LineSoft, 1f))
                 g.DrawLine(dl2, left.X + pad, left.Y + 280, left.Right - pad, left.Y + 280);
 
@@ -342,7 +413,6 @@ namespace StrataLauncher
                 new Rectangle(left.Right - pad - 92, left.Y + 288, 92, 20), togC,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-            // Right Card: Path B (Ember accented border)
             Color rbBorder = busy ? Theme.Mint : Color.FromArgb(0x5a, 0x2c, 0x19);
             DrawCard(g, right, Color.FromArgb(0x13, 0x12, 0x11), rbBorder, 8f);
             WizardPaint.Caps(g, "PATH B  ·  STOCK GGUF SPLITTER", right.X + pad, right.Y + 18f, Theme.EmberBright);
@@ -404,84 +474,8 @@ namespace StrataLauncher
             }
         }
 
-        // ── Step 1: Python Runtime (2-column) ──────────────────────────────────────────────
-        private void PaintStep1(Graphics g, int phase)
-        {
-            bool py = _state.PythonOk, venv = _state.PythonVenv, busy = _state.PythonBusy;
-            Rectangle left, right;
-            GetStepPanels(216, out left, out right, 0.56f);
-            const int pad = 22;
-
-            DrawCard(g, left, Theme.Surface, Theme.LineSoft, 8f);
-            WizardPaint.Caps(g, "ACTIVE INTERPRETER", left.X + pad, left.Y + 18f, Theme.Faint);
-
-            int pillGap = 10;
-            int pillW = (left.Width - pad * 2 - pillGap) / 2;
-            int ppy = left.Y + 94;
-            string pyVer = !string.IsNullOrEmpty(_state.PythonVersion) ? _state.PythonVersion : (py ? "Python 3.x" : "Python missing");
-            DrawStatusPillBox(g, new Rectangle(left.X + pad, ppy, pillW, 34), pyVer, py, false);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, ppy, pillW, 34), ".venv isolated", venv, false);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad, ppy + 42, pillW, 34), "numpy", _state.PythonNumpyOk || (py && venv), true);
-            DrawStatusPillBox(g, new Rectangle(left.X + pad + pillW + pillGap, ppy + 42, pillW, 34), "gguf tools", _state.PythonGgufOk || (py && venv), true);
-
-            TextRenderer.DrawText(g, "Dependencies stay isolated inside terminal\\.venv.", Fonts.UI(11f, FontStyle.Regular),
-                new Rectangle(left.X + pad, left.Bottom - 34, left.Width - pad * 2 - 252, 22), Theme.Faint,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-
-            DrawCard(g, right, Theme.Surface, Theme.LineSoft, 8f);
-            WizardPaint.Caps(g, "RUNTIME CHECKS", right.X + pad, right.Y + 18f, Theme.Faint);
-            int ry = right.Y + 46;
-            int rw = right.Width - pad * 2;
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "Environment", venv ? ".venv (isolated)" : (py ? "System Python" : "Not set"), Theme.Text);
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "GGUF splitter", py ? "Available" : "Waiting", py ? Theme.Mint : Theme.Warn);
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "Tokenizer bridge", py ? "Available" : "Waiting", py ? Theme.Mint : Theme.Warn);
-            DrawKvRow(g, right.X + pad, ry, rw, "VRAM usage", "0 MiB (CPU only)", Theme.Muted);
-
-            if (busy)
-                WizardPaint.Progress(g, new RectangleF(right.X + pad, right.Bottom - 12, rw, 3), 0f, Theme.Mint, true, phase);
-        }
-
-        // ── Step 2: rocBLAS Tuning (2-column) ──────────────────────────────────────────────
-        private void PaintStep2(Graphics g, int phase)
-        {
-            string st = _state.TuneStatus ?? "";
-            bool busy = _state.TuneBusy;
-            bool active = st == "active";
-            Rectangle left, right;
-            GetStepPanels(186, out left, out right, 0.52f);
-            const int pad = 22;
-
-            DrawCard(g, left, Color.FromArgb(0x13, 0x12, 0x11), active ? Theme.LineSoft : Color.FromArgb(0x5a, 0x2c, 0x19), 8f);
-            WizardPaint.Caps(g, "KERNEL CALIBRATION", left.X + pad, left.Y + 18f, active ? Theme.Mint : Theme.EmberBright);
-            TextRenderer.DrawText(g, active ? "GPU tuning table active" : "Run 45-second prefill calibration",
-                Fonts.UIBold(15f), new Rectangle(left.X + pad, left.Y + 44, left.Width - pad * 2, 26), Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            string desc = busy
-                ? "Benchmarking candidate rocBLAS GEMM shapes on your GPU — logs stream to Setup Console."
-                : (active
-                    ? "The calibrated rocBLAS table is cached for this exact GPU and reused automatically."
-                    : "Benchmarks candidate rocBLAS GEMM shapes on your GPU and saves the winning table locally.");
-            TextRenderer.DrawText(g, desc, Fonts.UI(12f, FontStyle.Regular),
-                new Rectangle(left.X + pad, left.Y + 74, left.Width - pad * 2, 42), Theme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
-            if (busy)
-                WizardPaint.Progress(g, new RectangleF(left.X + pad, left.Bottom - 14, left.Width - pad * 2, 4), 0f, Theme.Mint, true, phase);
-
-            DrawCard(g, right, Theme.Surface, Theme.LineSoft, 8f);
-            WizardPaint.Caps(g, "TARGET HARDWARE & BASELINE", right.X + pad, right.Y + 18f, Theme.Faint);
-            int ry = right.Y + 46;
-            int rw = right.Width - pad * 2;
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "ISA Target", "gfx1031 (RDNA2)", Theme.Text);
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "Bundled fallback", "80-row calibrated", Theme.Text);
-            ry = DrawKvRow(g, right.X + pad, ry, rw, "Expected prefill", "~1,278 tok/s", Theme.Mint);
-            DrawKvRow(g, right.X + pad, ry, rw, "MMQ kernel", "Wave32 FDOT2", Theme.Text);
-            TextRenderer.DrawText(g, "Safe to skip — the bundled 80-row gfx1031 table works out of the box.",
-                Fonts.UI(11f, FontStyle.Regular), new Rectangle(right.X + pad, right.Bottom - 28, rw, 18), Theme.Faint,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        }
-
-        // ── Step 3: Large Pages (2-column) ─────────────────────────────────────────────────
-        private void PaintStep3(Graphics g, int phase)
+        // ── Step 3: Large Pages (left as-is, reflecting live token status) ─────────────────
+        private void PaintStepLargePages(Graphics g, int phase)
         {
             bool active = _state.LpActive, busy = _state.LpBusy, pending = _state.LpGrantedPending;
             Rectangle left, right;
@@ -493,16 +487,19 @@ namespace StrataLauncher
 
             string pTitle = active ? "SeLockMemoryPrivilege granted"
                 : (busy ? "Applying SeLockMemoryPrivilege…"
-                : (pending ? "Granted — sign out to activate" : "SeLockMemoryPrivilege required"));
+                : (_state.LpAdminLimited ? "UAC filtered — restart as Admin"
+                : (pending ? "Granted — sign out to activate" : "SeLockMemoryPrivilege required")));
             Color pHue = active ? Theme.Mint : Theme.Warn;
             TextRenderer.DrawText(g, pTitle, Fonts.UIBold(15.5f),
                 new Rectangle(left.X + pad, left.Y + 46, left.Width - pad * 2, 26), pHue,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             string pDesc = active
                 ? string.Format("NoTensorStrata can allocate the {0} GiB host expert arena using 2 MiB large pages automatically on launch.", _state.ArenaPinGib)
-                : (pending
-                    ? "Sign out of Windows (or reboot), sign back in, and click Verify to confirm 2 MiB pages."
-                    : "Grant SeLockMemoryPrivilege once via UAC to back the RAM expert arena with 2 MiB pages.");
+                : (_state.LpAdminLimited
+                    ? "Windows UAC strips SeLockMemoryPrivilege from non-elevated Admin windows. Click Restart as Admin so 2 MiB pages activate."
+                    : (pending
+                        ? "Sign out of Windows (or reboot), sign back in, and click Verify to confirm 2 MiB pages."
+                        : "Grant SeLockMemoryPrivilege once via UAC to back the RAM expert arena with 2 MiB pages."));
             TextRenderer.DrawText(g, pDesc, Fonts.UI(12f, FontStyle.Regular),
                 new Rectangle(left.X + pad, left.Y + 76, left.Width - pad * 2, 42), Theme.Muted,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
