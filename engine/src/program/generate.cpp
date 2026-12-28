@@ -17656,12 +17656,26 @@ int main(int argc, char** argv) {
                       : (strata::program::batch_window_planner::planner_enabled() && stages.empty() && o.batch > 0) ? batch_max_t()
                       : o.batch > strata::kernels::kVerifyNarrowT || batch_mtp_wide() ? strata::kernels::kVerifyMaxT : strata::kernels::kVerifyNarrowT);
         int32_t* d_hist = nullptr;
+        int32_t* hist_pin = nullptr;
         std::vector<int32_t> hist_stage(kHistSlots, -1);
         const int hist_dev = last_st ? last_st->dev : -1;   // with the head: the last stage's device
         if (const strata::core::OnDevice on_h(hist_dev); cudaMalloc(&d_hist, kHistSlots * sizeof(int32_t)) != cudaSuccess) {
             std::fprintf(stderr, "strata serve: the penalty-history allocation failed\n");
             return 1;
         }
+        if (cudaHostAlloc((void**) &hist_pin, kHistSlots * sizeof(int32_t), cudaHostAllocDefault) != cudaSuccess) {
+            (void) cudaGetLastError();
+            hist_pin = nullptr;
+        }
+        auto upload_hist_async = [&](int32_t* src, size_t n_ints, cudaStream_t st) {
+            const strata::core::OnDevice on_h(hist_dev);
+            if (hist_pin != nullptr && stages.empty() && st != nullptr) {
+                std::memcpy(hist_pin, src, n_ints * sizeof(int32_t));
+                cudaMemcpyAsync(d_hist, hist_pin, n_ints * sizeof(int32_t), cudaMemcpyHostToDevice, st);
+            } else {
+                cudaMemcpy(d_hist, src, n_ints * sizeof(int32_t), cudaMemcpyHostToDevice);
+            }
+        };
         auto ver_own = std::make_unique<strata::core::Verifier>(resolved_policy);
         strata::core::Verifier& ver = *ver_own;
         strata::core::VerifyHits vh;
@@ -34920,9 +34934,7 @@ int main(int argc, char** argv) {
                         // was staged, and the drafted rows read unwritten slots.)
                         strata::kernels::penalty_rows(consumed.data() + pen_gen0, (int64_t) (consumed.size() - pen_gen0), window.data(), T,
                                                       hist_n, hist_stage.data());
-                        const strata::core::OnDevice on_h(hist_dev);
-                        cudaMemcpy(d_hist, hist_stage.data(), (size_t) T * (size_t) hist_n * sizeof(int32_t),
-                                   cudaMemcpyHostToDevice);
+                        upload_hist_async(hist_stage.data(), (size_t) T * (size_t) hist_n, ver.stream());
                     }
                 }
                 // the elastic K/V or lazy host copy: the window's cells and the drafter's beyond them
@@ -35005,9 +35017,7 @@ int main(int argc, char** argv) {
                     if (hist_n > 0) {
                         strata::kernels::penalty_rows(consumed.data() + pen_gen0, (int64_t) (consumed.size() - pen_gen0), window.data(), T,
                                                       hist_n, hist_stage.data());
-                        const strata::core::OnDevice on_h(hist_dev);
-                        cudaMemcpy(d_hist, hist_stage.data(), (size_t) T * (size_t) hist_n * sizeof(int32_t),
-                                   cudaMemcpyHostToDevice);
+                        upload_hist_async(hist_stage.data(), (size_t) T * (size_t) hist_n, ver.stream());
                     }
                     // A smaller target window still belongs to the same direct slot.
                     if(!reserve_gen()){std::printf("ERR serial retry reservation\n");return 1;}

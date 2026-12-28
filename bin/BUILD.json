@@ -1,34 +1,34 @@
 {
-  "source": "prebuilt",
-  "backend": "hip",
-  "platform": "windows-x64",
-  "version": "0.1.96",
-  "upstream_tag": "v0.2.44",
-  "upstream_commit": "464a7bde8c67caf98a65a971fa8bc9856720941c",
-  "archs": [
-    "gfx1030",
-    "gfx1031",
-    "gfx1032"
-  ],
-  "rocm": "10.2.0a20260930",
-  "rocblas": "5.8.0.efafc1c1",
-  "hipblaslt_version": 100500,
-  "prefill_mmq": true,
-  "vision": "gpu",
-  "vision_cpu": "strata-vision.exe",
-  "vision_gpu": "strata-vision-hip.exe",
-  "vision_archs": [
-    "gfx1030",
-    "gfx1031",
-    "gfx1032"
-  ],
-  "lib_dirs": [
-    "rocm/bin"
-  ],
-  "sha256": {
-    "strata.exe": "d4676ced79daf2fbca9089fa3f8d4a36dd9347946698c56ae237baca36db7d03",
-    "strata-device.exe": "a98ddd00f10507524dbadbdb3344d9fce0449a199017175deeafcfd1381ba603",
-    "StrataLauncher.exe": "34af69dc0f2511802a66b54044ba793ee03e579ffb355548f7138e633f4c7d0f"
-  },
-  "note": "strata-vision*.exe and bin/tests/ carried over from v2-0.1.75.2."
+    "source":  "prebuilt",
+    "backend":  "hip",
+    "platform":  "windows-x64",
+    "version":  "0.1.96",
+    "upstream_tag":  "v0.2.44",
+    "upstream_commit":  "464a7bde8c67caf98a65a971fa8bc9856720941c",
+    "archs":  [
+                  "gfx1030",
+                  "gfx1031",
+                  "gfx1032"
+              ],
+    "rocm":  "10.2.0a20260930",
+    "rocblas":  "5.8.0.efafc1c1",
+    "hipblaslt_version":  100500,
+    "prefill_mmq":  true,
+    "vision":  "gpu",
+    "vision_cpu":  "strata-vision.exe",
+    "vision_gpu":  "strata-vision-hip.exe",
+    "vision_archs":  [
+                         "gfx1030",
+                         "gfx1031",
+                         "gfx1032"
+                     ],
+    "lib_dirs":  [
+                     "rocm/bin"
+                 ],
+    "sha256":  {
+                   "strata.exe":  "1374a046cc749f09cb76b7cd3f70eec82ca9eb63fdecd433f095b6b92e2ffce5",
+                   "strata-device.exe":  "dddd9eb5a28b0fe4a33a7a9e2e82c983af23748ccd2c94886b6de2f701e06f8b",
+                   "StrataLauncher.exe":  "23160440223642516b333640c383bac59b67a307b9d7e785628dc320de9fc5a3"
+               },
+    "note":  "Hotfix build (v0.1.96-rdna2-hotfix): verified Wave32 RDNA2 parity fixes (STRATA_MMVQ_SET=1, STRATA_IDX_PAIR=1, STRATA_NODE_FUSE=1, STRATA_QSA_FUSE_GATE_Q8=1 in verify+MTP, STRATA_QSA_GATE_Q8=1, STRATA_MTP_MULTI_COPY=2, STRATA_MTP_HIP_PRIO=1, STRATA_HEAD_SAMPLE=1, STRATA_MMQ_KQ=1, STRATA_EXP_MODE=8/IQ2S/DOWN_EXPDEC=2, async pinned d_hist DMA, STRATA_MTP_HEAD_PROXY, Q8_0 mmvq2, gfx1030 packed-copy fix) and updated Fast/Strict launcher presets. Requires STRATA_ROCBLAS_TUNING_V2 tables (re-run tune_rocblas.exe when upgrading from v0.1.75.2)."
 }

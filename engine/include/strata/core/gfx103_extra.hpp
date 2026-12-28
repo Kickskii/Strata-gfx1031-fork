@@ -97,7 +97,20 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_HEAD_WIDE2", "1"},
         {"STRATA_EXPERT_I8", "0"},
         {"STRATA_SELECT_SIMT", "1"},
-        {"STRATA_EXP_MODE", "0"},
+        {"STRATA_EXP_MODE", "8"},
+        {"STRATA_EXP_IQ2S", "1"},
+        {"STRATA_EXP_DOWN_EXPDEC", "2"},
+        {"STRATA_MTP_HIP_PRIO", "1"},
+        {"STRATA_MTP_MULTI_COPY", "2"},
+        {"STRATA_MMVQ_SET", "1"},
+        {"STRATA_IDX_PAIR", "1"},
+        {"STRATA_NODE_FUSE", "1"},
+        {"STRATA_QSA_FUSE_GATE_Q8", "1"},
+        {"STRATA_QSA_GATE_Q8", "1"},
+        {"STRATA_HEAD_SAMPLE", "1"},
+        {"STRATA_KV_PREFETCH", "1"},
+        {"STRATA_PREFILL_ROUTED_STREAM", "1"},
+        {"STRATA_MMQ_KQ", "1"},
         {"STRATA_MMVQ_ROW", "1"},
         {"STRATA_HC_Q8", "1"},
         {"STRATA_HC_DOWNINJ", "1"},
@@ -118,10 +131,9 @@ inline std::vector<std::pair<std::string, std::string>> gfx103_discrete_exact_en
         {"STRATA_EXPDEC_DR", "4"},
         {"STRATA_EXPDEC_MINB", "4"},
     };
-    if (strata::kernels::gfx_arch_is(gcn_arch, "gfx1030")) {
-        t.push_back({"STRATA_Q8_PACKED", "1"});
-        t.push_back({"STRATA_Q6_PACKED", "1"});
-    }
+    // Keep STRATA_Q8_PACKED / STRATA_Q6_PACKED opt-in on gfx1030 too: enabling them by default
+    // takes ~1.7 GiB VRAM from the expert cache and blocks STRATA_MTP_HEAD_PROXY on Q6_K heads
+    // (Fork V2 left both off on gfx103x, preserving VRAM residency and proxy speedups on 16 GB cards).
     if (windows) {
         // STRATA_VERIFY_ASYNC_LAUNCH=1 caused 0x119 BSODs on RX 6800M (gfx1031) Windows WDDM;
         // Fork V2 only enables it on gfx1151 (Strix Halo).

@@ -444,8 +444,8 @@ bool rdna_kq_mmvq(int type, const void* w, const void* xq, float* y, int n_in, i
 
 bool rdna_kq_mmvq2(int type, const void* w, const void* xq, float* y, int n_in, int n_out, int ncols, void* stream,
                    const void* w2v, float* y2, int n_out2) {
-    if (!rdna_q6k_enabled() || n_in % QK != 0 || ncols < 1 || ncols > 16) return false;
-    if (w2v != nullptr && n_out % 8 != 0) return false;
+    if (!rdna_q6k_enabled() || n_in % (type == 8 ? 32 : QK) != 0 || ncols < 1 || ncols > 16) return false;
+    if (w2v != nullptr && type != 8 && n_out % 8 != 0) return false;
     const auto* wb = static_cast<const uint8_t*>(w);
     const auto* w2 = static_cast<const uint8_t*>(w2v);
     const auto* x = static_cast<const Q81*>(xq);
@@ -474,6 +474,17 @@ bool rdna_kq_mmvq2(int type, const void* w, const void* xq, float* y, int n_in, 
                 kq_launch_slice<21>(wb, xc, yc, n_in, n_out, nc, s, w2, y2c, n_out2);
                 break;
             case 8:
+                if (w2 != nullptr) {
+                    if (!strata::kernels::hip_unsloth::hip_unsloth_dp4a_mmvq2(
+                            8, wb, w2, xc, yc, y2c, n_in, n_out, n_out2, nc, 1.0f, s)) {
+                        return false;
+                    }
+                } else {
+                    if (!strata::kernels::hip_unsloth::hip_unsloth_dp4a_mmvq(type, wb, xc, yc, n_in, n_out, nc, 1.0f, s)) {
+                        return false;
+                    }
+                }
+                break;
             case 18:
                 if (w2 != nullptr) return false;
                 if (!strata::kernels::hip_unsloth::hip_unsloth_dp4a_mmvq(type, wb, xc, yc, n_in, n_out, nc, 1.0f, s)) {

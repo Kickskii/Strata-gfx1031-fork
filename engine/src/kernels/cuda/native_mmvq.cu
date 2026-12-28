@@ -181,19 +181,42 @@ static_assert(sizeof(Q80Block) == 34 && alignof(Q80Block) == 2 && offsetof(Q80Bl
 static_assert(sizeof(IQ4NLBlock) == 18 && alignof(IQ4NLBlock) == 2 && offsetof(IQ4NLBlock, qs) == 2);
 
 __device__ __forceinline__ float warp_sum(float x) {
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
+    // Wave32 bitwise-exact tree (16 -> 8 -> 4 -> 2 -> 1) via v_permlanex16 + v_add_f32_dpp (0 ds_bpermute, 0 lgkmcnt stalls)
+    uint32_t b = __float_as_uint(x);
+    uint32_t hi = __builtin_amdgcn_permlanex16(b, b, 0x76543210u, 0xfedcba98u, false, false);
+    b = __float_as_uint(__uint_as_float(b) + __uint_as_float(hi));
+    b = __float_as_uint(__uint_as_float(b) + __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x168, 0xf, 0xf, false)));
+    b = __float_as_uint(__uint_as_float(b) + __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x164, 0xf, 0xf, false)));
+    b = __float_as_uint(__uint_as_float(b) + __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x162, 0xf, 0xf, false)));
+    b = __float_as_uint(__uint_as_float(b) + __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x161, 0xf, 0xf, false)));
+    return __uint_as_float(b);
+#else
 #pragma unroll
     for (int offset = WARP / 2; offset > 0; offset >>= 1) {
         x += __shfl_xor_sync(0xffffffff, x, offset, WARP);
     }
     return x;
+#endif
 }
 
 __device__ __forceinline__ float warp_max(float x) {
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
+    uint32_t b = __float_as_uint(x);
+    uint32_t hi = __builtin_amdgcn_permlanex16(b, b, 0x76543210u, 0xfedcba98u, false, false);
+    b = __float_as_uint(fmaxf(__uint_as_float(b), __uint_as_float(hi)));
+    b = __float_as_uint(fmaxf(__uint_as_float(b), __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x168, 0xf, 0xf, false))));
+    b = __float_as_uint(fmaxf(__uint_as_float(b), __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x164, 0xf, 0xf, false))));
+    b = __float_as_uint(fmaxf(__uint_as_float(b), __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x162, 0xf, 0xf, false))));
+    b = __float_as_uint(fmaxf(__uint_as_float(b), __uint_as_float(__builtin_amdgcn_update_dpp(0, b, 0x161, 0xf, 0xf, false))));
+    return __uint_as_float(b);
+#else
 #pragma unroll
     for (int offset = WARP / 2; offset > 0; offset >>= 1) {
         x = fmaxf(x, __shfl_xor_sync(0xffffffff, x, offset, WARP));
     }
     return x;
+#endif
 }
 
 __launch_bounds__(QUANT_THREADS, 1)
@@ -228,6 +251,29 @@ __global__ void ad102_qsa_gate_quant_kernel(const float* a, const float* q, Q81B
     if (i % Q8K == 0) y[i / Q8K].ds = q8_1_ds(d, sum);
 }
 #endif
+
+// Fork V2 STRATA_QSA_GATE_Q8=1 (HIP): QSA output gate + Q8_1 quantization in one launch.
+__launch_bounds__(QUANT_THREADS, 1)
+__global__ void native_gate_quantize_q8_1_kernel(const float* __restrict__ attn, const float* __restrict__ q_full,
+                                                 float* __restrict__ out, Q81Block* __restrict__ y, int n_head,
+                                                 int head_dim) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+    const int i = int(blockIdx.x) * QUANT_THREADS + int(threadIdx.x);
+    if (i >= n_head * head_dim) return;
+    const int head = i / head_dim, channel = i % head_dim;
+    const float raw = q_full[std::size_t(head) * 2 * head_dim + head_dim + channel];
+    const float sigmoid = 1.0f / (1.0f + expf(-raw));
+    const float xi = attn[i] * sigmoid;
+    out[i] = xi;
+    const float amax = warp_max(fabsf(xi));
+    const float sum = warp_sum(xi);
+    const float d = q8_1_finite(amax / 127.0f);
+    const int8_t q = q8_1_quant(xi, d, amax);
+    y[i / Q8K].qs[i % Q8K] = q;
+    if (i % Q8K == 0) y[i / Q8K].ds = q8_1_ds(d, sum);
+}
 
 __launch_bounds__(QUANT_THREADS, 1)
 __global__ void native_swiglu_quantize_q8_1_kernel(const float* __restrict__ gate,
@@ -424,7 +470,7 @@ __global__ void native_q2_0_mmvq_kernel(const Q20Block* __restrict__ w,
 // unaligned 32-bit global loads directly instead of two 16-bit loads + shift + OR. Older targets and CUDA keep
 // the pinned pair of 16-bit loads and little-endian combine.
 __device__ __forceinline__ int load_int_b2(const void* ptr, int i32) {
-#if defined(__HIPCC__) && (defined(__gfx1200__) || defined(__gfx1201__))
+#if defined(__HIPCC__) && (defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
     int value;
     __builtin_memcpy(&value, static_cast<const uint16_t*>(ptr) + 2 * i32, sizeof(int));
     return value;
@@ -3881,6 +3927,55 @@ bool row_launch(const void* weights, const void* x_q8_1, float* y, int n_in, int
     }
     return true;
 }
+// ---- STRATA_MMVQ_SET=1: two or three matrices reading the same q8_1 activations in ONE launch.
+template<typename F> constexpr int row_set_rows(int ncols) {
+    return RowTable<F>::kind == 0 ? 2 : ncols <= (RowTable<F>::kind == 2 ? 3 : 2) ? 1 : 2;
+}
+struct RowSetArgs {
+    const void* w[3];
+    float* y[3];
+    int n_out[3], type[3], end[3];
+};
+template<typename F, int NCOLS, bool TS>
+__device__ __forceinline__ void row_set_item(const RowSetArgs& a, int it, int blk, const Q81Block* __restrict__ x, int n_in,
+                                             int lane) {
+    constexpr int R = row_set_rows<F>(NCOLS);
+    const int row0 = blk * R;
+    if (row0 >= a.n_out[it]) return;
+    mmvq_row_body<F, NCOLS, R, TS>(static_cast<const typename F::Block*>(a.w[it]), x, a.y[it], n_in, a.n_out[it], row0, lane);
+}
+template<int NCOLS, bool TS>
+__launch_bounds__(WARP)
+__global__ void native_mmvq_rowset_kernel(RowSetArgs a, const Q81Block* __restrict__ x, int n_in) {
+    int blk = int(blockIdx.x);
+    const int it = blk < a.end[0] ? 0 : blk < a.end[1] ? 1 : 2;
+    if (it > 0) blk -= a.end[it - 1];
+    const int lane = int(threadIdx.x);
+    switch (a.type[it]) {
+        case 14: row_set_item<Q6KTraits, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+        case 13: row_set_item<Q5KTraits, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+        case 12: row_set_item<Q4KTraits, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+        case 23: row_set_item<IQ4XSTraits, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+        case 2: row_set_item<SmallTraits<Q40Block, 4>, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+        default: row_set_item<SmallTraits<Q80Block, 8>, NCOLS, TS>(a, it, blk, x, n_in, lane); break;
+    }
+}
+static int row_set_rows_of(int type, int ncols) {
+    switch (type) {
+        case 14: return row_set_rows<Q6KTraits>(ncols);
+        case 13: return row_set_rows<Q5KTraits>(ncols);
+        case 12: return row_set_rows<Q4KTraits>(ncols);
+        case 23: return row_set_rows<IQ4XSTraits>(ncols);
+        case 2: return row_set_rows<SmallTraits<Q40Block, 4>>(ncols);
+        case 8: return row_set_rows<SmallTraits<Q80Block, 8>>(ncols);
+        default: return 0;
+    }
+}
+template<int NCOLS>
+static void row_set_launch(const RowSetArgs& a, const Q81Block* x, int n_in, unsigned blocks, cudaStream_t s) {
+    if (s26_tsum_on()) native_mmvq_rowset_kernel<NCOLS, true><<<blocks, WARP, 0, s>>>(a, x, n_in);
+    else native_mmvq_rowset_kernel<NCOLS, false><<<blocks, WARP, 0, s>>>(a, x, n_in);
+}
 #define STRATA_WAVE_MMVQ(...) \
     if (row_launch<__VA_ARGS__>(weights, x_q8_1, y, n_in, n_out, ncols, stream)) { launch_check(); return; }
 #else
@@ -5591,6 +5686,49 @@ void native_q45_k_packed_unregister(const void* gguf_weights) {
 }
 
 void native_mmvq_set_multi_exact(bool exact) { g_multi_exact = exact; }
+bool native_mmvq_set(const NativeMmvqItem* items, int n_items, const void* x_q8_1, int n_in, int ncols, void* stream) {
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+    static const bool env_on = [] {
+        const char* v = std::getenv("STRATA_MMVQ_SET");
+        return v != nullptr && v[0] == '1';
+    }();
+    if (!env_on || items == nullptr || n_items < 2 || n_items > 3 || x_q8_1 == nullptr || stream == nullptr ||
+        ncols < 1 || ncols > 8 || n_in <= 0 || (n_in % 256) != 0)
+        return false;
+    RowSetArgs a{};
+    int64_t blocks = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (i < n_items) {
+            const NativeMmvqItem& it = items[i];
+            const int r = row_set_rows_of(it.type, ncols);
+            if (r == 0 || it.weights == nullptr || it.y == nullptr || it.n_out <= 0 ||
+                q8_packed_registry().count(it.weights) != 0 || q6_packed_registry().count(it.weights) != 0)
+                return false;
+            a.w[i] = it.weights; a.y[i] = it.y; a.n_out[i] = it.n_out; a.type[i] = it.type;
+            blocks += (it.n_out + r - 1) / r;
+        }
+        a.end[i] = (int) blocks;
+    }
+    const auto* x = static_cast<const Q81Block*>(x_q8_1);
+    const auto s = static_cast<cudaStream_t>(stream);
+    switch (ncols) {
+        case 1: row_set_launch<1>(a, x, n_in, (unsigned) blocks, s); break;
+        case 2: row_set_launch<2>(a, x, n_in, (unsigned) blocks, s); break;
+        case 3: row_set_launch<3>(a, x, n_in, (unsigned) blocks, s); break;
+        case 4: row_set_launch<4>(a, x, n_in, (unsigned) blocks, s); break;
+        case 5: row_set_launch<5>(a, x, n_in, (unsigned) blocks, s); break;
+        case 6: row_set_launch<6>(a, x, n_in, (unsigned) blocks, s); break;
+        case 7: row_set_launch<7>(a, x, n_in, (unsigned) blocks, s); break;
+        case 8: row_set_launch<8>(a, x, n_in, (unsigned) blocks, s); break;
+        default: return false;
+    }
+    launch_check();
+    return true;
+#else
+    (void) items; (void) n_items; (void) x_q8_1; (void) n_in; (void) ncols; (void) stream;
+    return false;
+#endif
+}
 bool native_mmvq_multi_exact() { return g_multi_exact; }
 void native_mmvq_set_b6_rows(int mode) { g_b6_rows = mode; }
 int native_mmvq_b6_rows() { return b6_rows_mode(); }
@@ -5625,6 +5763,27 @@ void native_quantize_q8_1(const float* x, void* x_q8_1, int n_in, int ncols, voi
     launch_pdl(native_quantize_q8_1_kernel, dim3(blocks), dim3(QUANT_THREADS), 0, static_cast<cudaStream_t>(stream), x,
                static_cast<Q81Block*>(x_q8_1), n_total);
     launch_check();
+}
+
+bool native_gate_quantize_q8_1(const float* attn, const float* q_full, float* out, void* x_q8_1,
+                               int n_head, int head_dim, void* stream) {
+#if defined(__HIPCC__)
+    if (attn == nullptr || q_full == nullptr || out == nullptr || x_q8_1 == nullptr || stream == nullptr ||
+        n_head <= 0 || head_dim <= 0 || head_dim % Q8K != 0 ||
+        std::size_t(n_head) * head_dim > std::size_t(std::numeric_limits<int>::max()) ||
+        reinterpret_cast<std::uintptr_t>(attn) % 4 || reinterpret_cast<std::uintptr_t>(q_full) % 4 ||
+        reinterpret_cast<std::uintptr_t>(out) % 4 || reinterpret_cast<std::uintptr_t>(x_q8_1) % 4)
+        return false;
+    const int n_total = n_head * head_dim;
+    const unsigned blocks = unsigned((std::size_t(n_total) + QUANT_THREADS - 1) / QUANT_THREADS);
+    native_gate_quantize_q8_1_kernel<<<blocks, QUANT_THREADS, 0, static_cast<cudaStream_t>(stream)>>>(
+        attn, q_full, out, static_cast<Q81Block*>(x_q8_1), n_head, head_dim);
+    launch_check();
+    return true;
+#else
+    (void) attn; (void) q_full; (void) out; (void) x_q8_1; (void) n_head; (void) head_dim; (void) stream;
+    return false;
+#endif
 }
 
 void native_swiglu_quantize_q8_1(const float* gate, const float* up, void* x_q8_1,

@@ -31,6 +31,15 @@ std::size_t native_q8_1_bytes(int n_in, int ncols = 1);
 // single-column call. Set before
 // graph capture; captured graphs keep the kernels they captured.
 void native_mmvq_set_multi_exact(bool exact);
+
+// STRATA_MMVQ_SET=1 (wave32 HIP, opt-in): 2 or 3 matrices sharing the same q8_1 activations in one launch.
+struct NativeMmvqItem {
+    int type;
+    const void* weights;
+    float* y;
+    int n_out;
+};
+bool native_mmvq_set(const NativeMmvqItem* items, int n_items, const void* x_q8_1, int n_in, int ncols, void* stream);
 bool native_mmvq_multi_exact();
 // B6 (lab, opt-in STRATA_B6_MMVQ_ROWS=1): the exact multi-column layout with the activation blocks of every column
 // loaded once per weight block and reused across the block's rows (bitwise the same sums as the default exact
@@ -232,5 +241,9 @@ bool native_q8_0_tc_exact_w32_multi(const void* x_q8_1, int n_in, int ncols,
                                     const void* w1, float* y1, int n1,
                                     const void* w2, float* y2, int n2,
                                     void* stream);
+
+/// Fork V2 STRATA_QSA_GATE_Q8=1 (HIP): QSA output gate + Q8_1 quantization in one launch.
+bool native_gate_quantize_q8_1(const float* attn, const float* q_full, float* out, void* x_q8_1,
+                               int n_head, int head_dim, void* stream);
 
 } // namespace strata::kernels

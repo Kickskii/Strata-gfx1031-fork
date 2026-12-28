@@ -2513,15 +2513,15 @@ namespace StrataLauncher
             _cmbMaxCtx.Text = "262144";
             _cmbKvRes.Text = "20480";
             _cbExperimental.Checked = false;
-            _cbPrefillMmq.Checked = false;
+            _cbPrefillMmq.Checked = true;
             _cbDenseI8.Checked = false;
-            _cbExpdec.Checked = true;
-            _cbExpdecDown.Checked = true;
+            _cbExpdec.Checked = false;
+            _cbExpdecDown.Checked = false;
             _cbLayerMajor.Checked = true;
             _nudExpdecR.Value = 1;
             _nudExpdecDR.Value = 4;
             _nudExpdecMinB.Value = 4;
-            _cbProvenSafe.Checked = false;
+            _cbProvenSafe.Checked = true;
             _cbShStreamOff.Checked = true;
             _cbDeterministic.Checked = false;
             _nudArenaPin.Value = 11;
@@ -3177,17 +3177,28 @@ namespace StrataLauncher
             if (_cbVision.Checked) args.Add("--vision");
 
             var env = new Dictionary<string, object>();
-            // Strata 0.1.96 discrete RDNA2 master switches (gfx103_extra.hpp)
+            // Strata 0.1.96 discrete RDNA2 master switches (gfx103_extra.hpp).
+            // Both Fast and Strict keep exact Wave32 kernels + exact rocBLAS tuning enabled.
+            env["STRATA_GFX103_DEFAULTS"] = "1";
             if (_cbExperimental.Checked)
             {
-                env["STRATA_GFX103_DEFAULTS"] = "1";
                 env["STRATA_GFX103_FAST_DEFAULTS"] = "1";
+                env["STRATA_EXP_MODE"] = "8";
+                env["STRATA_EXP_IQ2S"] = "1";
+                env["STRATA_EXP_DOWN_EXPDEC"] = "2";
+                env["STRATA_MTP_HEAD_PROXY"] = "1";
             }
             else
             {
-                env["STRATA_GFX103_DEFAULTS"] = "0";
+                // Strict exact mode: disable lossy/approx fast-decode & proxy paths while keeping exact speedups.
+                // Keep STRATA_HIP_PROMPT_F16 enabled on gfx103x: rocBLAS tuning only accelerates FP16 prompt GEMMs
+                // (forcing =0 dropped 16K prefill 1573 -> 629 tok/s).
                 env["STRATA_GFX103_FAST_DEFAULTS"] = "0";
-                env["STRATA_NO_WAVE32_PATTN"] = "1";
+                env["STRATA_EXP_MODE"] = "0";
+                env["STRATA_EXP_IQ2S"] = "0";
+                env["STRATA_EXP_DOWN_EXPDEC"] = "0";
+                env["STRATA_MTP_HEAD_PROXY"] = "0";
+                env["STRATA_HIP_PROMPT_F16"] = "1";
             }
             env["STRATA_PREFILL_MMQ"] = _cbPrefillMmq.Checked ? "1" : "0";
             if (_cbDenseI8.Checked)
@@ -3199,6 +3210,8 @@ namespace StrataLauncher
             else
             {
                 env["STRATA_DENSE_I8"] = "0";
+                env["STRATA_DENSE_I8_UPMIX"] = "0";
+                env["STRATA_DENSE_I8_F32O"] = "0";
             }
             env["STRATA_EXPDEC"] = _cbExpdec.Checked ? "1" : "0";
             env["STRATA_EXPDEC_DOWN"] = _cbExpdecDown.Checked ? "1" : "0";
@@ -3206,10 +3219,11 @@ namespace StrataLauncher
             env["STRATA_EXPDEC_DR"] = ((int)_nudExpdecDR.Value).ToString();
             env["STRATA_EXPDEC_MINB"] = ((int)_nudExpdecMinB.Value).ToString();
             env["STRATA_PREFILL_LAYER_MAJOR"] = _cbLayerMajor.Checked ? "1" : "0";
+            env["STRATA_LM_HIP"] = _cbLayerMajor.Checked ? "1" : "0";
 
             if (_cbProvenSafe.Checked)
             {
-                // Verified 0.1.96 RDNA2 (gfx1031) flags (baked in gfx103_extra.hpp, kept explicit for logs/configs)
+                // Verified 0.1.96 RDNA2 exact flags (baked in gfx103_extra.hpp, kept explicit for configs/logs)
                 env["STRATA_ROUTE_WIN"] = "1";
                 env["STRATA_HC_Q8"] = "1";
                 env["STRATA_TSUM"] = "1";
@@ -3224,6 +3238,17 @@ namespace StrataLauncher
                 env["STRATA_TOPK_AUTO"] = "1";
                 env["STRATA_SELECT_SIMT"] = "1";
                 env["STRATA_VERIFY_DEVICE_HITS"] = "1";
+                env["STRATA_MMVQ_SET"] = "1";
+                env["STRATA_IDX_PAIR"] = "1";
+                env["STRATA_NODE_FUSE"] = "1";
+                env["STRATA_QSA_FUSE_GATE_Q8"] = "1";
+                env["STRATA_QSA_GATE_Q8"] = "1";
+                env["STRATA_HEAD_SAMPLE"] = "1";
+                env["STRATA_MTP_HIP_PRIO"] = "1";
+                env["STRATA_MTP_MULTI_COPY"] = "2";
+                env["STRATA_MMQ_KQ"] = "1";
+                env["STRATA_KV_PREFETCH"] = "1";
+                env["STRATA_PREFILL_ROUTED_STREAM"] = "1";
             }
             if (_cbShStreamOff.Checked)
                 env["STRATA_SH_STREAM"] = "0";
@@ -3234,8 +3259,8 @@ namespace StrataLauncher
             env["STRATA_VERIFY_ASYNC_LAUNCH"] = "0";
             if (!string.Equals(_cmbKv.Text, "int8", StringComparison.OrdinalIgnoreCase))
                 env["STRATA_ATTN_V3"] = "0";
-            if (_cbExperimental.Checked)
-                env["STRATA_ROCBLAS_TUNING"] = _binDir;
+            // rocBLAS solution tuning is mathematically exact; always point at bin/ when available
+            env["STRATA_ROCBLAS_TUNING"] = _binDir;
 
             string tokDir = _tbTokenizer.Text.Trim();
             if (string.IsNullOrEmpty(tokDir) && !string.IsNullOrWhiteSpace(_tbPack.Text))
@@ -3288,6 +3313,8 @@ namespace StrataLauncher
                 cfg["qwen4_mtp"] = _tbMtp.Text.Trim();
                 cfg["qwen4_mtp_mode"] = "on";
                 cfg["qwen4_mtp_spec"] = (int)_nudSpec.Value;
+                if (!File.Exists(Path.Combine(_tbMtp.Text.Trim(), "draft_vocab.bin")))
+                    cfg["qwen4_draft_vocab"] = "latin";
                 args.Add("--spec");
                 args.Add(((int)_nudSpec.Value).ToString());
                 args.Add("--spec-min-p");

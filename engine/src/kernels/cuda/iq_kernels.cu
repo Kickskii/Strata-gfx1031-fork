@@ -1179,6 +1179,8 @@ template<int TY> inline constexpr bool kSub64Down = (TY == 16 || TY == 17 || TY 
 __device__ __forceinline__ void iq_sync_lds() {
 #if defined(__gfx1200__) || defined(__gfx1201__)
     asm volatile("s_wait_dscnt 0x0\n\ts_barrier_signal -1\n\ts_barrier_wait -1" ::: "memory");
+#elif defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__)
+    asm volatile("s_waitcnt lgkmcnt(0)\n\ts_barrier" ::: "memory");
 #elif STRATA_IQ_W32 && (defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
       defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__))
     strata::kernels::hip_unsloth::hip_lds_barrier();
@@ -1416,14 +1418,33 @@ template<> struct Split<21> {   // IQ3_S
     struct W { int g[8]; int ls; float dw; };
     template<bool STAGE_GRID = false>
     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ s_grid = nullptr) {
-        const block_iq3_s* bq3 = (const block_iq3_s*) vbq + kbx;
+        const block_iq3_s* __restrict__ bq3 = (const block_iq3_s*) vbq + kbx;
+        const uint32_t* grid = STAGE_GRID ? s_grid : iq3s_grid;
+        W r;
+#if defined(__HIPCC__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
+        uint64_t qs64;
+        uint32_t sg4;
+        __builtin_memcpy(&qs64, bq3->qs + 4 * iqs, 8);
+        __builtin_memcpy(&sg4, bq3->signs + 2 * iqs, 4);
+        const int qh = bq3->qh[iqs / 2];
+        const uint32_t qs0 = (uint32_t) qs64, qs1 = (uint32_t) (qs64 >> 32);
+        const uint32_t qp[4] = { qs0 & 0xFFFFu, qs0 >> 16, qs1 & 0xFFFFu, qs1 >> 16 };
+#pragma unroll
+        for (int p = 0; p < 4; ++p) {
+            const int l0 = p * 2;
+            const uint32_t qpair = qp[p];
+            const uint32_t g0 = grid[(qpair & 0xFFu) | ((qh << (8 - l0)) & 0x100)];
+            const uint32_t g1 = grid[(qpair >> 8)   | ((qh << (7 - l0)) & 0x100)];
+            const uint32_t sg = (sg4 >> (8 * p)) & 0xFFu;
+            r.g[l0 + 0] = strata::hip_compat::apply_signs_nib_pos(g0, sg);
+            r.g[l0 + 1] = strata::hip_compat::apply_signs_nib_pos(g1, sg >> 4);
+        }
+#else
         const int2 qs_packed = make_int2(get_int_b2(bq3->qs, iqs + 0), get_int_b2(bq3->qs, iqs + 1));
         const uint8_t* qs = (const uint8_t*) &qs_packed;
         const int qh = bq3->qh[iqs / 2];
         const int signs_packed_32 = get_int_b2(bq3->signs, iqs / 2);
         const uint8_t* signs_packed_8 = (const uint8_t*) &signs_packed_32;
-        const uint32_t* grid = STAGE_GRID ? s_grid : iq3s_grid;
-        W r;
 #pragma unroll
         for (int l0 = 0; l0 < 8; l0 += 2) {
             const int2 grid_pos = make_int2(grid[qs[l0 + 0] | ((qh << (8 - l0)) & 0x100)],
@@ -1452,6 +1473,7 @@ template<> struct Split<21> {   // IQ3_S
             }
 #endif
         }
+#endif
         r.ls = 1 + 2 * ((bq3->scales[iqs / 4] >> ((iqs << 1) & 0x04)) & 0x0F);
         r.dw = __half2float(bq3->d);
         return r;
@@ -5270,7 +5292,8 @@ void expdec_note(const NativeExpertLayout& L, bool gu, bool taken, cudaStream_t 
 bool expdec_gu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cudaStream_t s, const unsigned long long* grp_ptr,
                const int32_t* grp_start, const int32_t* n_groups, const int32_t* ent_tok, const block_q8_1* X, float* gate,
                float* up) {
-    if (!expdec_mode() || g_old_kernels) return false;
+    static const bool gu_env = env_int_or("STRATA_EXPDEC_GU", 1) != 0;
+    if (!gu_env || !expdec_mode() || g_old_kernels) return false;
     if (!expdec_gu_ok(L)) { expdec_note(L, true, false, s, gy, cap_groups); return false; }
     expdec_note(L, true, true, s, gy, cap_groups);
     switch (L.gu_type) {
@@ -8758,6 +8781,192 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
     }
 }
 
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+// Ported from Fork V2 (STRATA_EXP_IQ2S=1): fused gate/up + SwiGLU + q8_1 decode kernels for IQ2_S/IQ3_XXS/IQ3_S.
+template<int TG> struct DecodeGuGrid;
+template<> struct DecodeGuGrid<22> {
+    static constexpr int N = 512 + 16;
+    __device__ static uint32_t pack(uint32_t v) {
+        v = (v >> 4) & 0x03030303u;
+        v = (v | (v >> 6)) & 0x000f000fu;
+        return (v | (v >> 12)) & 255;
+    }
+    __device__ static void stage(uint32_t* grid, int tid) {
+        for (int i = tid; i < 512; i += 256) {
+            const uint64_t a = iq2s_grid[2 * i], b = iq2s_grid[2 * i + 1];
+            grid[i] = pack((uint32_t) a) | (pack((uint32_t) (a >> 32)) << 8) |
+                      (pack((uint32_t) b) << 16) | (pack((uint32_t) (b >> 32)) << 24);
+        }
+        if (tid < 16) grid[512 + tid] = ((uint32_t) nib_mask(tid) & 0x01010101u) << 2;
+    }
+};
+template<> struct DecodeGuGrid<18> {
+    static constexpr int N = 272;
+    __device__ static void stage(uint32_t* grid, int tid) {
+        for (int i = tid; i < 256; i += 256) grid[i] = iq3xxs_grid[i];
+        if (tid < 16) grid[256 + tid] = (uint32_t) nib_mask(tid);
+    }
+};
+template<> struct DecodeGuGrid<21> {
+    static constexpr int N = 528;
+    __device__ static void stage(uint32_t* grid, int tid) {
+        for (int i = tid; i < 512; i += 256) grid[i] = iq3s_grid[i];
+        if (tid < 16) grid[512 + tid] = (uint32_t) nib_mask(tid);
+    }
+};
+template<int TG> struct DecodeGuSplit;
+template<> struct DecodeGuSplit<18> {
+    __device__ static Split<18>::W load(const void* row, int kbx, int iqs, const uint32_t* grid) {
+        const block_iq3_xxs* w = (const block_iq3_xxs*) row + kbx;
+        const uint32_t qs0 = (uint32_t) get_int_b2(w->qs, iqs);
+        const uint32_t qs1 = (uint32_t) get_int_b2(w->qs, iqs + 1);
+        const uint32_t aux = (uint32_t) get_int_b2(w->qs, QK_K / 16 + iqs / 2);
+        Split<18>::W r;
+        r.ls = aux >> 28;
+        r.dw = __half2float(w->d);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const uint32_t qs = j < 2 ? qs0 : qs1;
+            const uint32_t v = (aux >> (7 * j)) & 127;
+            const uint32_t signs = v | ((__popc(v) & 1u) << 7);
+            const uint32_t ml = grid[256 + (signs & 15)], mh = grid[256 + (signs >> 4)];
+            const uint32_t gl = grid[(qs >> (16 * (j & 1))) & 255];
+            const uint32_t gh = grid[(qs >> (16 * (j & 1) + 8)) & 255];
+            r.g[2 * j] = (int) ((gl ^ ml) + (ml & 0x01010101u));
+            r.g[2 * j + 1] = (int) ((gh ^ mh) + (mh & 0x01010101u));
+        }
+        return r;
+    }
+};
+template<> struct DecodeGuSplit<21> {
+    __device__ static Split<21>::W load(const void* row, int kbx, int iqs, const uint32_t* grid) {
+        const block_iq3_s* w = (const block_iq3_s*) row + kbx;
+        const uint32_t qs0 = (uint32_t) get_int_b2(w->qs, iqs);
+        const uint32_t qs1 = (uint32_t) get_int_b2(w->qs, iqs + 1);
+        const uint32_t signs = (uint32_t) get_int_b2(w->signs, iqs / 2);
+        const int qh = w->qh[iqs / 2];
+        Split<21>::W r;
+        r.ls = 1 + 2 * ((w->scales[iqs / 4] >> ((iqs << 1) & 4)) & 15);
+        r.dw = __half2float(w->d);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const uint32_t qs = j < 2 ? qs0 : qs1;
+            const int idx0 = ((qs >> (16 * (j & 1))) & 255) | ((qh << (8 - 2 * j)) & 0x100);
+            const int idx1 = ((qs >> (16 * (j & 1) + 8)) & 255) | ((qh << (7 - 2 * j)) & 0x100);
+            const uint32_t ml = grid[512 + ((signs >> (8 * j)) & 15)];
+            const uint32_t mh = grid[512 + ((signs >> (8 * j + 4)) & 15)];
+            r.g[2 * j] = (int) ((grid[idx0] ^ ml) + (ml & 0x01010101u));
+            r.g[2 * j + 1] = (int) ((grid[idx1] ^ mh) + (mh & 0x01010101u));
+        }
+        return r;
+    }
+};
+template<> struct DecodeGuSplit<22> {
+    __device__ static Split<22>::W load(const void* row, int kbx, int iqs, const uint32_t* grid) {
+        const block_iq2_s* w = (const block_iq2_s*) row + kbx;
+        const uint32_t qs = (uint32_t) get_int_b2(w->qs, iqs / 2);
+        const uint32_t signs = (uint32_t) get_int_b2(w->qs, QK_K / 32 + iqs / 2);
+        const int qh = w->qh[iqs / 2];
+        Split<22>::W r;
+        r.ls0 = w->scales[iqs / 2] & 15;
+        r.ls1 = w->scales[iqs / 2] >> 4;
+        r.dw = __half2float(w->d);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int idx = ((qs >> (8 * j)) & 255) | ((qh << (8 - 2 * j)) & 0x300);
+            const uint32_t ml = grid[512 + ((signs >> (8 * j)) & 15)];
+            const uint32_t mh = grid[512 + ((signs >> (8 * j + 4)) & 15)];
+            const uint32_t code = ((const uint16_t*) grid)[idx];
+            uint32_t lo = code & 255, hi = code >> 8;
+            lo = (lo | (lo << 12)) & 0x000f000fu;
+            hi = (hi | (hi << 12)) & 0x000f000fu;
+            lo = (lo | (lo << 6)) & 0x03030303u;
+            hi = (hi | (hi << 6)) & 0x03030303u;
+            r.g[2 * j] = (int) __builtin_amdgcn_perm(0x00d5e7f8u, 0x002b1908u, lo | ml);
+            r.g[2 * j + 1] = (int) __builtin_amdgcn_perm(0x00d5e7f8u, 0x002b1908u, hi | mh);
+        }
+        return r;
+    }
+};
+template<int TG>
+__global__ void __launch_bounds__(256) native_gu_iq2s_kernel(const unsigned long long* __restrict__ grp_ptr,
+                                                              const int32_t* __restrict__ grp_start,
+                                                              const int32_t* __restrict__ n_groups,
+                                                              const int32_t* __restrict__ ent_tok,
+                                                              const block_q8_1* __restrict__ xq, NativeExpertLayout L,
+                                                              block_q8_1* __restrict__ hq) {
+    using F = Fmt<TG>;
+    __shared__ uint32_t sgrid[DecodeGuGrid<TG>::N];
+    __shared__ float res[LDS_NT][64];
+    const int g = blockIdx.y;
+    if (g >= *n_groups) return;
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    DecodeGuGrid<TG>::stage(sgrid, tid);
+    const uint8_t* blob = (const uint8_t*) grp_ptr[g];
+    const int nb = (int) (L.n_embd / F::qk), xb = (int) (L.n_embd / 32), hb = (int) (L.n_ff / 32);
+    const int e0 = grp_start[g], e1 = grp_start[g + 1];
+    const int r0 = blockIdx.x * 32;
+    auto wrow = [&](int i) -> const uint8_t* {
+        return blob + (i < 32 ? (size_t) 0 : L.up_off) + (size_t) (r0 + (i & 31)) * L.gu_row;
+    };
+    for (int c0 = e0; c0 < e1; c0 += LDS_NT) {
+        const int cn = min(LDS_NT, e1 - c0);
+        __syncthreads();
+        for (int p = 0; p < 4; ++p) {
+            const int i0 = p * 16 + warp, i1 = i0 + 8;
+            const uint8_t* w0 = wrow(i0);
+            const uint8_t* w1 = wrow(i1);
+            auto pass = [&](auto ntc) {
+                constexpr int NTC = decltype(ntc)::value;
+                float s0[NTC], s1[NTC];
+#pragma unroll
+                for (int j = 0; j < NTC; ++j) { s0[j] = 0.0f; s1[j] = 0.0f; }
+                for (int k = lane; k < nb * F::ipb; k += 32) {
+                    const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+                    const auto aweight = DecodeGuSplit<TG>::load(w0, kbx, iqs, sgrid);
+                    const auto bweight = DecodeGuSplit<TG>::load(w1, kbx, iqs, sgrid);
+#pragma unroll
+                    for (int j = 0; j < NTC; ++j) {
+                        const block_q8_1* xk = xq + (size_t) ent_tok[c0 + j] * xb + kbx * (F::qk / 32);
+                        const float a = Split<TG>::apply(aweight, xk, iqs);
+                        const float b = Split<TG>::apply(bweight, xk, iqs);
+                        s0[j] += a;
+                        s1[j] += b;
+                    }
+                }
+#pragma unroll
+                for (int j = 0; j < NTC; ++j) {
+                    const float a = warp_sum(s0[j]), b = warp_sum(s1[j]);
+                    if (lane == 0) { res[j][i0] = a; res[j][i1] = b; }
+                }
+            };
+            switch (cn) {
+                case 1: pass(std::integral_constant<int, 1>{}); break;
+                case 2: pass(std::integral_constant<int, 2>{}); break;
+                case 3: pass(std::integral_constant<int, 3>{}); break;
+                default: pass(std::integral_constant<int, 4>{}); break;
+            }
+        }
+        __syncthreads();
+        if (warp < cn) {
+            const float gg = res[warp][lane], uu = res[warp][32 + lane];
+            const float xi = (gg / (1.0f + __expf(-gg))) * uu;
+            float amax = fabsf(xi), sum = xi;
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) {
+                amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
+                sum += __shfl_xor_sync(0xffffffffu, sum, o);
+            }
+            const float d = q8_1_finite(amax / 127.0f);
+            const int8_t q = q8_1_quant(xi, d, amax);
+            block_q8_1* y = hq + (size_t) (c0 + warp) * hb + blockIdx.x;
+            y->qs[lane] = q;
+            if (lane == 0) y->ds = q8_1_ds(d, sum);
+        }
+    }
+}
+#endif
+
 // dflash2-kern: Strix Halo (gfx1151) & discrete RDNA3 (gfx1100..gfx1102) take mode 8 (gate/up + SwiGLU + q8_1 in one launch,
 // the group's activations + codebook grid in LDS) for the IQ/NVFP4 packs' gate/up:
 //   - gfx1151 IQ3_S: gate/up -25% (IQ2_S), -8% (IQ3_XXS), -6% (IQ3_S), bitwise equal to mode 0.
@@ -10010,6 +10219,17 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
             default: break;
         }
         } else if (strata::core::rdna23_active() || strata::core::r9700_q4_active()) {
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+        static const bool exp_iq2s = [] { const char* v = std::getenv("STRATA_EXP_IQ2S"); return v && v[0] == '1'; }();
+        const bool small_iq3 = L.gu_type == 18 ? cap_entries <= 10 : L.gu_type == 21 && cap_entries <= 20;
+        if (exp_iq2s && !small_iq3 && (L.gu_type == 22 || L.gu_type == 18 || L.gu_type == 21)) {
+            switch (L.gu_type) {
+                case 18: native_gu_iq2s_kernel<18><<<gl, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+                case 21: native_gu_iq2s_kernel<21><<<gl, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+                default: native_gu_iq2s_kernel<22><<<gl, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
+            }
+        } else
+#endif
         switch (L.gu_type) {
             case 8:  native_gu_fused_kernel<8, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
             case 10: native_gu_fused_kernel<10, 256, false, false, true><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;
@@ -10213,7 +10433,10 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     int dev_d = 0;
     cudaGetDevice(&dev_d);
     // gfx1151: the LDS down kernel is slower than the CUDA layout for IQ4_NL (86 vs 63 us, 24 groups) and faster for Q2_0 (-18%)
-    const bool lds_down_ok = L.n_ff <= 4096 &&
+    static const int exp_down_expdec = env_int_or("STRATA_EXP_DOWN_EXPDEC", 0);
+    const bool skip_lds_down = (exp_down_expdec == 1 && (L.d_type == 16 || L.d_type == 17 || L.d_type == 22)) ||
+                               (exp_down_expdec >= 2 && (L.d_type == 12 || L.d_type == 16 || L.d_type == 17 || L.d_type == 18 || L.d_type == 21 || L.d_type == 22 || L.d_type == 23));
+    const bool lds_down_ok = !skip_lds_down && L.n_ff <= 4096 &&
                              (L.d_type == 8 || L.d_type == 10 || L.d_type == 11 || L.d_type == 12 || L.d_type == 13 ||
 #ifdef STRATA_Q6K_EXPERTS
                               L.d_type == 14 ||

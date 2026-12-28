@@ -17,6 +17,7 @@
 #include "strata/core/swarm_mtp.hpp"
 
 #include "strata/core/native_head.hpp"
+#include "strata/kernels/head_screen.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/core/mtp_slim.hpp"
 #if defined(STRATA_HAVE_Q4S)
@@ -337,6 +338,8 @@ MtpDrafter::~MtpDrafter() {
         cudaFree(dhead_);
     }
     if (owns_draft_head_ && dvocab_) cudaFree(dvocab_);
+    if (owns_draft_head_ && head_proxy_) cudaFree(head_proxy_);
+    if (head_proxy_scratch_) cudaFree(head_proxy_scratch_);
     if (ev_chain_) cudaEventDestroy(ev_chain_);
     for (cudaEvent_t e : ev_step_) if (e) cudaEventDestroy(e);
     if (top4_scratch_) cudaFree(top4_scratch_);
@@ -1266,6 +1269,19 @@ uint64_t MtpDrafter::bind_bytes(uint64_t head_row_bytes, int64_t n_vocab) const 
             if (size >= 4 && size % 4 == 0) {
                 dvocab_n = (int64_t) (size / 4);
                 dhead_bytes = (uint64_t) dvocab_n * head_row_bytes + (uint64_t) size;
+                const int n_in = g_ ? (int) g_->n_embd : 0;
+                const int type = (n_in > 0 && head_row_bytes == (uint64_t) (n_in / 32) * 34) ? 8
+                               : (n_in > 0 && head_row_bytes == (uint64_t) (n_in / 256) * 210) ? 14
+                               : (n_in > 0 && head_row_bytes == (uint64_t) (n_in / 256) * 176) ? 13 : -1;
+                const size_t proxy = !q4_head_ && !(type == 14 && strata::kernels::native_q6_k_packed_enabled())
+                    ? strata::kernels::head_proxy_reserve_bytes(type, n_in, (int) dvocab_n, device_, owns_draft_head_) : 0;
+                dhead_bytes += proxy;
+                if (proxy > 0 && !head_proxy_reserve_noted_) {
+                    std::fprintf(stderr, "strata mtp: 2-bit head%s reserves %llu bytes before expert-cache sizing (STRATA_MTP_HEAD_PROXY=0 disables)\n",
+                                 std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : type == 14 ? " (auto RDNA2 Q6_K)" : " (auto RDNA2 Q8_0)",
+                                 (unsigned long long) proxy);
+                    head_proxy_reserve_noted_ = true;
+                }
             }
         }
     }
@@ -1471,6 +1487,7 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
             return false;
         }
         dhead_ = shared->dhead_;
+        head_proxy_ = shared->head_proxy_;
         dhead_type_ = shared->dhead_type_;   // the subset's type (the main head's, or Q4_0): -1 failed every --batch-mtp step
         dvocab_ = shared->dvocab_;
         n_dvocab_ = shared->n_dvocab_;
@@ -1598,6 +1615,38 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                                          "(tier 0: %lld tokens, tier 1: %lld tokens, 0 MiB extra VRAM)\n",
                                  (long long) vocab_tier_.n_tier1, (long long) vocab_tier_.n_total);
             }
+        }
+    }
+    if (head_proxy_scratch_ == nullptr && dhead_ != nullptr && !vocab_tier_.enabled() &&
+        strata::kernels::head_proxy_enabled(dhead_type_, (int) g_->n_embd, device_) &&
+        (shared ? shared->dhead_plain_ : dhead_plain_) &&
+        strata::kernels::head_proxy_supported(dhead_type_, (int) g_->n_embd)) {
+        const size_t pb = strata::kernels::head_proxy_bytes((int) n_dvocab_, (int) g_->n_embd);
+        const size_t sb = strata::kernels::head_proxy_scratch_bytes((int) n_dvocab_);
+        bool ok = cudaMalloc(&head_proxy_scratch_, sb) == cudaSuccess;
+        if (ok && shared == nullptr) {
+            ok = cudaMalloc(&head_proxy_, pb) == cudaSuccess;
+            if (ok) {
+                try {
+                    strata::kernels::head_proxy_pack(dhead_type_, dhead_, (int) n_dvocab_, head_proxy_, nullptr, (int) g_->n_embd);
+                    ok = cudaDeviceSynchronize() == cudaSuccess;
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "strata mtp: proxy fit failed (%s); exact draft head retained\n", e.what());
+                    ok = false;
+                }
+            }
+        }
+        if (!ok || !head_proxy_) {
+            (void) cudaGetLastError();
+            if (shared == nullptr && head_proxy_) cudaFree(head_proxy_);
+            if (head_proxy_scratch_) cudaFree(head_proxy_scratch_);
+            head_proxy_ = head_proxy_scratch_ = nullptr;
+            std::fprintf(stderr, "strata mtp: proxy did not fit; exact draft head retained\n");
+        } else {
+            vram_ += sb + (shared == nullptr ? pb : 0);
+            std::fprintf(stderr, "strata mtp: fitted 2-bit head over %lld rows%s (%llu bytes); draft picks and tail probabilities may change; STRATA_MTP_HEAD_PROXY=0 disables\n",
+                         (long long) n_dvocab_, std::getenv("STRATA_MTP_HEAD_PROXY") ? " (forced)" : dhead_type_ == 14 ? " (auto RDNA2 Q6_K)" : " (auto RDNA2 Q8_0)",
+                         (unsigned long long) (sb + (shared == nullptr ? pb : 0)));
         }
     }
     if (slim && head_logits_ == nullptr) {
@@ -2059,12 +2108,26 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
             if (v != nullptr && v[0] != '\0') return std::atoi(v) != 0;
             return strata::core::r9700_q4_draft_active();
         }();
-        if (!(split_attn && qsa_decode_attn_split(qcur_, pools, ident_, step, cap_, s, attn_scratch_, (uint64_t) attn_scratch_floats_, attn_, T, cs)))
-        qsa_decode_attn_batch(qcur_, pools, ident_, step, cap_, s, attn_scratch_, attn_, T, cs);
-        if (st_.kv_rot) fwht256_inplace_cuda(attn_, (int64_t) T * NH, cs);
-        g_mp.stamp(6, cs);
-        native_qsa_gate_apply(attn_, qfull_, attn32_, (int) (T * NH), (int) HD, cs);
-        native_quantize_q8_1(attn32_, xq_, (int) (NH * HD), T, cs);
+        static const bool mtp_fuse_gq8 = [] { const char* v = std::getenv("STRATA_QSA_FUSE_GATE_Q8"); return v != nullptr && v[0] == '1'; }();
+#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
+        const bool can_mtp_gq8 = mtp_fuse_gq8 && !split_attn && !st_.kv_rot && !st_.kv_hybrid && xq_ != nullptr;
+#else
+        const bool can_mtp_gq8 = false;
+#endif
+        if (can_mtp_gq8) {
+            qsa_decode_attn_batch_gated_q8(qcur_, pools, ident_, step, cap_, s, attn_scratch_, qfull_, xq_, T, cs);
+            g_mp.stamp(6, cs);
+        } else {
+            if (!(split_attn && qsa_decode_attn_split(qcur_, pools, ident_, step, cap_, s, attn_scratch_, (uint64_t) attn_scratch_floats_, attn_, T, cs)))
+                qsa_decode_attn_batch(qcur_, pools, ident_, step, cap_, s, attn_scratch_, attn_, T, cs);
+            if (st_.kv_rot) fwht256_inplace_cuda(attn_, (int64_t) T * NH, cs);
+            g_mp.stamp(6, cs);
+            static const bool mtp_gate_q8 = [] { const char* v = std::getenv("STRATA_QSA_GATE_Q8"); return v != nullptr && v[0] == '1'; }();
+            if (!(mtp_gate_q8 && native_gate_quantize_q8_1(attn_, qfull_, attn32_, xq_, (int) (T * NH), (int) HD, cs))) {
+                native_qsa_gate_apply(attn_, qfull_, attn32_, (int) (T * NH), (int) HD, cs);
+                native_quantize_q8_1(attn32_, xq_, (int) (NH * HD), T, cs);
+            }
+        }
         native_mmvq(wt_o_proj, wp_o_proj, xq_, bo_, (int) (NH * HD), (int) N, T, cs);
         g_mp.stamp(7, cs);
         // ---- the MLP hyper-connection (the attention write folded in)
@@ -2270,8 +2333,17 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         if (!q8_head) native_quantize_q8_1(sample_, xq_, (int) N, T, cs);
         const bool sub = dhead_ != nullptr;
         const int64_t nv = sub ? active_dvocab(tier_rec_) : n_vocab_;
-        native_mmvq(sub ? dhead_type_ : head_->type(), sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N,
-                    (int) nv, T, cs);
+        bool head_pick = false;
+#if defined(STRATA_USE_HIP)
+        if (head_proxy_ && T == 1 && !coupled_rec_ && !vocab_tier_.enabled()) {
+            strata::kernels::head_proxy_pick(dhead_type_, head_proxy_, dhead_, xq_, (int) nv, head_logits_,
+                                             head_proxy_scratch_, out_ids_, probs_, cs, (int) N);
+            head_pick = true;
+        }
+#endif
+        if (!head_pick)
+            native_mmvq(sub ? dhead_type_ : head_->type(), sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N,
+                        (int) nv, T, cs);
         if (pre_next_forked) {
             if (cudaStreamWaitEvent(cs, sh_join_, 0) != cudaSuccess) {
                 err = "mtp: dual-stream pre_next join wait failed";
@@ -2331,16 +2403,18 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
 #endif
 #endif
         {
-        if (argmax_rows_wanted()) {
-            argmax_rows(head_logits_, T, (int) nv, arg_scratch_, out_ids_, cs);
-        } else {
-            SamplerParams sp;
-            sp.greedy = true;
-            sp.temperature = 0.0f;
-            sample_tokens(head_logits_, T, (int) nv, nullptr, 0, sp, out_ids_, cs);
+        if (!head_pick) {
+            if (argmax_rows_wanted()) {
+                argmax_rows(head_logits_, T, (int) nv, arg_scratch_, out_ids_, cs);
+            } else {
+                SamplerParams sp;
+                sp.greedy = true;
+                sp.temperature = 0.0f;
+                sample_tokens(head_logits_, T, (int) nv, nullptr, 0, sp, out_ids_, cs);
+            }
+            if (multi_block_head_ops()) row_top_prob_split(head_logits_, T, (int) nv, out_ids_, probs_, top_scratch_, cs);
+            else row_top_prob(head_logits_, T, (int) nv, out_ids_, probs_, cs);
         }
-        if (multi_block_head_ops()) row_top_prob_split(head_logits_, T, (int) nv, out_ids_, probs_, top_scratch_, cs);
-        else row_top_prob(head_logits_, T, (int) nv, out_ids_, probs_, cs);
         if (sub) map_ids(out_ids_, dvocab_, T, cs);
         g_mp.stamp(15, cs);
         }
@@ -2434,7 +2508,7 @@ bool MtpDrafter::record_round_body(int T, bool coupled, cudaStream_t cs, std::st
         const MappedCopy in[7] = {{tok_, m_tok_, T}, {step_, m_step_, (int64_t) 2 * T * 4}, {pos_, m_pos_, 2 * T * NH},
                                   {row_, m_row_, 2}, {Rin_, window_R_, T * HCN}, {step_ + ra * 4, m_step_ + ra * 4, 4},
                                   {pos_ + ra * NH, m_pos_ + ra * NH, NH}};
-        copy_from_mapped_multi(in, 7, cs);
+        copy_from_mapped_multi(in, T == max_t_ ? 5 : 7, cs);
     }
     kv_defer_rec_ = dual_stream_active();
     kv_pending_ = false;
@@ -3945,8 +4019,11 @@ bool MtpDrafter::record_rest_slots(int T, int32_t* step_d, const int32_t* pos_d,
             }
         }
         if (st_.kv_rot) fwht256_inplace_cuda(attn_, (int64_t) T * NH, cs);
-        native_qsa_gate_apply(attn_, qfull_, attn32_, (int) (T * NH), (int) HD, cs);
-        native_quantize_q8_1(attn32_, xq, (int) (NH * HD), T, cs);
+        static const bool mtp_gate_q8_b = [] { const char* v = std::getenv("STRATA_QSA_GATE_Q8"); return v != nullptr && v[0] == '1'; }();
+        if (!(mtp_gate_q8_b && native_gate_quantize_q8_1(attn_, qfull_, attn32_, xq, (int) (T * NH), (int) HD, cs))) {
+            native_qsa_gate_apply(attn_, qfull_, attn32_, (int) (T * NH), (int) HD, cs);
+            native_quantize_q8_1(attn32_, xq, (int) (NH * HD), T, cs);
+        }
         native_mmvq(wt_o_proj, wp_o_proj, xq, bo_, (int) (NH * HD), (int) N, T, cs);
 
         const bool qfuse_hc = mtp_qfuse_hc_on();
