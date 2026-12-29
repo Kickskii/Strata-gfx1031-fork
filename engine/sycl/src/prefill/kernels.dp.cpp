@@ -2647,8 +2647,9 @@ bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const 
 #endif
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,
                       float* rs, uint16_t* xn16, int64_t T, void* stream, uint16_t* xn16_lo, int64_t ldx,
-                      bool /*f16img*/, bool r16) {
+                      bool /*f16img*/, bool r16, bool bo_f16) {
     if (r16) throw std::invalid_argument("gr_write_norm_rs: the R9700 BF16 residual (r16) is HIP-only");
+    if (bo_f16) throw std::invalid_argument("gr_write_norm_rs: FP16 bo (bo_f16) is not on SYCL");
     if constexpr (N == 2048 && HC == 4) {
         auto& queue = *strata::q_of(stream);
         const int64_t image_stride = ldx > 0 ? ldx : D;
@@ -2977,7 +2978,9 @@ GdnConvPath select_gdn_conv_path(const sycl::queue& queue, int64_t rows) {
     return GdnConvPath::SeparateL2;
 }
 
-void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream) {
+void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream,
+              bool qkv_f16) {
+    if (qkv_f16) throw std::invalid_argument("gdn_conv: FP16 qkv (qkv_f16) is not on SYCL");
     const auto path = select_gdn_conv_path(*strata::q_of(stream), T);
     gdn_conv_impl(history, qkv, conv_w, h, T, eps, stream, path);
 }
@@ -3202,7 +3205,9 @@ void gdn_recurrence_variant(int variant, float* state, const float* h, const flo
     check("gdn_recurrence");
 }
 void gdn_recurrence(float* state, const float* h, const float* gate, const float* beta, const float* z,
-                    const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream, int64_t ld16) {
+                    const float* gamma, float eps, float* y, uint16_t* y16, int64_t T, void* stream, int64_t ld16,
+                    bool z_f16) {
+    if (z_f16) throw std::invalid_argument("gdn_recurrence: FP16 z (z_f16) is not on SYCL");
     // Aurora (S23): four lanes per column + the grid-stride norm, the same bits (tests/hip/gdn_rec_head.cpp);
     // STRATA_GDN_HEAD=1 (on by default on gfx1151; off with STRATA_GDN_HEAD=0 or STRATA_GDN_REC_HEADS) takes them
     // (AMD builds only; the arch defaults set STRATA_GDN_HEAD=1 on gfx1151 and leave other cards on the earlier kernels)
