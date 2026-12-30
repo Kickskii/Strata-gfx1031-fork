@@ -7,7 +7,11 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 
 | Model / Experiment | Engine | Drafter (`VRAM`) | Profile | Slots (`VRAM`) | `conv` | `struct` | `prose` | `16K prefill` |
 |---|---|---|---|---|---:|---:|---:|---:|
-| `GSQ-RCO-IQ3_XXS` (baseline) | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | `IQ3_XXS` | `5,827` | **105.2** | **154.6** | **95.8** | 1,491 |
+| `GSQ-RCO-IQ3_XXS` (baseline) | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | `IQ3_XXS` learned | `5,827` | **105.2** | 154.6 | **95.8** | 1,491 |
+| `GSQ-RCO-IQ3_XXS` + `Q4_K` MTP `s6/0.6` | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | `IQ3_XXS` learned | `5,652` (`6.20 GiB`) | 101.0 | 188.6 | 87.8 | 1,535.7 |
+| `GSQ-RCO-IQ3_XXS` + `RadixArk` DF2 `s6/0.6` | `0.1.96-rdna2-hotfix` | `DFlash2` (`511 MiB`) | `IQ3_XXS` learned | `5,622` (`6.16 GiB`) | 94.1 | 185.7 | 87.2 | 1,537.3 |
+| `GSQ-RCO-IQ3_XXS` + `Universal` DF2 S1 `s6/0.6` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | `IQ3_XXS` learned | `5,676` (`6.22 GiB`) | 94.1 | 192.7 | 86.6 | 1,533.8 |
+| **`GSQ-RCO-IQ3_XXS` + `Universal` DF2 S2 `s6/0.6`** | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | `IQ3_XXS` learned | `5,675` (`6.22 GiB`) | 104.0 | **195.0** | 87.4 | 1,535.9 |
 | `UD-Q2_K_XL` + `IQ3_XXS` sidecars | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | `IQ3_XXS` | `5,070` (`6.12 GiB`) | 86.3 | 139.8 | 87.2 | **1,557.6** |
 | `UD-Q2_K_XL` (pure, own sidecars) | `0.1.96-rdna2-hotfix` | `Q8_0` MTP (`1,940 MiB`) | Own (6 traces) | `3,928` (`4.73 GiB`) | 78.4 | 127.4 | 83.0 | 1,462.2 |
 | `UD-Q2_K_XL` (own profile + compact MTP) | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | Own (6 traces) | `5,113` (`6.16 GiB`) | 89.1 | 138.2 | 88.8 | 1,552.8 |
@@ -39,3 +43,4 @@ Stored under `work/notensor-20261229/`:
 - `bench_qwen4_ud_q2_k_xl_mtp_s6p06.json` (hotfix fork, `Q4_K` MTP `--spec 6 --spec-min-p 0.6`)
 - `bench_qwen4_ud_q2_k_xl_df2real_{stage1,stage2,radixark}.json` (DFlash2 `--spec 8 --draft-conf 0.45`)
 - `bench_qwen4_ud_q2_k_xl_df2_{stage1,stage2}_s6c06.json` (Universal DFlash2 `--spec 6 --draft-conf 0.6`)
+- `bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06}.json` (`IQ3_XXS` learned profile, `s6/0.6`)

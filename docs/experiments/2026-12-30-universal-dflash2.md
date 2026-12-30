@@ -26,6 +26,16 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 | **`Universal` DFlash2 Stage 1** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,079` | `96.2` (**72.9%**) | **`185.7`** (**96.2%**) | `82.4` (62.5%) | `1,543.3` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,020` | `92.1` (67.1%) | `184.4` (95.6%) | `80.2` (57.2%) | `1,524.9` |
 
+## Results on `GSQ-RCO-IQ3_XXS` (`qwen4-35b-a3b-gsq-rco-iq3_xxs.learned.bin`)
+
+| Drafter | Settings | VRAM | Slots | `conv` (acc) | `struct` (acc) | `prose` (acc) | `16K prefill` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Old baseline (`Q4_K` MTP) | `--spec 3 --spec-min-p 0.5` | `526 MiB` | `5,827` | **`105.2`** | `154.6` | **`95.8`** | `1,491` |
+| `Q4_K` MTP | `--spec 6 --spec-min-p 0.6` | `526 MiB` | `5,652` | `101.0` (57.6%) | `188.6` (95.9%) | `87.8` (47.5%) | `1,535.7` |
+| `RadixArk` DFlash2 | `--spec 6 --draft-conf 0.6` | `511 MiB` | `5,622` | `94.1` (**73.1%**) | `185.7` (91.9%) | `87.2` (**72.0%**) | **`1,537.3`** |
+| `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,676` | `94.1` (64.1%) | `192.7` (95.2%) | `86.6` (63.3%) | `1,533.8` |
+| **`Universal` DFlash2 Stage 2 D-REAL** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,675` | `104.0` (69.8%) | **`195.0`** (**96.4%**) | `87.4` (60.7%) | `1,535.9` |
+
 ## Key Takeaways
 - **`--spec 6` / `0.6` was a massive win on BOTH MTP and DFlash2:**
   - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
