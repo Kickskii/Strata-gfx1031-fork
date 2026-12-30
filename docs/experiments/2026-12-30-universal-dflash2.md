@@ -31,10 +31,18 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 | Drafter | Settings | VRAM | Slots | `conv` (acc) | `struct` (acc) | `prose` (acc) | `16K prefill` |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Old baseline (`Q4_K` MTP) | `--spec 3 --spec-min-p 0.5` | `526 MiB` | `5,827` | **`105.2`** | `154.6` | **`95.8`** | `1,491` |
+| `Q4_K` MTP | `--spec 5 --spec-min-p 0.55` | `526 MiB` | `5,709` | `100.4` (57.8%) | `181.2` (**97.9%**) | `91.0` (46.7%) | **`1,555.5`** |
 | `Q4_K` MTP | `--spec 6 --spec-min-p 0.6` | `526 MiB` | `5,652` | `101.0` (57.6%) | `188.6` (95.9%) | `87.8` (47.5%) | `1,535.7` |
-| `RadixArk` DFlash2 | `--spec 6 --draft-conf 0.6` | `511 MiB` | `5,622` | `94.1` (**73.1%**) | `185.7` (91.9%) | `87.2` (**72.0%**) | **`1,537.3`** |
+| `RadixArk` DFlash2 | `--spec 6 --draft-conf 0.6` | `511 MiB` | `5,622` | `94.1` (**73.1%**) | `185.7` (91.9%) | `87.2` (**72.0%**) | `1,537.3` |
 | `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,676` | `94.1` (64.1%) | `192.7` (95.2%) | `86.6` (63.3%) | `1,533.8` |
-| **`Universal` DFlash2 Stage 2 D-REAL** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,675` | `104.0` (69.8%) | **`195.0`** (**96.4%**) | `87.4` (60.7%) | `1,535.9` |
+| `Universal` DFlash2 Stage 2 D-REAL | `--spec 5 --draft-conf 0.55` | `521 MiB` | `5,615` | `101.9` (69.5%) | `179.3` (95.6%) | `88.1` (59.1%) | `1,542.5` |
+| **`Universal` DFlash2 Stage 2 D-REAL** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,675` | `104.0` (69.8%) | **`195.0`** (96.4%) | `87.4` (60.7%) | `1,535.9` |
+
+## Why `prose` drops with wider `--spec`
+`prose` runs at `temp=0.6` (high entropy), so speculative tokens past position 2–3 rarely match. Pushing `--spec 3 → 5/6` pays wider verify-window latency on rejected drafts (`MTP` acceptance `46.7%–47.5%` on `prose`; even `RadixArk`'s `72.0%` acceptance still lands at `87.2 tok/s` due to window overhead).
+- `Q4_K` MTP `s5/0.55` is the cleanest single balanced pick if you care about `prose` (`91.0` vs `87.8`, while keeping `181.2` `struct` at `97.9%` acceptance).
+- `Universal` DF2 S2 `s6/0.6` beats `s5/0.55` on both `conv` (`104.0` vs `101.9`) and `struct` (`195.0` vs `179.3`) with virtually identical `prose` (`87.4` vs `88.1`).
+- Note: the `1,535–1,555` 16K prefill vs old `1,491` is run-to-run / RAM state variance (drafting only runs during decode).
 
 ## Key Takeaways
 - **`--spec 6` / `0.6` was a massive win on BOTH MTP and DFlash2:**
