@@ -3912,7 +3912,7 @@ static bool gdn_norm_warp_ok() {
 // ---------------------------------------------------------------- MoE
 template <int REG>
 __global__ void route_kernel(const float* __restrict__ logits, int32_t* __restrict__ ids, float* __restrict__ wout,
-                             int64_t T, int64_t ld = REG * 32) {
+                             int64_t T, int64_t ld = REG * 32, int norm_base = KU) {
     const int64_t t = (int64_t) blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
     if (t >= T) return;
     const int lane = threadIdx.x & 31;
@@ -3949,7 +3949,7 @@ __global__ void route_kernel(const float* __restrict__ logits, int32_t* __restri
             const int idx = ex >> 5;
 #pragma unroll
             for (int i = 0; i < REG; ++i) if (i == idx) v[i] = -INFINITY;
-            selected_sum += best;
+            if (rank < norm_base) selected_sum += best;
         }
         if (rank == lane) { selected = best; sel_id = ex; }
     }
@@ -6732,10 +6732,15 @@ void gdn_recurrence_state_only(float* state, const float* h, const float* gate, 
 }
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream, int64_t ld) {
     const int64_t stride = ld > 0 ? ld : n_expert;
+    static const int norm_base_cfg = []() {
+        const char* v = std::getenv("STRATA_TOPK_NORM_BASE");
+        return (v && v[0]) ? std::atoi(v) : 8;
+    }();
+    const int norm_base = (norm_base_cfg > 0 && norm_base_cfg < KU) ? norm_base_cfg : KU;
     if (n_expert == 512)
-        route_kernel<16><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T, stride);
+        route_kernel<16><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T, stride, norm_base);
     else if (n_expert == 256)
-        route_kernel<8><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T, stride);
+        route_kernel<8><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T, stride, norm_base);
     else
         strata::kernels::router_top10(logits, (int) T, (int) n_expert, KU, ids, weights, stream);
     check("route");
