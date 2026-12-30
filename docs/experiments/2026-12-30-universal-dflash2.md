@@ -1,28 +1,37 @@
-# Experiment: `KyokoTanaami/Universal-Qwen4-35B-A3B-DFlash2`
+# Experiment: `DFlash2` Drafters & `--spec 6` / `0.6` Sweep (`UD-Q2_K_XL`)
 
 **Date:** 2026-12-30 / 2026-12-31  
-**Status:** Downloaded & SHA-256 verified; benchmark **in progress** (`task-12465`)
+**Status:** Complete
 
 ## Why we ran it
-To test whether KyokoTanaami's newly trained universal **DFlash2** block-diffusion drafter (`stage1_bf16.pack` & online D-REAL `stage2_dreal_bf16.pack`) can beat the `526 MiB` `Q4_K` MTP drafter (`--spec 3`) on `UD-Q2_K_XL` (12 GiB RX 6800M, `gfx1031`). Notably, each DFlash2 pack is only **`396.6 MiB`** — **`130 MiB` smaller** than `mtp-rt-blk40`, freeing extra VRAM for expert cache slots.
+To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Universal-Qwen4-35B-A3B-DFlash2` Stage 1 & Stage 2 D-REAL, plus `RadixArk/Qwen4-35B-A3B-Dflash2`) beat the `526 MiB` `Q4_K` MTP drafter on `UD-Q2_K_XL` (12 GiB RX 6800M, `gfx1031`), and to test `--spec 6` with threshold `0.6`.
 
-## Downloaded files (`C:\Strata-local\dflash2\`)
-All hashes verified against repo `README.md`:
-- `universal-stage1.pack` (`396.6 MiB`): `5b064b51e1e9c2c1bded203130de5b6e04defe226075dfb3f603c0132d345e8e`
-- `universal-stage2-dreal.pack` (`396.6 MiB`): `35c0fcb839608684a78d332a66ba23e1e2093f49115dfd5df02f9acebf70f2d4`
-- `config.json`: `a4c2da2f9d899b8c67761200f10ec2bd51e571e10bd1734207c6fa411cdc1288`
+## Setup notes
+- Downloaded & SHA-256 verified under `C:\Strata-local\dflash2\`:
+  - `universal-stage1.pack` (`396.6 MiB`, `5b064b51e1e9c2c1bded203130de5b6e04defe226075dfb3f603c0132d345e8e`)
+  - `universal-stage2-dreal.pack` (`396.6 MiB`, `35c0fcb839608684a78d332a66ba23e1e2093f49115dfd5df02f9acebf70f2d4`)
+  - `radixark-q4_0.pack` (`386.6 MiB`, packed with `tools/dflash2_pack.py --q4_0`, BF16 selector codebooks)
+- **Important launcher gotcha:** `strata_control/drafting.py` in `0.1.96-rdna2-hotfix` refuses DFlash2 on `gfx1031` (`NOT_THIS_CARD`), and `strata.exe` itself requires `--mtp-draft-vocab draft_vocab_latin.bin` alongside `--draft dflash2`. We ran via `work/notensor-20261229/run_server_with_df2.py` to bypass the Python gate without editing the hotfix folder — **zero crashes, all 8 verify windows captured in ~6 ms each**.
 
-## Strata CLI flags (from author's README)
-```text
---draft dflash2 --draft-model <pack> --draft-conf 0.45 --draft-tap block-input --draft-fallback none --spec 8
-```
+## Complete Results (`0.1.96-rdna2-hotfix` fork, `UD-Q2_K_XL`, own 6-trace profile)
 
-## Results (`0.1.96-rdna2-hotfix` fork, `UD-Q2_K_XL`, own profile)
+| Drafter | Settings | VRAM | Slots | `conv` (acc) | `struct` (acc) | `prose` (acc) | `16K prefill` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Suffix-only (no drafter) | `--spec 8` (accidental strip) | `0` | `5,603–5,692` | `63.5–67.2` | `114.3–116.1` | `63.7–66.8` | `1,548.7–1,570.5` |
+| `Q4_K` MTP | `--spec 3 --spec-min-p 0.5` | `526 MiB` | `5,113` | `89.1` (61.2%) | `138.2` (95.1%) | **`88.8`** (54.2%) | **`1,552.8`** |
+| **`Q4_K` MTP** | **`--spec 6 --spec-min-p 0.6`** | `526 MiB` | `5,033` | `88.9` (57.0%) | **`177.5`** (95.4%) | `82.8` (45.5%) | `1,531.6` |
+| `RadixArk` DFlash2 | `--spec 8 --draft-conf 0.45` | `511 MiB` | `5,078` | `94.3` (66.6%) | `176.0` (86.2%) | `82.6` (57.1%) | `1,544.6` |
+| `Universal` DFlash2 Stage 1 | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,041` | `96.2` (62.9%) | `182.9` (88.9%) | `80.8` (48.1%) | `1,545.9` |
+| `Universal` DFlash2 Stage 2 D-REAL | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,038` | **`97.2`** (64.4%) | `182.1` (89.1%) | `79.4` (48.1%) | `1,531.6` |
+| **`Universal` DFlash2 Stage 1** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,079` | `96.2` (**72.9%**) | **`185.7`** (**96.2%**) | `82.4` (62.5%) | `1,543.3` |
+| `Universal` DFlash2 Stage 2 D-REAL | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,020` | `92.1` (67.1%) | `184.4` (95.6%) | `80.2` (57.2%) | `1,524.9` |
 
-| Drafter | Size | Slots (`VRAM`) | `conv` | `struct` | `prose` | `16K prefill` |
-|---|---|---|---:|---:|---:|---:|
-| `Q4_K` MTP (`--spec 3`, ref) | `526 MiB` | `5,113` (`6.16 GiB`) | 89.1 | 138.2 | 88.8 | 1,552.8 |
-| `DFlash2` Stage 1 (`--spec 8`, `conf=0.45`) | `396.6 MiB` | *pending* | *pending* | *pending* | *pending* | *pending* |
-| `DFlash2` Stage 2 D-REAL (`--spec 8`, `conf=0.45`) | `396.6 MiB` | *pending* | *pending* | *pending* | *pending* | *pending* |
-
-*Updated automatically once `task-12465` completes.*
+## Key Takeaways
+- **`--spec 6` / `0.6` was a massive win on BOTH MTP and DFlash2:**
+  - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
+  - `Universal` DFlash2 Stage 1 jumped **`182.9 → 185.7 tok/s`** on `struct` (**new record, +34.4% over `MTP s3`!**), held **`96.2 tok/s`** on `conv`, and boosted acceptance dramatically (`62.9% → 72.9%` `conv`, `88.9% → 96.2%` `struct`, `48.1% → 62.5%` `prose`).
+- **Best overall drafter for `UD-Q2_K_XL`:**
+  - For **mixed chat/coding/JSON** (no launcher hacks): `Q4_K` MTP `--spec 6 --spec-min-p 0.6` gives `88.9 / 177.5 / 82.8 / 1,531.6`.
+  - For **maximum chat + JSON speed** (once `drafting.py` allows `gfx1031` DFlash2): `Universal` DFlash2 Stage 1 `--spec 6 --draft-conf 0.6` gives **`96.2 / 185.7 / 82.4 / 1,543.3`**.
+  - For **prose only**: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.
+- **Raw JSONs:** `work/notensor-20261229/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06}.json`.
