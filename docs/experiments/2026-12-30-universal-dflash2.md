@@ -11,7 +11,7 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
   - `universal-stage1.pack` (`396.6 MiB`, `5b064b51e1e9c2c1bded203130de5b6e04defe226075dfb3f603c0132d345e8e`)
   - `universal-stage2-dreal.pack` (`396.6 MiB`, `35c0fcb839608684a78d332a66ba23e1e2093f49115dfd5df02f9acebf70f2d4`)
   - `radixark-q4_0.pack` (`386.6 MiB`, packed with `tools/dflash2_pack.py --q4_0`, BF16 selector codebooks)
-- **Important launcher gotcha:** `strata_control/drafting.py` in `0.1.96-rdna2-hotfix` refuses DFlash2 on `gfx1031` (`NOT_THIS_CARD`), and `strata.exe` itself requires `--mtp-draft-vocab draft_vocab_latin.bin` alongside `--draft dflash2`. We ran via `work/notensor-20261229/run_server_with_df2.py` to bypass the Python gate without editing the hotfix folder — **zero crashes, all 8 verify windows captured in ~6 ms each**.
+- **Important launcher gotcha:** `strata_control/drafting.py` in `0.1.96-rdna2-hotfix` refuses DFlash2 on `gfx1031` (`NOT_THIS_CARD`), and `strata.exe` itself requires `--mtp-draft-vocab draft_vocab_latin.bin` alongside `--draft dflash2`. We ran via `work/bench-experiments/run_server_with_df2.py` to bypass the Python gate without editing the hotfix folder — **zero crashes, all 8 verify windows captured in ~6 ms each**.
 
 ## Complete Results (`0.1.96-rdna2-hotfix` fork, `UD-Q2_K_XL`, own 6-trace profile)
 
@@ -19,7 +19,8 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 |---|---|---:|---:|---:|---:|---:|---:|
 | Suffix-only (no drafter) | `--spec 8` (accidental strip) | `0` | `5,603–5,692` | `63.5–67.2` | `114.3–116.1` | `63.7–66.8` | `1,548.7–1,570.5` |
 | `Q4_K` MTP | `--spec 3 --spec-min-p 0.5` | `526 MiB` | `5,113` | `89.1` (61.2%) | `138.2` (95.1%) | **`88.8`** (54.2%) | **`1,552.8`** |
-| **`Q4_K` MTP** | **`--spec 6 --spec-min-p 0.6`** | `526 MiB` | `5,033` | `88.9` (57.0%) | **`177.5`** (95.4%) | `82.8` (45.5%) | `1,531.6` |
+| `Q4_K` MTP | `--spec 6 --spec-min-p 0.6` | `526 MiB` | `5,033` | `88.9` (57.0%) | `177.5` (95.4%) | `82.8` (45.5%) | `1,531.6` |
+| **`Q4_K` MTP** | **`--spec 6 --spec-min-p 0.55`** | `526 MiB` | `5,102` | `91.2` (52.2%) | `181.2` (95.0%) | `83.2` (42.6%) | **`1,555.7`** |
 | `RadixArk` DFlash2 | `--spec 8 --draft-conf 0.45` | `511 MiB` | `5,078` | `94.3` (66.6%) | `176.0` (86.2%) | `82.6` (57.1%) | `1,544.6` |
 | `Universal` DFlash2 Stage 1 | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,041` | `96.2` (62.9%) | `182.9` (88.9%) | `80.8` (48.1%) | `1,545.9` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,038` | **`97.2`** (64.4%) | `182.1` (89.1%) | `79.4` (48.1%) | `1,531.6` |
@@ -49,7 +50,7 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
   - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
   - `Universal` DFlash2 Stage 1 jumped **`182.9 → 185.7 tok/s`** on `struct` (**new record, +34.4% over `MTP s3`!**), held **`96.2 tok/s`** on `conv`, and boosted acceptance dramatically (`62.9% → 72.9%` `conv`, `88.9% → 96.2%` `struct`, `48.1% → 62.5%` `prose`).
 - **Best overall drafter for `UD-Q2_K_XL`:**
-  - For **mixed chat/coding/JSON** (no launcher hacks): `Q4_K` MTP `--spec 6 --spec-min-p 0.6` gives `88.9 / 177.5 / 82.8 / 1,531.6`.
+  - For **mixed chat/coding/JSON** (no launcher hacks): `Q4_K` MTP `--spec 6 --spec-min-p 0.55` beats `s6/0.6` across the board at **`91.2 / 181.2 / 83.2 / 1,555.7`** (`+2.3` `conv`, `+3.7` `struct`, `+0.4` `prose`, `+24.1` `prefill`).
   - For **maximum chat + JSON speed** (once `drafting.py` allows `gfx1031` DFlash2): `Universal` DFlash2 Stage 1 `--spec 6 --draft-conf 0.6` gives **`96.2 / 185.7 / 82.4 / 1,543.3`**.
   - For **prose only**: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.
-- **Raw JSONs:** `work/notensor-20261229/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06}.json`.
+- **Raw JSONs:** `work/bench-experiments/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,mtp_s6p055,df2_stage1_s6c06,df2_stage2_s6c06}.json` and `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json`.

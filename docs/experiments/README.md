@@ -20,6 +20,7 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 | `UD-Q2_K_XL` (`k=16`, `norm_base=8`) | `experiment` (`gfx1031`) | `Q4_K` MTP (`526 MiB`) | Own (6 traces) | `4,994` (`6.02 GiB`) | 55.9 | 95.8 | 58.2 | 753.1 |
 | `UD-Q2_K_XL` (bonus) | `NoTensorStrata` `20261229` | `Q8_0` MTP (`1,940 MiB`) | `IQ3_XXS` | `4,113` (`4.96 GiB`) | 70.3 | 111.5 | 72.6 | 1,313.6 |
 | `UD-Q2_K_XL` + `Q4_K` MTP `s6/0.6` | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | Own (6 traces) | `5,033` (`6.07 GiB`) | 88.9 | 177.5 | 82.8 | 1,531.6 |
+| `UD-Q2_K_XL` + `Q4_K` MTP `s6/0.55` | `0.1.96-rdna2-hotfix` | `Q4_K` MTP (`526 MiB`) | Own (6 traces) | `5,102` (`6.15 GiB`) | 91.2 | 181.2 | 83.2 | 1,555.7 |
 | `UD-Q2_K_XL` + `RadixArk` DFlash2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`511 MiB`) | Own (6 traces) | `5,078` (`6.12 GiB`) | 94.3 | 176.0 | 82.6 | 1,544.6 |
 | `UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,041` (`6.08 GiB`) | 96.2 | 182.9 | 80.8 | 1,545.9 |
 | `UD-Q2_K_XL` + `Universal` DF2 S2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,038` (`6.07 GiB`) | **97.2** | 182.1 | 79.4 | 1,531.6 |
@@ -36,13 +37,13 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 
 ## Raw Benchmark Artifacts
 
-Stored under `work/notensor-20261229/`:
-- `bench_qwen4_ud_q2_k_xl.json` (`NoTensorStrata` `20261229`)
-- `bench_qwen4_ud_q2_k_xl_fork.json` (hotfix fork, `IQ3_XXS` sidecars)
-- `bench_qwen4_ud_q2_k_xl_pure.json` (hotfix fork, own profile + own `Q8_0` MTP)
-- `bench_qwen4_ud_q2_k_xl_q2prof_q4mtp.json` (hotfix fork, own profile + compact `Q4_K` MTP)
-- `bench_qwen4_ud_q2_k_xl_k16_norm8.json` (`experiment` build, `k=16`, `STRATA_TOPK_NORM_BASE=8`)
-- `bench_qwen4_ud_q2_k_xl_mtp_s6p06.json` (hotfix fork, `Q4_K` MTP `--spec 6 --spec-min-p 0.6`)
-- `bench_qwen4_ud_q2_k_xl_df2real_{stage1,stage2,radixark}.json` (DFlash2 `--spec 8 --draft-conf 0.45`)
-- `bench_qwen4_ud_q2_k_xl_df2_{stage1,stage2}_s6c06.json` (Universal DFlash2 `--spec 6 --draft-conf 0.6`)
-- `bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json` (`IQ3_XXS` learned profile, `s6/0.6` & `s5/0.55`)
+Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/notensor-20261229/` (`NoTensorStrata 20261229` runs only):
+- `work/notensor-20261229/bench_qwen4_ud_q2_k_xl.json` (`NoTensorStrata` `20261229`)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_fork.json` (hotfix fork, `IQ3_XXS` sidecars)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_pure.json` (hotfix fork, own profile + own `Q8_0` MTP)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_q2prof_q4mtp.json` (hotfix fork, own profile + compact `Q4_K` MTP)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_k16_norm8.json` (`experiment` build, `k=16`, `STRATA_TOPK_NORM_BASE=8`)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_mtp_{s6p06,s6p055}.json` (hotfix fork, `Q4_K` MTP `--spec 6` with `--spec-min-p 0.6` / `0.55`)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_df2real_{stage1,stage2,radixark}.json` (DFlash2 `--spec 8 --draft-conf 0.45`)
+- `work/bench-experiments/bench_qwen4_ud_q2_k_xl_df2_{stage1,stage2}_s6c06.json` (Universal DFlash2 `--spec 6 --draft-conf 0.6`)
+- `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json` (`IQ3_XXS` learned profile, `s6/0.6` & `s5/0.55`)
