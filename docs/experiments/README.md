@@ -42,6 +42,8 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 
 ## Experiment Logs
 
+- **[Phase 1 Wins & Master Reference](2027-01-01-phase1-wins-summary.md)** — consolidated list of every Phase 1 win, clean audits, `fork/main` merge map, and Windows `GPU_MAX_HW_QUEUES=3` / `PAL_DISABLE_SDMA=1` test.
+
 - [UD-Q2_K_XL vs GSQ-RCO-IQ3_XXS](2026-12-30-ud-q2-k-xl-vs-iq3-xxs.md) — quant layout audit, `STRATA_EXP_IQ2S` / `EXP_DOWN_EXPDEC=2` code check, own 6-trace expert profile, compact vs `Q8_0` MTP isolation, and hotfix launcher setup.
 - [Doubling Active Experts (`k=8 → k=16`)](2026-12-30-qwen4-k16-active-experts.md) — EMNLP 2026 router norm scaling (`STRATA_TOPK_NORM_BASE=8`), `STRATA_PREFILL_MMQ=ON` fix (`+59.5%` prefill, `+50%` `struct`), and thinking-suite proof (`−15.2%` tokens overall, `−32% to −36%` & faster wall-clock on math).
 - [Titus `v2.2` Zero-LoRA Loop](2026-12-31-titus-v22-loop-attempt.md) — **fixed & working**: ported `s_hat_rms` / `delta_rms` / `tanh` + nested `loop_config` JSON, bisected `#879` NaN to `PF_Q*` prompt tiles, hit **6/6** at **`47.39s` (`T=2`) / `67.75s` (`T=3`)** with `DEFAULTS=1, FAST=1, pf_tiles_off` + MTP.
@@ -66,4 +68,4 @@ Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/note
 - `work/bench-experiments/bench_ud_q2_k_xl_nativeq4k_{s6p055,s6p06,minb2,minblk400}.json` (`UD-Q2_K_XL` own profile, native `Q4_K/Q4_K` MTP from `mtp-blk40.gguf`, `s6/0.55`, `s6/0.6`, `MINB=2`, `MINBLK=400`)
 - `work/bench-experiments/bench_ud_q2_k_xl_df2s1_{s6c035,s6c045,s6c055,s8c060}.json` (`UD-Q2_K_XL` own profile, `Universal DF2 S1` conf/spec sweep)
 - `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0,loop_t2,loop_t3,loop_v22_clean_t2,v22fix_clean_t2,v22fix_clean_t3,v22fix_fast_mtp_t2,v22fix_fast_mtp_t3}.json` (`k=16` MMQ + thinking suite + Titus `v2.2` loop before/after fix)
-- `work/bench-experiments/bench_udq2_{minblk800,minblk400,smalliq3_0,smalliq3_4,smalliq3_10,smalliq3_24,smalliq3_999,prof6t,prof18t}_s4950.json` (matched-slot `5,199` A/Bs for `MINBLK`, `STRATA_SMALL_IQ3_XXS`, and `6t` vs `18t` profile)
+- `work/bench-experiments/bench_udq2_{minblk800,minblk400,smalliq3_0,smalliq3_4,smalliq3_10,smalliq3_24,smalliq3_999,prof6t,prof18t,hwq_default,hwq_3,pal_nosdma,hwq3_nosdma}_s4950.json` (matched-slot `5,199` A/Bs for `MINBLK`, `STRATA_SMALL_IQ3_XXS`, `6t` vs `18t` profile, and `GPU_MAX_HW_QUEUES=3` / `PAL_DISABLE_SDMA=1`)
