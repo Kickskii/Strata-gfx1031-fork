@@ -20,7 +20,10 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 | Suffix-only (no drafter) | `--spec 8` (accidental strip) | `0` | `5,603–5,692` | `63.5–67.2` | `114.3–116.1` | `63.7–66.8` | `1,548.7–1,570.5` |
 | `Q4_K` MTP | `--spec 3 --spec-min-p 0.5` | `526 MiB` | `5,113` | `89.1` (61.2%) | `138.2` (95.1%) | **`88.8`** (54.2%) | **`1,552.8`** |
 | `Q4_K` MTP | `--spec 6 --spec-min-p 0.6` | `526 MiB` | `5,033` | `88.9` (57.0%) | `177.5` (95.4%) | `82.8` (45.5%) | `1,531.6` |
-| **`Q4_K` MTP** | **`--spec 6 --spec-min-p 0.55`** | `526 MiB` | `5,102` | `91.2` (52.2%) | `181.2` (95.0%) | `83.2` (42.6%) | **`1,555.7`** |
+| **`Q4_K` MTP** | `--spec 6 --spec-min-p 0.55` | `526 MiB` | `5,102` | `91.2` (52.2%) | `181.2` (95.0%) | `83.2` (42.6%) | **`1,555.7`** |
+| `MTP 1207` (`q4s`) | `--spec 6 --spec-min-p 0.55` | `q4s` | `5,062` | `90.8` (54.1%) | `176.7` (93.7%) | `84.1` (42.2%) | `1,533.8` |
+| Native `Q4_K` MTP (`mtp-rt-q4k`) | `--spec 6 --spec-min-p 0.55` | `526 MiB` | `4,938` | `89.7` (52.1%) | `179.8` (95.0%) | **`85.4`** (43.3%) | `1,535.2` |
+| **Native `Q4_K` MTP (`mtp-rt-q4k`)** | **`--spec 6 --spec-min-p 0.6`** | `526 MiB` | `4,961` | `95.0` (57.6%) | `180.6` (95.5%) | `84.7` (45.5%) | `1,526.9` |
 | `RadixArk` DFlash2 | `--spec 8 --draft-conf 0.45` | `511 MiB` | `5,078` | `94.3` (66.6%) | `176.0` (86.2%) | `82.6` (57.1%) | `1,544.6` |
 | `Universal` DFlash2 Stage 1 | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,041` | `96.2` (62.9%) | `182.9` (88.9%) | `80.8` (48.1%) | `1,545.9` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,038` | **`97.2`** (64.4%) | `182.1` (89.1%) | `79.4` (48.1%) | `1,531.6` |
@@ -38,6 +41,7 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 | `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,676` | `94.1` (64.1%) | `192.7` (95.2%) | `86.6` (63.3%) | `1,533.8` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 5 --draft-conf 0.55` | `521 MiB` | `5,615` | `101.9` (69.5%) | `179.3` (95.6%) | `88.1` (59.1%) | `1,542.5` |
 | **`Universal` DFlash2 Stage 2 D-REAL** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,675` | `104.0` (69.8%) | **`195.0`** (96.4%) | `87.4` (60.7%) | `1,535.9` |
+| **`MTP 1207` (`q4s`)** | **`--spec 6 --spec-min-p 0.6`** | `q4s` | `5,642` | **`109.0`** (62.3%) | `187.7` (95.3%) | **`92.0`** (46.0%) | `1,540.9` |
 
 ## Why `prose` drops with wider `--spec`
 `prose` runs at `temp=0.6` (high entropy), so speculative tokens past position 2–3 rarely match. Pushing `--spec 3 → 5/6` pays wider verify-window latency on rejected drafts (`MTP` acceptance `46.7%–47.5%` on `prose`; even `RadixArk`'s `72.0%` acceptance still lands at `87.2 tok/s` due to window overhead).
@@ -49,8 +53,9 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 - **`--spec 6` / `0.6` was a massive win on BOTH MTP and DFlash2:**
   - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
   - `Universal` DFlash2 Stage 1 jumped **`182.9 → 185.7 tok/s`** on `struct` (**new record, +34.4% over `MTP s3`!**), held **`96.2 tok/s`** on `conv`, and boosted acceptance dramatically (`62.9% → 72.9%` `conv`, `88.9% → 96.2%` `struct`, `48.1% → 62.5%` `prose`).
-- **Best overall drafter for `UD-Q2_K_XL`:**
-  - For **mixed chat/coding/JSON** (no launcher hacks): `Q4_K` MTP `--spec 6 --spec-min-p 0.55` beats `s6/0.6` across the board at **`91.2 / 181.2 / 83.2 / 1,555.7`** (`+2.3` `conv`, `+3.7` `struct`, `+0.4` `prose`, `+24.1` `prefill`).
-  - For **maximum chat + JSON speed** (once `drafting.py` allows `gfx1031` DFlash2): `Universal` DFlash2 Stage 1 `--spec 6 --draft-conf 0.6` gives **`96.2 / 185.7 / 82.4 / 1,543.3`**.
-  - For **prose only**: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.
-- **Raw JSONs:** `work/bench-experiments/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,mtp_s6p055,df2_stage1_s6c06,df2_stage2_s6c06}.json` and `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json`.
+- **Best overall / preferred daily-use pick (`UD-Q2_K_XL`, lower KLD):**
+  - **Preferred daily pick:** `UD-Q2_K_XL` + **`Universal` DFlash2 Stage 1 `--spec 6 --draft-conf 0.6`** (`96.2 / 185.7 / 82.4 / 1,543.3` — lowest KLD model + fastest `conv` and `struct` on `UD-Q2_K_XL`).
+  - **Zero-hack runner-up (no `drafting.py` edit):** `UD-Q2_K_XL` + **native `Q4_K` MTP (`mtp-rt-q4k`) `--spec 6 --spec-min-p 0.6`** (`95.0 / 180.6 / 84.7 / 1,526.9` — `+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs `IQ3_XXS`'s `Q4_K` MTP `s6/0.6`, and actually **`+2.3` faster on `prose`** than DF2 S1!).
+  - **Fastest raw chat/prose (`GSQ-RCO-IQ3_XXS`):** `MTP 1207` (`q4s`) `--spec 6 --spec-min-p 0.6` (`109.0 / 187.7 / 92.0 / 1,540.9`, beats DF2 S2 on `conv` & `prose`; DF2 S2 only leads repetitive JSON at `195.0`).
+  - For **prose only** on `UD-Q2_K_XL`: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.
+- **Raw JSONs:** `work/bench-experiments/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,mtp_s6p055,df2_stage1_s6c06,df2_stage2_s6c06}.json`, `work/bench-experiments/bench_ud_q2_k_xl_{mtp1207_s6p055,nativeq4k_s6p055,nativeq4k_s6p06}.json`, and `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,mtp1207_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json`.
