@@ -44,4 +44,25 @@ Built via VS BuildTools 18 `vcvars64.bat`, Ninja, TheRock `.rocm-win` `clang++ 2
 - **Worked cleanly on first fixed build:** zero crashes, all 5 verify windows captured, coherent outputs, higher draft acceptance on `conv` (`66.2%` vs `61.2%`) and `struct` (`96.5%` vs `95.1%`).
 - **Why decode dropped −31% to −37% (vs −19% on all-VRAM vLLM):** on 12 GiB VRAM with ~45–50% offloaded experts, doubling `k` doubled expert lookups (`354K → 744K` on `conv`) and pushed more misses onto RAM/PCIe (`hit 94.2% → 89.3%`).
 - **Why 16K prefill dropped −51.5%:** layer-major prefill logged **`1,693 expert groups (1,693 on the FP16 path, 0 fused)`** vs `1,385 (0 on FP16)` on `k=8`.
-- **Untested hypothesis:** ShareCard benchmarks run with `enable_thinking=false`; testing `k=16` on real **thinking/coding/agent** tasks is still needed to see whether the ~47% output-token reduction overcomes the ~34% decode penalty on 12 GiB VRAM.
+- **Untested hypothesis (NOW TESTED BELOW — 2026-12-31):** ShareCard benchmarks run with `enable_thinking=false`.
+
+## Follow-up (2026-12-31): Rebuilt with `-DSTRATA_PREFILL_MMQ=ON` + Thinking Suite
+Root cause of the `753.1 tok/s` prefill drop was **`STRATA_PREFILL_MMQ:BOOL=OFF`** (`mmq_absent.cpp.obj`) in `work/build-experiment-gfx1031/CMakeCache.txt`! Reconfiguring with `-DSTRATA_PREFILL_MMQ=ON` (`strata_k16_mmq.exe`) restored MMQ prefill and boosted **every** ShareCard metric (`UD-Q2_K_XL`, own profile + native `mtp-rt-q4k` `s6/0.6`):
+
+| Metric | Old `k=16` (`mmq_absent`) | New `k=16` (`MMQ=ON`) | Gain |
+|---|---:|---:|---:|
+| `conv` tok/s | 55.9 | **63.2** | **+13.1%** |
+| `struct` tok/s | 95.8 | **143.7** | **+50.0%** |
+| `prose` tok/s | 58.2 | **66.4** | **+14.1%** |
+| `16K prefill` tok/s | 753.1 | **1,201.2** | **+59.5%** |
+
+### Thinking / Code-Repair / Planning / Math (`work/bench-experiments/bench_thinking.py`, `enable_thinking=True`, greedy)
+
+| Config | Pass | Total tokens | Total wall | `math_mod` (tok / wall) | `math_combo` (tok / wall) |
+|---|---:|---:|---:|---:|---:|
+| `k=8` baseline (`hotfix`) | 6/6 | 3,183 | **30.64s** | 909 / 7.70s | 539 / 4.83s |
+| **`k=16` (`STRATA_TOPK_NORM_BASE=8`)** | 6/6 | **2,698 (−15.2%)** | 37.66s | **615 / 7.29s** | **343 / 4.30s** |
+| `k=16` (`STRATA_TOPK_NORM_BASE=0`, naive) | 6/6 | 3,146 (−1.2%) | 40.84s | 942 / 9.71s | 450 / 5.68s |
+
+- **EMNLP 2026 *"Watch Your Norms"* (`STRATA_TOPK_NORM_BASE=8`) is confirmed on RX 6800M:** naive `k=16` barely moves token count (−1.2%, +33% wall), whereas `norm_base=8` cuts **−15.2% overall** and **−32% to −36% on math** — beating `k=8` **wall-clock** on both math problems (`7.29s` vs `7.70s`, `4.30s` vs `4.83s`). On short code-repair/planning, 2× active experts' CPU-offload hit penalty still keeps `k=8` faster overall (`30.64s` vs `37.66s`).
+- **Raw JSONs:** `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0}.json`.

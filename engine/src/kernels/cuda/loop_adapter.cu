@@ -1075,16 +1075,19 @@ bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, 
         }
     }
 
-    // 2. CrossPassMixers [core_len]
+    // 2. CrossPassMixers [core_len] (sparse alesha-v3 v2.2 checkpoints only store active mixer_layers, e.g. 3/7/11/15)
     st.mixers.resize((size_t) core_len);
+    int n_mixers = 0;
     for (int i = 0; i < core_len; ++i) {
         const std::string pfx = "core_steps." + std::to_string(i) + ".mixer.";
+        if (tensors.find(pfx + "norm.weight") == tensors.end()) continue;
         const HostTensor* nw = req(pfx + "norm.weight");
         const HostTensor* ma = req(pfx + "mix_a");
         const HostTensor* mb = req(pfx + "mix_b");
         const HostTensor* gm = req(pfx + "gamma");
         const HostTensor* dk = req(pfx + "delta_kappa");
         if (!nw || !ma || !mb || !gm || !dk) { st.reset(); return false; }
+        ++n_mixers;
         if ((int64_t) nw->data.size() != cfg.hc_dim || ma->shape.size() != 2 || ma->shape[1] != cfg.hc_dim ||
             mb->shape.size() != 2 || mb->shape[0] != cfg.hc_dim || mb->shape[1] != ma->shape[0]) {
             err = "loop_adapter: mixer shape mismatch at core step " + std::to_string(i);
@@ -1124,6 +1127,11 @@ bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, 
             mx.dk_eff[(size_t) p_idx] = st.upload_f32(dv, err);
             if (!mx.g_eff[(size_t) p_idx] || !mx.dk_eff[(size_t) p_idx]) { st.reset(); return false; }
         }
+    }
+    if (n_mixers == 0) {
+        err = "loop_adapter: no core_steps.*.mixer.norm.weight tensors found";
+        st.reset();
+        return false;
     }
 
     // 3. Core per-pass LoRAs
@@ -1636,6 +1644,7 @@ void loop_cross_pass_mixer(const float* x, const float* m_prev, float* R_out, in
     if (!st.ready) return;
     cudaStream_t cs = static_cast<cudaStream_t>(stream);
     const auto& mx = st.mixers[(size_t) core_step];
+    if (!mx.norm_w) return;
     const int hc_dim = (int) la.hc_dim;
     const int n_embd = (int) la.n_embd;
     const int hc = (int) la.hc;
