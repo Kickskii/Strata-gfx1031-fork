@@ -1,6 +1,6 @@
 # Experiments Index (`experiment` worktree)
 
-Branch: `experiment` (branched off `fork/main` at `3e75d9a10`).  
+Branch: `experiment` (branched off `fork/main` at `3e75d9a10`) — **Phase 1 complete (2027-01-01)**.  
 Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12 GiB VRAM (`gfx1031`, WDDM budget 11,474 MiB), Windows 11, TheRock ROCm 10 (fork `rocBLAS 5.8.0.efafc1c1` / NoTensorStrata `rocBLAS 5.10.0.cd3e9b1-dirty`).
 
 ## Scoreboard (`Qwen4-35B-A3B`, 4-workload ShareCard benchmark)
