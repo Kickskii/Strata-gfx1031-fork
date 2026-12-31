@@ -42,7 +42,8 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 
 ## Experiment Logs
 
-- **[Phase 1 Wins & Master Reference](2027-01-01-phase1-wins-summary.md)** — consolidated list of every Phase 1 win, clean audits, `fork/main` merge map, and Windows `GPU_MAX_HW_QUEUES=3` / `PAL_DISABLE_SDMA=1` test.
+- **[Phase 1 Wins & Master Reference](2027-01-01-phase1-wins-summary.md)** — consolidated list of every Phase 1 win, clean audits, and `fork/main` merge map.
+- **[`PAL_DISABLE_SDMA=1` & `GPU_MAX_HW_QUEUES=3`](2027-01-01-pal-disable-sdma-and-hwq.md)** — 6-pair interleaved repeatability matrix across `UD-Q2_K_XL` (`mtp-rt-q4k` + `DF2 S1`) and `GSQ-RCO-IQ3_XXS` (`MTP 1207`).
 
 - [UD-Q2_K_XL vs GSQ-RCO-IQ3_XXS](2026-12-30-ud-q2-k-xl-vs-iq3-xxs.md) — quant layout audit, `STRATA_EXP_IQ2S` / `EXP_DOWN_EXPDEC=2` code check, own 6-trace expert profile, compact vs `Q8_0` MTP isolation, and hotfix launcher setup.
 - [Doubling Active Experts (`k=8 → k=16`)](2026-12-30-qwen4-k16-active-experts.md) — EMNLP 2026 router norm scaling (`STRATA_TOPK_NORM_BASE=8`), `STRATA_PREFILL_MMQ=ON` fix (`+59.5%` prefill, `+50%` `struct`), and thinking-suite proof (`−15.2%` tokens overall, `−32% to −36%` & faster wall-clock on math).
@@ -69,3 +70,4 @@ Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/note
 - `work/bench-experiments/bench_ud_q2_k_xl_df2s1_{s6c035,s6c045,s6c055,s8c060}.json` (`UD-Q2_K_XL` own profile, `Universal DF2 S1` conf/spec sweep)
 - `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0,loop_t2,loop_t3,loop_v22_clean_t2,v22fix_clean_t2,v22fix_clean_t3,v22fix_fast_mtp_t2,v22fix_fast_mtp_t3}.json` (`k=16` MMQ + thinking suite + Titus `v2.2` loop before/after fix)
 - `work/bench-experiments/bench_udq2_{minblk800,minblk400,smalliq3_0,smalliq3_4,smalliq3_10,smalliq3_24,smalliq3_999,prof6t,prof18t,hwq_default,hwq_3,pal_nosdma,hwq3_nosdma}_s4950.json` (matched-slot `5,199` A/Bs for `MINBLK`, `STRATA_SMALL_IQ3_XXS`, `6t` vs `18t` profile, and `GPU_MAX_HW_QUEUES=3` / `PAL_DISABLE_SDMA=1`)
+- `work/bench-experiments/bench_q2_mtp_sdma_{on_r2,off_r2,on_r3,off_r3}.json`, `work/bench-experiments/bench_iq3_mtp1207_sdma_{on_r1,off_r1,on_r2,off_r2}.json`, `work/bench-experiments/bench_q2_df2s1_sdma_{on,off}.json` (6-pair interleaved `PAL_DISABLE_SDMA=1` repeatability matrix)

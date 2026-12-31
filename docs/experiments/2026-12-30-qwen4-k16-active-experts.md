@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-30  
 **Branch / Binary:** `experiment` → `work/build-experiment-gfx1031/strata.exe` (`73.7 MB`, single-arch `gfx1031`)  
-**Status:** Built & verified working; decode/prefill cost measured on 12 GiB RX 6800M
+**Status:** Built & verified working; decode/prefill cost & thinking-mode compression measured on 12 GiB RX 6800M (`q4_lite.hpp = 16` stays on `experiment` only; `fork/main` stays `k=8`)
 
 ## Why we ran it
 Community benchmarks ([`r/LocalLLaMA/1ysbe5z`](https://www.reddit.com/r/LocalLLaMA/comments/1ysbe5z/doubling_active_experts_on_qwen435ba3b_benchmarks/)) reported that doubling `Qwen4-35B-A3B`'s active routed experts from `k=8` to `k=16` with the EMNLP 2026 router norm fix (*"Watch Your Norms"*, `arXiv:2612.13386`):

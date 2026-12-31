@@ -48,6 +48,7 @@ Both fast paths in the `0.1.96` fork **already fire** on `UD-Q2_K_XL`:
 - **Own `Q8_0` MTP (`1,940 MiB`) was the real penalty:** cost **`−1,185` VRAM slots** (`−10.7` `conv`, `−10.8` `struct`, `−5.8` `prose`, `−90.6` `16K pp`) with no acceptance win.
 - **Installed config (not yet updated for `mtp-rt-q4k` / `s6`):** hotfix launcher (`active_launch_config.json` + `launcher_state.json`, `.iq3xxs.bak` backups preserved) still points to `UD-Q2_K_XL` + own `expert-profile-40x256.bin` + `IQ3_XXS`'s `mtp-rt-blk40` (`s3/0.5`) until the current round of experiments wraps up.
 - **Standing default for all future `UD-Q2_K_XL` experiments:**
-  - Expert profile: `C:\Strata-local\packs\qwen4-ud-q2_k_xl\expert-profile-40x256.bin`
+  - Expert profile: `C:\Strata-local\packs\qwen4-ud-q2_k_xl\expert-profile-40x256.bin` (6t; matched-slot `5,199`/`5,200` A/B beat `expert-profile-18t.bin` on `conv` `94.8 vs 89.1` and `struct` `182.7 vs 181.2`; `18t` kept on disk for broader multilingual/creative/systems work at `87.1` `prose` / `1,556.2` `pp`)
   - MTP drafter: **`C:\Strata-local\packs\qwen4-ud-q2_k_xl\mtp-rt-q4k`** (native `Q4_K/Q4_K`, `--spec 6 --spec-min-p 0.6` → **`95.0 / 180.6 / 84.7 / 1,526.9`**, `+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs `IQ3_XXS`'s `mtp-rt-blk40` at `s6/0.6`)
-  - Preferred DFlash2 / daily-use baseline (lower KLD): `Universal DF2 S1` `--spec 6 --draft-conf 0.6` (**`96.2 / 185.7 / 82.4 / 1,543.3`**)
+  - Preferred DFlash2 / daily-use baseline (lower KLD): `Universal DF2 S1` `--spec 8 --draft-conf 0.60` (**`96.7 / 187.5 / 83.8 / 1,551.8`** — beats `s6/0.60` `96.2 / 185.7 / 82.4 / 1,543.3` on every workload; `s6/0.55` hits `188.4` `struct`)
+  - Matched-slot (`5,199`) kernel/env checks: keep `STRATA_EXPDEC_MINB=4`, **`STRATA_EXPDEC_MINBLK=800`** (`94.1 / 187.1 / 82.1 / 1,576.8` vs `400` `84.1 / 183.3 / 85.1 / 1,561.8`), and **`STRATA_SMALL_IQ3_XXS=10`** (`94.6 / 182.4 / 84.9 / 1,532.5` vs `999` `86.3 / 179.3 / 83.4 / 1,517.0`).

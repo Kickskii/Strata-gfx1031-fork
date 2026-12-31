@@ -58,7 +58,7 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
   - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
   - `Universal` DFlash2 Stage 1 jumped **`182.9 → 185.7 tok/s`** on `struct` (**new record, +34.4% over `MTP s3`!**), held **`96.2 tok/s`** on `conv`, and boosted acceptance dramatically (`62.9% → 72.9%` `conv`, `88.9% → 96.2%` `struct`, `48.1% → 62.5%` `prose`).
 - **Best overall / preferred daily-use pick (`UD-Q2_K_XL`, lower KLD):**
-  - **Preferred daily pick:** `UD-Q2_K_XL` + **`Universal` DFlash2 Stage 1 `--spec 8 --draft-conf 0.60`** (**`96.7 / 187.5 / 83.8 / 1,551.8`** — beats `s6/0.60` on every workload; `s6/0.55` hits highest `struct` at **`188.4`**).
+  - **Preferred daily pick:** `UD-Q2_K_XL` + **`Universal` DFlash2 Stage 1 `--spec 8 --draft-conf 0.60`** (**`96.7 / 187.5 / 83.8 / 1,551.8`** — beats `s6/0.60` on every workload; with **`PAL_DISABLE_SDMA=1`** at matched `5,199` slots: **`96.7 / 186.5 / 80.8 / 1,616.2`**, new all-time `16K prefill` record!; `s6/0.55` hits highest `struct` at **`188.4`**).
   - **Zero-hack runner-up (no `drafting.py` edit):** `UD-Q2_K_XL` + **native `Q4_K` MTP (`mtp-rt-q4k`) `--spec 6 --spec-min-p 0.6`** (`95.0 / 180.6 / 84.7 / 1,526.9` — `+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs `IQ3_XXS`'s `Q4_K` MTP `s6/0.6`, and actually **`+2.3` faster on `prose`** than DF2 S1!).
   - **Fastest raw chat/prose (`GSQ-RCO-IQ3_XXS`):** `MTP 1207` (`q4s`) `--spec 6 --spec-min-p 0.6` (`109.0 / 187.7 / 92.0 / 1,540.9`, beats DF2 S2 on `conv` & `prose`; DF2 S2 only leads repetitive JSON at `195.0`).
   - For **prose only** on `UD-Q2_K_XL`: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.

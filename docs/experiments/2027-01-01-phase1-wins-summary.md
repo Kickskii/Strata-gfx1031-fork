@@ -20,8 +20,8 @@ Every verified **win** from Phase 1 experimentation, with exact numbers, what to
 ### B. `UD-Q2_K_XL` (own 6-trace profile, lower KLD daily pick)
 | Win | Config | Slots | `conv` | `struct` | `prose` | `16K prefill` | Gain |
 |---|---|---:|---:|---:|---:|---:|---|
-| **NEW `UD-Q2_K_XL` `conv` & `pp` record!** | **Native `Q4_K` MTP `s6/0.6` + `PAL_DISABLE_SDMA=1`** | `5,199` | **`100.8`** (`+7.2`!) | `182.0` | `83.8` | **`1,609.6`** (`+40.5`!) | **Huge surprise win** — bypasses slow/buggy WDDM SDMA engine (`Pyroclast#32` / `TheRock#9306` fix too!). Repeat confirmed with `HWQ=3 + PAL_DISABLE_SDMA=1` (`101.2` `conv`, `88.8` `prose`). |
-| **Best all-round (DFlash2)** | **`Universal DF2 S1` `s8/0.60`** | `5,079` | **`96.7`** (`69.4%`) | `187.5` (`91.4%`) | `83.8` (`58.3%`) | `1,551.8` | **`+7.6` `conv`, `+49.3` `struct` vs `MTP s3`; beats `s6/0.60` on all 4 workloads** *(untested with `PAL_DISABLE_SDMA=1` yet — likely >100!)* |
+| **NEW all-time `16K prefill` record!** | **`Universal DF2 S1` `s8/0.60` + `PAL_DISABLE_SDMA=1`** | `5,199` | **`96.7`** | `186.5` | `80.8` | **`1,616.2`** (`+59.4`!) | **6/6 pairs won `16K prefill`** (`+2.0% to +3.8%` deterministic) + avoids SDMA hangs (`Pyroclast#32` / `TheRock#9306`). See [`2027-01-01-pal-disable-sdma-and-hwq.md`](2027-01-01-pal-disable-sdma-and-hwq.md). |
+| **Best all-round (DFlash2)** | **`Universal DF2 S1` `s8/0.60`** | `5,079` | **`96.7`** (`69.4%`) | `187.5` (`91.4%`) | `83.8` (`58.3%`) | `1,551.8` | **`+7.6` `conv`, `+49.3` `struct` vs `MTP s3`; beats `s6/0.60` on all 4 workloads** |
 | **Highest `UD-Q2_K_XL` `struct`** | `Universal DF2 S1` `s6/0.55` | `5,104` | `93.4` | **`188.4`** (`96.5%`) | `84.4` | `1,550.9` | **`+50.2` `struct` vs `MTP s3`** |
 | **Zero-hack MTP default** | **Native `Q4_K/Q4_K` MTP (`mtp-rt-q4k`) `s6/0.6`** | `4,961` | **`95.0`** (`57.6%`) | `180.6` (`95.5%`) | **`84.7`** (`45.5%`) | `1,526.9` | **`+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs reused `IQ3_XXS` `Q4_K` MTP `s6/0.6`; zero `drafting.py` edit** |
 | **Compact MTP vs own `Q8_0` MTP** | `Q4_K` (`526 MiB`) vs `Q8_0` (`1,940 MiB`) | `5,113` vs `3,928` | **`+10.7`** | **`+10.8`** | **`+5.8`** | **`+90.6`** | Recovers **`+1,185` VRAM expert slots** |
@@ -61,16 +61,9 @@ Every verified **win** from Phase 1 experimentation, with exact numbers, what to
 - **RDNA2 bit-ops & fusions:** `iq_sign_negate4` (3-op `__umul24` + `__builtin_amdgcn_perm`), `iq_ksigns8` (3 ops), `fused_gdn.cu` (`SSM_CONV`→`SiLU`→L2), `fused_gdn_ab` / `gdn_ab_multi`, `fused_gr.cu` inline `Q8_1`, `SwiGLU+Q8_1`, and in-register `nvfp4` KV decode are **already fused/optimal**.
 - **`pin by need`:** both `UD-Q2_K_XL` own (`4,207–4,224` ranges) and `IQ3_XXS` learned (`4,737` ranges) pin **100.0%** of non-resident experts under `STRATA_ARENA_PIN_GIB=11`.
 - **Windows stack reserve:** `strata_gpu_engine.cmake:622` already sets `LINKER:/STACK:8388608` (`8 MiB`, matching Linux).
-- **Windows ROCm 10.x `GPU_MAX_HW_QUEUES=3` & `PAL_DISABLE_SDMA=1` A/B (`TheRock#9306` / `Pyroclast#32`, matched `5,199` slots, `mtp-rt-q4k` `s6/0.6`):**
-
-  | Setting | `conv` | `struct` | `prose` | `16K prefill` | Verdict |
-  |---|---:|---:|---:|---:|---|
-  | `default` (`HWQ=4`, SDMA on) | 93.6 | 180.9 | 83.1 | 1,569.1 | Baseline |
-  | `GPU_MAX_HW_QUEUES=3` | 92.4 | **183.4** | 85.6 | 1,316.2 (`−16.1%`) | **Avoid** — hurts 16K prefill |
-  | **`PAL_DISABLE_SDMA=1`** | **`100.8` (`+7.2`!)** | 182.0 | 83.8 | **`1,609.6` (`+40.5`!)** | **HUGE WIN** — faster + avoids SDMA hang! |
-  | `GPU_MAX_HW_QUEUES=3 + PAL_DISABLE_SDMA=1` | **`101.2` (`+7.6`!)** | 182.8 | **`88.8` (`+5.7`!)** | 1,393.5 (`−11.2%`) | Confirms `PAL_DISABLE_SDMA=1` decode lift; `HWQ=3` hurts prefill |
-
-  Bypassing the WDDM SDMA engine via **`PAL_DISABLE_SDMA=1`** boosted `conv` **`+7.2 to +8.8 tok/s`** in two independent runs AND set a new `UD-Q2_K_XL` `16K prefill` record (`1,609.6 tok/s`)! Worth testing on `IQ3_XXS` + `MTP 1207` and `UD-Q2_K_XL` + `Universal DF2 S1 s8/0.60` (and stability-soaking) at the start of Phase 2 before defaulting in the launcher.
+- **Windows ROCm 10.x `PAL_DISABLE_SDMA=1` & `GPU_MAX_HW_QUEUES=3` (6-pair interleaved matrix, [`2027-01-01-pal-disable-sdma-and-hwq.md`](2027-01-01-pal-disable-sdma-and-hwq.md)):**
+  - `GPU_MAX_HW_QUEUES=3` reliably **hurts `16K prefill` by `−11% to −16%`** (`1,316.2` and `1,393.5` vs `1,569.1`) — **do NOT use on Windows**.
+  - **`PAL_DISABLE_SDMA=1` alone won `16K prefill` 6 / 6 pairs** (`+31` to `+59 tok/s` deterministic, hitting **`1,616.2`** on `UD-Q2_K_XL DF2 S1`, **`1,609.3` avg** vs `1,560.3` on `Q2 MTP`), won **`prose` 5 / 6 pairs** (`+0.2` to `+4.2`), stayed flat-to-up on `conv` (`+1.3` `Q2 MTP`, `+0.4` `Q2 DF2 S1`, `−0.5` `IQ3_XXS MTP 1207`), and showed a tiny expected CU-contention dip on `struct` (`−0.3` `Q2 MTP`, `−1.4` `Q2 DF2 S1`, `−4.1` `IQ3_XXS MTP 1207`). Also eliminates the ROCm 10.x RDNA2 SDMA stall bug (`TheRock#9306` / `Pyroclast#32`).
 
 ---
 
@@ -83,7 +76,7 @@ Every verified **win** from Phase 1 experimentation, with exact numbers, what to
 | `docs/experiments/*` | **`fork/main`** | Complete Phase 1 lab record |
 | `q4_lite.hpp` (`n_expert_used = 16`) | **Stay on `experiment` only** | Never merge to `main` (cuts default decode ~35%) |
 | `mtp-rt-q4k` (`s6/0.6`) / `MTP 1207 (q4s)` (`s6/0.6`) / `Universal DF2 S1` (`s8/0.60`) | **Launcher / preset update** | Separate from engine `main` |
-| **`PAL_DISABLE_SDMA=1`** | **Launcher default candidate (Phase 2 test)** | **`+7.2` `conv` (`100.8`), `+40.5` `pp` (`1,609.6`)**, avoids SDMA hangs. **Do NOT pair with `GPU_MAX_HW_QUEUES=3`** (`−11% to −16%` `pp`). |
+| **`PAL_DISABLE_SDMA=1`** | **Recommended Windows RDNA2 launcher option/default** | 6/6 **`+31 to +59 tok/s` `pp`** (`1,616.2` record), 5/6 `prose` lift, SDMA-hang immune; minor `−0.3 to −4.1` `struct` cost. **Do NOT pair with `GPU_MAX_HW_QUEUES=3`**. |
 
 ---
 

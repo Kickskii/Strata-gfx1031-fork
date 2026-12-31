@@ -18,7 +18,7 @@ Evaluate `fgroo/NoTensorStrata` `release-20261229` Windows prebuilts on RX 6800M
   [nemochonk] runtime error before mark 'moe_router' (pos 0): device kernel image is invalid
   ```
   Even with `RDNA2_HHS=0`, `GGUF_SDOT4=0`, `GGUF_Q8=0`, `HIP_DEDUP=0`, `RDNA2_W8P=0`, `NCX_ERR_TRACE=1` lets it keep running (`19.0` conv / `19.5` prose / `139.8` 4K pp / `102.1` 16K pp) but every block fails with `invalid kernel file` (`moe_router`, `dsa_idx`, `g_pre`, `moe_norm_up`) and emits garbled text.
-- Paused by user before finishing `HSA_OVERRIDE_GFX_VERSION=10.3.0` test.
+- Paused by user before finishing `HSA_OVERRIDE_GFX_VERSION=10.3.0` test *(note: per `r/LocalLLM/1vpz336`, avoid spoofing `10.3.0` on `gfx1031` — it broke Flash Attention, pushed `top_k` to CPU, and caused crashes; prefer native `gfx1031` builds)*.
 
 ## `NoTensorStrata` `release-20261229` `qwen4` bugs on Windows `gfx1031`
 1. `prefill_warm.cpp:166`: startup crash (`cublasGemmEx left invalid device function`) — workaround `STRATA_PREFILL_WARM=0`.
