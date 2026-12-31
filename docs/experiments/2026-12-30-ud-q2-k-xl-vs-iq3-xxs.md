@@ -12,6 +12,7 @@ To test Unsloth's `Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf` (claimed lower 
   - `qwen4_split_gguf.py` → `trunk40.gguf` (`14.60 GiB`, 1,021 tensors, 320 splits) + `mtp-blk40.gguf` (`1.19 GB`, 32 tensors)
   - `iq_pack.py --compat-bf16` → `pack/` (`dense.bin` `772.1 MiB`, 382 conversions: 80 exact, 302 `Q8_0 → BF16` rounded with max `|err| 0.00781`; expert & PLE bytes untouched)
   - `mtp_qwen4_rt.py` → `mtp-rt/` (`dense.bin` `1.15 GB`, `experts.bin` `855 MB`, **`Q8_0/Q8_0`** = `1,940 MiB` VRAM!)
+  - `qwen4_mtp_rt.py --experts native` → **`mtp-rt-q4k/`** (`dense.bin` `67,713,024 B`, `experts.bin` `452,984,832 B`, **native lossless `Q4_K/Q4_K`** = `~526 MiB` VRAM — built 2026-12-31, replaces reusing `IQ3_XXS`'s `mtp-rt-blk40`!)
 - Generated `UD-Q2_K_XL`'s **own** `expert-profile-40x256.bin` (`81,944 B`) via `qwen4_neutral_profile.py` + 6 `--dump-routing` traces (`systems`, `code`, `json`, `math`, `prose`, `multi`, 300 tokens greedy each) + `make_profile.py --no-base --n-layer 40 --n-expert 256`: **9,641 / 10,240** `(layer, expert)` pairs directly observed, **0** from base.
 
 ## Why `UD-Q2_K_XL` is slower on decode (and why KLD is plausibly lower)
@@ -45,4 +46,8 @@ Both fast paths in the `0.1.96` fork **already fire** on `UD-Q2_K_XL`:
 ## Outcome & Conclusion
 - **Own profile helped:** `+2.9%` hit rate (`+2.8 tok/s`) on `conv`, `+0.6%` (`+1.6 tok/s`) on `prose`, `+2.4%` post-prefill hit rate.
 - **Own `Q8_0` MTP (`1,940 MiB`) was the real penalty:** cost **`−1,185` VRAM slots** (`−10.7` `conv`, `−10.8` `struct`, `−5.8` `prose`, `−90.6` `16K pp`) with no acceptance win.
-- **Installed config:** hotfix launcher (`active_launch_config.json` + `launcher_state.json`, `.iq3xxs.bak` backups preserved) now runs `UD-Q2_K_XL` with its own `expert-profile-40x256.bin` + compact `526 MiB` `Q4_K` `mtp-rt-blk40`.
+- **Installed config (not yet updated for `mtp-rt-q4k` / `s6`):** hotfix launcher (`active_launch_config.json` + `launcher_state.json`, `.iq3xxs.bak` backups preserved) still points to `UD-Q2_K_XL` + own `expert-profile-40x256.bin` + `IQ3_XXS`'s `mtp-rt-blk40` (`s3/0.5`) until the current round of experiments wraps up.
+- **Standing default for all future `UD-Q2_K_XL` experiments:**
+  - Expert profile: `C:\Strata-local\packs\qwen4-ud-q2_k_xl\expert-profile-40x256.bin`
+  - MTP drafter: **`C:\Strata-local\packs\qwen4-ud-q2_k_xl\mtp-rt-q4k`** (native `Q4_K/Q4_K`, `--spec 6 --spec-min-p 0.6` → **`95.0 / 180.6 / 84.7 / 1,526.9`**, `+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs `IQ3_XXS`'s `mtp-rt-blk40` at `s6/0.6`)
+  - Preferred DFlash2 / daily-use baseline (lower KLD): `Universal DF2 S1` `--spec 6 --draft-conf 0.6` (**`96.2 / 185.7 / 82.4 / 1,543.3`**)
