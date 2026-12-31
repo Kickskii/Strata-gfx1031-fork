@@ -25,10 +25,14 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 | `UD-Q2_K_XL` + MTP 1207 (`q4s`) `s6/0.55` | `0.1.96-rdna2-hotfix` | `MTP 1207` (`q4s`) | Own (6 traces) | `5,062` (`6.10 GiB`) | 90.8 | 176.7 | 84.1 | 1,533.8 |
 | `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.55` | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `4,938` (`5.95 GiB`) | 89.7 | 179.8 | **85.4** | 1,535.2 |
 | `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `4,961` (`5.98 GiB`) | 95.0 | 180.6 | 84.7 | 1,526.9 |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINB=2`) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,148` (`6.21 GiB`) | 90.2 | 179.6 | 85.9 | 1,552.4 |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINBLK=400`) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,246` (`6.33 GiB`) | 95.6 | 182.9 | 84.9 | **1,563.7** |
 | `UD-Q2_K_XL` + `RadixArk` DFlash2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`511 MiB`) | Own (6 traces) | `5,078` (`6.12 GiB`) | 94.3 | 176.0 | 82.6 | 1,544.6 |
 | `UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,041` (`6.08 GiB`) | 96.2 | 182.9 | 80.8 | 1,545.9 |
 | `UD-Q2_K_XL` + `Universal` DF2 S2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,038` (`6.07 GiB`) | **97.2** | 182.1 | 79.4 | 1,531.6 |
-| **`UD-Q2_K_XL` + `Universal` DF2 S1 `s6/0.6`** *(daily pick — lower KLD)* | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,079` (`6.12 GiB`) | 96.2 | **185.7** | 82.4 | 1,543.3 |
+| **`UD-Q2_K_XL` + `Universal` DF2 S1 `s6/0.6`** *(daily pick — lower KLD)* | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,079` (`6.12 GiB`) | 96.2 | 185.7 | 82.4 | 1,543.3 |
+| `UD-Q2_K_XL` + `Universal` DF2 S1 `s6/0.55` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,104` (`6.15 GiB`) | 93.4 | **188.4** | 84.4 | 1,550.9 |
+| **`UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.60`** *(new all-round best)* | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,079` (`6.12 GiB`) | **96.7** | 187.5 | 83.8 | 1,551.8 |
 | `UD-Q2_K_XL` + `Universal` DF2 S2 `s6/0.6` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,020` (`6.05 GiB`) | 92.1 | 184.4 | 80.2 | 1,524.9 |
 
 ## Experiment Logs
@@ -53,4 +57,5 @@ Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/note
 - `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json` (`IQ3_XXS` learned profile, `s6/0.6` & `s5/0.55`)
 - `work/bench-experiments/bench_iq3xxs_learned_mtp1207_s6p06.json` (`IQ3_XXS` learned profile, Qwen 2026-12-07 MTP `q4s`, `s6/0.6`)
 - `work/bench-experiments/bench_ud_q2_k_xl_mtp1207_s6p055.json` (`UD-Q2_K_XL` own profile, Qwen 2026-12-07 MTP `q4s`, `s6/0.55`)
-- `work/bench-experiments/bench_ud_q2_k_xl_nativeq4k_{s6p055,s6p06}.json` (`UD-Q2_K_XL` own profile, native `Q4_K/Q4_K` MTP from `mtp-blk40.gguf`, `s6/0.55` & `s6/0.6`)
+- `work/bench-experiments/bench_ud_q2_k_xl_nativeq4k_{s6p055,s6p06,minb2,minblk400}.json` (`UD-Q2_K_XL` own profile, native `Q4_K/Q4_K` MTP from `mtp-blk40.gguf`, `s6/0.55`, `s6/0.6`, `MINB=2`, `MINBLK=400`)
+- `work/bench-experiments/bench_ud_q2_k_xl_df2s1_{s6c035,s6c045,s6c055,s8c060}.json` (`UD-Q2_K_XL` own profile, `Universal DF2 S1` conf/spec sweep)

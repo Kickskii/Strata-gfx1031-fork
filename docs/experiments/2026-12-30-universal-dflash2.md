@@ -27,7 +27,11 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
 | `RadixArk` DFlash2 | `--spec 8 --draft-conf 0.45` | `511 MiB` | `5,078` | `94.3` (66.6%) | `176.0` (86.2%) | `82.6` (57.1%) | `1,544.6` |
 | `Universal` DFlash2 Stage 1 | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,041` | `96.2` (62.9%) | `182.9` (88.9%) | `80.8` (48.1%) | `1,545.9` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 8 --draft-conf 0.45` | `521 MiB` | `5,038` | **`97.2`** (64.4%) | `182.1` (89.1%) | `79.4` (48.1%) | `1,531.6` |
-| **`Universal` DFlash2 Stage 1** | **`--spec 6 --draft-conf 0.6`** | `521 MiB` | `5,079` | `96.2` (**72.9%**) | **`185.7`** (**96.2%**) | `82.4` (62.5%) | `1,543.3` |
+| **`Universal` DFlash2 Stage 1** | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,079` | `96.2` (**72.9%**) | `185.7` (96.2%) | `82.4` (62.5%) | `1,543.3` |
+| `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.35` | `521 MiB` | `4,942` | `89.2` (50.9%) | `182.5` (93.0%) | `83.1` (41.2%) | `1,559.2` |
+| `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.45` | `521 MiB` | `5,074` | `93.8` (61.7%) | `179.1` (93.3%) | `84.9` (51.2%) | `1,558.3` |
+| `Universal` DFlash2 Stage 1 | `--spec 6 --draft-conf 0.55` | `521 MiB` | `5,104` | `93.4` (68.0%) | **`188.4`** (**96.5%**) | `84.4` (54.7%) | `1,550.9` |
+| **`Universal` DFlash2 Stage 1** | **`--spec 8 --draft-conf 0.60`** | `521 MiB` | `5,079` | **`96.7`** (69.4%) | `187.5` (91.4%) | `83.8` (58.3%) | `1,551.8` |
 | `Universal` DFlash2 Stage 2 D-REAL | `--spec 6 --draft-conf 0.6` | `521 MiB` | `5,020` | `92.1` (67.1%) | `184.4` (95.6%) | `80.2` (57.2%) | `1,524.9` |
 
 ## Results on `GSQ-RCO-IQ3_XXS` (`qwen4-35b-a3b-gsq-rco-iq3_xxs.learned.bin`)
@@ -54,8 +58,8 @@ To test whether community **DFlash2** block-diffusion drafters (`KyokoTanaami/Un
   - `Q4_K` MTP jumped **`138.2 → 177.5 tok/s (+28.4%)`** on `struct` with flat `conv` (`88.9`).
   - `Universal` DFlash2 Stage 1 jumped **`182.9 → 185.7 tok/s`** on `struct` (**new record, +34.4% over `MTP s3`!**), held **`96.2 tok/s`** on `conv`, and boosted acceptance dramatically (`62.9% → 72.9%` `conv`, `88.9% → 96.2%` `struct`, `48.1% → 62.5%` `prose`).
 - **Best overall / preferred daily-use pick (`UD-Q2_K_XL`, lower KLD):**
-  - **Preferred daily pick:** `UD-Q2_K_XL` + **`Universal` DFlash2 Stage 1 `--spec 6 --draft-conf 0.6`** (`96.2 / 185.7 / 82.4 / 1,543.3` — lowest KLD model + fastest `conv` and `struct` on `UD-Q2_K_XL`).
+  - **Preferred daily pick:** `UD-Q2_K_XL` + **`Universal` DFlash2 Stage 1 `--spec 8 --draft-conf 0.60`** (**`96.7 / 187.5 / 83.8 / 1,551.8`** — beats `s6/0.60` on every workload; `s6/0.55` hits highest `struct` at **`188.4`**).
   - **Zero-hack runner-up (no `drafting.py` edit):** `UD-Q2_K_XL` + **native `Q4_K` MTP (`mtp-rt-q4k`) `--spec 6 --spec-min-p 0.6`** (`95.0 / 180.6 / 84.7 / 1,526.9` — `+6.1` `conv`, `+3.1` `struct`, `+1.9` `prose` vs `IQ3_XXS`'s `Q4_K` MTP `s6/0.6`, and actually **`+2.3` faster on `prose`** than DF2 S1!).
   - **Fastest raw chat/prose (`GSQ-RCO-IQ3_XXS`):** `MTP 1207` (`q4s`) `--spec 6 --spec-min-p 0.6` (`109.0 / 187.7 / 92.0 / 1,540.9`, beats DF2 S2 on `conv` & `prose`; DF2 S2 only leads repetitive JSON at `195.0`).
   - For **prose only** on `UD-Q2_K_XL`: `Q4_K` MTP `--spec 3 --spec-min-p 0.5` still edges out at **`88.8`**.
-- **Raw JSONs:** `work/bench-experiments/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,mtp_s6p055,df2_stage1_s6c06,df2_stage2_s6c06}.json`, `work/bench-experiments/bench_ud_q2_k_xl_{mtp1207_s6p055,nativeq4k_s6p055,nativeq4k_s6p06}.json`, and `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,mtp1207_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json`.
+- **Raw JSONs:** `work/bench-experiments/bench_qwen4_ud_q2_k_xl_{df2real_stage1,df2real_stage2,df2real_radixark,mtp_s6p06,mtp_s6p055,df2_stage1_s6c06,df2_stage2_s6c06}.json`, `work/bench-experiments/bench_ud_q2_k_xl_{mtp1207_s6p055,nativeq4k_s6p055,nativeq4k_s6p06,nativeq4k_minb2,nativeq4k_minblk400,df2s1_s6c035,df2s1_s6c045,df2s1_s6c055,df2s1_s8c060}.json`, and `work/bench-experiments/bench_iq3xxs_learned_{mtp_s6p06,mtp1207_s6p06,df2_stage1_s6c06,df2_stage2_s6c06,df2_radixark_s6c06,mtp_s5p055,df2_stage2_s5c055}.json`.
