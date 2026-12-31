@@ -31,8 +31,12 @@ To test `sliderforthewin/Looped-Qwen4-35B-A3B` (`v2.2`, `ckpt_best_alesha_v3.saf
 ## `#879` Non-Finite Logits Bisection (under `STRATA_GFX103_DEFAULTS=1`)
 Isolated on the `T=173` `fix_lru` prompt (all 5 groups passed on a short `17*23` prompt, pointing to the `T >= 128` prefill path):
 - **Not the culprit:** `FAST_DEFAULTS`, `VERIFY_ASYNC_LAUNCH`, `MTP`, `DENSE_I8`, `HC_Q8`, `GR/GDN`, `EXP/EXPDEC`, `STRATA_PREFILL_MMQ`, `PF_SIDE_STREAM`, `PF_DIRECT`, `PF_IQ2S/IQ3`, `PF_NL`.
-- **Exact culprit group:** **`STRATA_PF_Q4_WIDE / PF_Q2 / PF_Q51 / PF_NOWIDEN`** (`tile_q_off` passed cleanly while `tile_iq_off` and `tile_nl_off` both failed with `#879` at pos 169).
-- Disabling those prompt tile switches (`pf_tiles_off`) lets Titus `v2.2` run at full RDNA2 speed (`DEFAULTS=1, FAST=1, MTP s6/0.6`, `STRATA_PREFILL_MMQ=1`, `STRATA_DENSE_I8=1`, `STRATA_HC_Q8=1`) with **6/6** accuracy and zero NaNs.
+- **Exact single culprit flag:** **`STRATA_PF_NOWIDEN=1`**!
+  - `STRATA_PF_Q4_WIDE=0`: FAIL (`#879` at pos 169)
+  - `STRATA_PF_Q2=0`: FAIL (`#879` at pos 169)
+  - `STRATA_PF_Q51=0`: FAIL (`#879` at pos 169)
+  - **`STRATA_PF_NOWIDEN=0`: PASS!** (zero non-finite logits; also confirmed with **`DEFAULTS=1, FAST=1, VERIFY_ASYNC_LAUNCH=0, MTP s6/0.6`**: `PASS`, `128 tok`, `51.9 tok/s`, leaving `PF_IQ2S`, `PF_IQ3`, `PF_NL`, `PF_Q4_WIDE`, `PF_Q2`, `PF_Q51`, `PREFILL_MMQ`, `DENSE_I8`, `HC_Q8`, and `EXPDEC` all ON!)
+- **Code note:** `prefill.cpp:6979/7573` already guard `bo16` with `!loop_on`, whereas `prefill.cpp:6885/6897/6902` (`qkv16`/`z16`) do **not** guard `keep_f16_next()` with `!loop_on` (and `6908` skips widening `z16` before `loop_lora_add`). Adding `STRATA_PF_NOWIDEN=0` avoids the bug cleanly with zero code changes needed, and gating `6885/6897/6902` with `!loop_on` is the clean source fix if we wire loop into `main`.
 
 ## Raw Artifacts
 - `work/bench-experiments/think_udq2_v22fix_{clean_t2,clean_t3,fast_mtp_t2,fast_mtp_t3}.json`
