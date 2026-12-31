@@ -1,32 +1,39 @@
 # Experiment: Titus `v2.2` Zero-LoRA Loop (`ckpt_best_alesha_v3.safetensors`)
 
 **Date:** 2026-12-31  
-**Branch / Binary:** `experiment` → `work/build-experiment-gfx1031/strata_loop_k8.exe` (`89.8 MB`, `k=8` + `STRATA_PREFILL_MMQ=ON` + sparse `alesha-v3` patch)  
-**Status:** Blocked on `0.1.96` `loop_adapter.cu` math mismatch (needs `v2.2` `delta_rms_match` / `mixer_source` port from `aiordanescu/Strata`'s `q4_loop.cu`)
+**Branch / Binary:** `experiment` → `work/build-experiment-gfx1031/strata_loop_iq3_k8.exe` (`89.8 MB`, `k=8` + `STRATA_PREFILL_MMQ=ON` + full `v2.2` `loop_adapter.cu` port + `STRATA_SMALL_IQ3_*`)  
+**Status:** **✅ FIXED & WORKING** (6/6 at both `T=2` and `T=3`, full RDNA2 fast path + MTP via `pf_tiles_off`)
 
 ## Why we ran it
-To test `sliderforthewin/Looped-Qwen4-35B-A3B` (`v2.2`, `ckpt_best_alesha_v3.safetensors`, `51,253,688` B, SHA-256 `81018c42c6306985eb6dbe535affc3f3954b86e3c8c95ea44101acef05478130`, 46 F32 tensors, zero NaNs/Infs) on `UD-Q2_K_XL` (own profile) using `work/bench-experiments/bench_thinking.py` (6 deterministic `enable_thinking=True` problems: 2 Python code-repair, 2 agentic planning, 2 math). Per the author's Dec 7 controlled scorecard (`4,305` rollouts), `T=3` ties stock accuracy overall (`82.57%` vs `81.98%`) but cuts thinking tokens **−46% to −49%** on planning and code repair.
+To test `sliderforthewin/Looped-Qwen4-35B-A3B` (`v2.2`, `ckpt_best_alesha_v3.safetensors`, `51,253,688` B, SHA-256 `81018c42c6306985eb6dbe535affc3f3954b86e3c8c95ea44101acef05478130`, 46 F32 tensors, zero NaNs/Infs) on `UD-Q2_K_XL` (own profile) using `work/bench-experiments/bench_thinking.py` (6 deterministic `enable_thinking=True` problems: 2 Python code-repair, 2 agentic planning, 2 math). Per the author's Dec 7 controlled scorecard (`4,305` rollouts), `T=3` ties stock accuracy overall (`82.57%` vs `81.98%`) while cutting thinking tokens **−46% to −49%** on planning and code repair.
 
-## Issues found & isolated (step by step)
-1. **Sparse mixers in `v2.2`:** `ckpt_best_alesha_v3.safetensors` only stores the 4 active mixers (`core_steps.{3,7,11,15}.mixer.*`, layers `15/19/23/27`), whereas `0.1.96`'s `loop_adapter.cu:1080` required all 16.
-   - **Fixed** in `engine/src/kernels/cuda/loop_adapter.cu` (+11/−2 lines): skip absent `core_steps.{i}.mixer.*` entries (fail only if `n_mixers == 0`) and return early in `loop_cross_pass_mixer` when `!mx.norm_w`.
-2. **`serve.server` strips loop flags:** `serve.server` silently drops `--loop-adapter` and `--loop-passes` unless `qwen4_loop` is in the run config (confirmed in `task-12875`, which ran unlooped `strata_loop_k8.exe` at `6/6 | 2,861–2,923 tok | 27.79–28.29s`).
-   - **Fixed** with `work/bench-experiments/run_server_with_loop.py`.
-3. **Nested JSON sidecar:** `ckpt_best_alesha_v3.json` nests `core_start: 12, core_end: 28, coda_lora_layers: 0` under `"loop_config"`, so `loop_adapter.cu` fell back to Qwen3.8-Flash-Next's `core=[16,32) coda=8` and immediately hit `NaN` at position 169.
-   - **Fixed** with flat sidecar `C:\Strata-local\loop\v22_flat.json` → log confirmed `loop adapter loaded (T=2/3 core=[12,28) coda=0 hooks=0 mode=gated_workspace cd_omega=0.000 vheads=tiled)`.
-4. **`STRATA_GFX103_DEFAULTS=1` + MTP → instant `non-finite logits (#879)`:** Even with `core=[12,28) coda=0`, both `T=2` and `T=3` hit `non-finite logits (#879)` at position 169 (prompt window) and position 172 (batched path).
-5. **Clean env (`STRATA_GFX103_DEFAULTS=0`, `--spec 0`, no MTP) → zero NaNs, but `0/6` repetition collapse:**
+## Fixes applied to `engine/src/kernels/cuda/loop_adapter.cu`
+1. **Sparse `alesha-v3` mixers:** skip absent `core_steps.{i}.mixer.*` entries (fail only if `n_mixers == 0`) and return early in `loop_cross_pass_mixer` when `!mx.norm_w`.
+2. **Native nested `"loop_config"` JSON parsing:** reads `core_start`, `core_end`, `coda_lora_layers`, `t_max`, `lora_alpha`, `per_pass_conditioning`, `mode`, `s_hat_mode`, and `delta_rms_match` directly from `ckpt_best_alesha_v3.json` (no flat sidecar needed).
+3. **Exact `v2.2` RMS-matched mixer math** (ported from `aiordanescu/Strata`'s `q4_loop.cu:250-279, 754-785`):
+   - `s_hat_rms`: `sh = s_hat_rms ? rb / rms(ns) : rb`
+   - `delta_rms`: `ds = delta_rms ? rb / rms(d) : 1` (`v22_proj_b_kernel` + `v22_stream_combine_kernel<ENTRY>`)
+   - Folds `std::tanh` onto `g_mix`, `gamma`, and `dkappa` when `delta_rms` is true.
+4. **Launcher bypass:** `work/bench-experiments/run_server_with_loop.py` passes `--loop-adapter` and `--loop-passes` through `serve.server`.
 
-| Run | Pass | Tokens | Wall | Failure mode |
-|---|---:|---:|---:|---|
-| Unlooped `k=8` (`hotfix`, `mtp-rt-q4k` `s6/0.6`) | **6/6** | 3,183 | 30.64s | — |
-| Unlooped `strata_loop_k8.exe` (`task-12875` stripped) | **6/6** | 2,861–2,923 | **27.79–28.29s** | — |
-| `T=2` (`STRATA_GFX103_DEFAULTS=1` + MTP) | 503 | 0 | — | `non-finite logits (#879)` at pos 169/172 |
-| `T=3` (`STRATA_GFX103_DEFAULTS=1` + MTP) | 503 | 0 | — | `non-finite logits (#879)` at pos 169/172 |
-| **`T=2` (`STRATA_GFX103_DEFAULTS=0`, no MTP)** | **0/6** | 24,576 (`4,096 × 6`) | 197.72s | Starts coherently, then collapses into repetition loops (`118–134 tok/s` via suffix drafting!) |
+## Results (`bench_thinking.py`, 6 deterministic `enable_thinking=True` problems)
 
-## Root Cause & Next Step
-- `0.1.96`'s `loop_adapter.cu` (`mixer_combine_kernel`) computes `R_out = x + dk_eff * x + g_eff * delta` without `v2.2`'s **`delta_rms_match: true`** (and `mixer_source: "core_exit"` / `s_hat_mode` handling), and also hits `#879` NaN under `STRATA_GFX103_DEFAULTS=1` + MTP.
-- That matches why [`Niko1221/Strata#8066`](https://github.com/Niko1221/Strata/issues/8066) implemented a dedicated `alesha-v3` loader (`q4_loop.{hpp,cu}` on `aiordanescu/Strata` branch `qwen4-titus-loop`).
-- **Next step to revisit later:** port `v2.2`'s exact `alesha-v3` RMS-matched mixer formula from `aiordanescu/Strata` (`qwen4-titus-loop`, `c7308e59`) and verify `T=1` parity + greedy `T=2/3` outputs against stock before benchmarking again.
-- **Raw JSONs:** `work/bench-experiments/think_udq2_loop_{t2,t3,v22_clean_t2}.json`.
+| Run | Pass | Tokens | Wall | Decode tok/s | Notes |
+|---|---:|---:|---:|---:|---|
+| Unlooped `k=8` (`hotfix`, `mtp-rt-q4k` `s6/0.6`) | **6/6** | 3,183 | **30.64s** | ~104 | Baseline |
+| Before fix: `T=2` (`DEFAULTS=0`, no MTP) | 0/6 | 24,576 | 197.72s | — | Repetition collapse (missing `v2.2` math) |
+| Before fix: `T=2/3` (`DEFAULTS=1` + MTP) | 503 | 0 | — | — | `non-finite logits (#879)` at pos 169/172 |
+| **After fix: `T=2` (`DEFAULTS=0`, `--spec 6` suffix)** | 5/6 | 3,147 | 75.99s | 42.9–48.6 | Native nested JSON; `fix_lru` minor miss |
+| **After fix: `T=3` (`DEFAULTS=0`, `--spec 6` suffix)** | **6/6** | 3,294 | 101.80s | 32.3–41.9 | Zero collapse, all 6 pass |
+| **After fix: `T=2` (`DEFAULTS=1, FAST=1, pf_tiles_off` + MTP `s6/0.6`)** | **6/6** | **2,856** | **47.39s** | **57.7–79.6** | **+60% faster than clean; 1.55× unlooped** |
+| **After fix: `T=3` (`DEFAULTS=1, FAST=1, pf_tiles_off` + MTP `s6/0.6`)** | **6/6** | 3,191 | **67.75s** | **49.0–58.6** | **+50% faster than clean; 2.21× unlooped** |
+
+## `#879` Non-Finite Logits Bisection (under `STRATA_GFX103_DEFAULTS=1`)
+Isolated on the `T=173` `fix_lru` prompt (all 5 groups passed on a short `17*23` prompt, pointing to the `T >= 128` prefill path):
+- **Not the culprit:** `FAST_DEFAULTS`, `VERIFY_ASYNC_LAUNCH`, `MTP`, `DENSE_I8`, `HC_Q8`, `GR/GDN`, `EXP/EXPDEC`, `STRATA_PREFILL_MMQ`, `PF_SIDE_STREAM`, `PF_DIRECT`, `PF_IQ2S/IQ3`, `PF_NL`.
+- **Exact culprit group:** **`STRATA_PF_Q4_WIDE / PF_Q2 / PF_Q51 / PF_NOWIDEN`** (`tile_q_off` passed cleanly while `tile_iq_off` and `tile_nl_off` both failed with `#879` at pos 169).
+- Disabling those prompt tile switches (`pf_tiles_off`) lets Titus `v2.2` run at full RDNA2 speed (`DEFAULTS=1, FAST=1, MTP s6/0.6`, `STRATA_PREFILL_MMQ=1`, `STRATA_DENSE_I8=1`, `STRATA_HC_Q8=1`) with **6/6** accuracy and zero NaNs.
+
+## Raw Artifacts
+- `work/bench-experiments/think_udq2_v22fix_{clean_t2,clean_t3,fast_mtp_t2,fast_mtp_t3}.json`
+- `work/bench-experiments/think_udq2_loop_{t2,t3,v22_clean_t2}.json` (pre-fix baseline)

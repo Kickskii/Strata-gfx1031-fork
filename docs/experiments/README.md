@@ -27,7 +27,11 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 | `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.55` | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `4,938` (`5.95 GiB`) | 89.7 | 179.8 | **85.4** | 1,535.2 |
 | `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `4,961` (`5.98 GiB`) | 95.0 | 180.6 | 84.7 | 1,526.9 |
 | `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINB=2`) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,148` (`6.21 GiB`) | 90.2 | 179.6 | 85.9 | 1,552.4 |
-| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINBLK=400`) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,246` (`6.33 GiB`) | 95.6 | 182.9 | 84.9 | **1,563.7** |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINBLK=800`, matched `5,199` slots) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,199` (`6.27 GiB`) | 94.1 | **187.1** | 82.1 | **1,576.8** |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`MINBLK=400`, matched `5,199` slots) | `0.1.96-rdna2-hotfix` | Native `Q4_K` MTP | Own (6 traces) | `5,199` (`6.27 GiB`) | 84.1 | 183.3 | 85.1 | 1,561.8 |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`SMALL_IQ3_XXS=10`, matched) | `experiment` (`k=8`) | Native `Q4_K` MTP | Own (6 traces) | `5,199` (`6.27 GiB`) | 94.6 | 182.4 | 84.9 | 1,532.5 |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`6t` profile, matched) | `experiment` (`k=8`) | Native `Q4_K` MTP | Own (6 traces) | `5,199` (`6.27 GiB`) | **94.8** | 182.7 | 85.9 | 1,544.9 |
+| `UD-Q2_K_XL` + native `Q4_K` MTP `s6/0.6` (`18t` profile, matched) | `experiment` (`k=8`) | Native `Q4_K` MTP | Own (18 traces) | `5,200` (`6.27 GiB`) | 89.1 | 181.2 | **87.1** | 1,556.2 |
 | `UD-Q2_K_XL` + `RadixArk` DFlash2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`511 MiB`) | Own (6 traces) | `5,078` (`6.12 GiB`) | 94.3 | 176.0 | 82.6 | 1,544.6 |
 | `UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,041` (`6.08 GiB`) | 96.2 | 182.9 | 80.8 | 1,545.9 |
 | `UD-Q2_K_XL` + `Universal` DF2 S2 `s8/0.45` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,038` (`6.07 GiB`) | **97.2** | 182.1 | 79.4 | 1,531.6 |
@@ -40,7 +44,7 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 
 - [UD-Q2_K_XL vs GSQ-RCO-IQ3_XXS](2026-12-30-ud-q2-k-xl-vs-iq3-xxs.md) — quant layout audit, `STRATA_EXP_IQ2S` / `EXP_DOWN_EXPDEC=2` code check, own 6-trace expert profile, compact vs `Q8_0` MTP isolation, and hotfix launcher setup.
 - [Doubling Active Experts (`k=8 → k=16`)](2026-12-30-qwen4-k16-active-experts.md) — EMNLP 2026 router norm scaling (`STRATA_TOPK_NORM_BASE=8`), `STRATA_PREFILL_MMQ=ON` fix (`+59.5%` prefill, `+50%` `struct`), and thinking-suite proof (`−15.2%` tokens overall, `−32% to −36%` & faster wall-clock on math).
-- [Titus `v2.2` Zero-LoRA Loop Attempt](2026-12-31-titus-v22-loop-attempt.md) — sparse `alesha-v3` loader fix, nested JSON / server strip gotchas, `#879` NaN under `GFX103_DEFAULTS=1` + MTP, and `0/6` repetition collapse needing `delta_rms_match` port from `aiordanescu/Strata`.
+- [Titus `v2.2` Zero-LoRA Loop](2026-12-31-titus-v22-loop-attempt.md) — **fixed & working**: ported `s_hat_rms` / `delta_rms` / `tanh` + nested `loop_config` JSON, bisected `#879` NaN to `PF_Q*` prompt tiles, hit **6/6** at **`47.39s` (`T=2`) / `67.75s` (`T=3`)** with `DEFAULTS=1, FAST=1, pf_tiles_off` + MTP.
 - [Universal-Qwen4-35B-A3B-DFlash2](2026-12-30-universal-dflash2.md) — Stage 1 & Stage 2 D-REAL pre-packed drafters (`396.6 MiB`) vs `Q4_K` MTP.
 - [NoTensorStrata `release-20261229` & NemoChonk IQ2_XXS](2026-12-30-nemochonk-and-notensor-20261229.md) — Windows/`gfx1031` bugs found, fresh `gfx1031` V2 rocBLAS table, and NemoChonk 95B-A7B test notes (paused).
 - [Interesting Findings to Try Out](2026-12-30-interesting-findings-to-try.md) — prioritized backlog including `RDNA2-AgenticMemory.cpp` audit notes, `Q4_K` MTP packing, and thinking-mode `k=16` wall-time tests.
@@ -61,4 +65,5 @@ Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/note
 - `work/bench-experiments/bench_ud_q2_k_xl_mtp1207_s6p055.json` (`UD-Q2_K_XL` own profile, Qwen 2026-12-07 MTP `q4s`, `s6/0.55`)
 - `work/bench-experiments/bench_ud_q2_k_xl_nativeq4k_{s6p055,s6p06,minb2,minblk400}.json` (`UD-Q2_K_XL` own profile, native `Q4_K/Q4_K` MTP from `mtp-blk40.gguf`, `s6/0.55`, `s6/0.6`, `MINB=2`, `MINBLK=400`)
 - `work/bench-experiments/bench_ud_q2_k_xl_df2s1_{s6c035,s6c045,s6c055,s8c060}.json` (`UD-Q2_K_XL` own profile, `Universal DF2 S1` conf/spec sweep)
-- `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0,loop_t2,loop_t3,loop_v22_clean_t2}.json` (`k=16` MMQ + thinking suite + Titus `v2.2` loop attempt)
+- `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0,loop_t2,loop_t3,loop_v22_clean_t2,v22fix_clean_t2,v22fix_clean_t3,v22fix_fast_mtp_t2,v22fix_fast_mtp_t3}.json` (`k=16` MMQ + thinking suite + Titus `v2.2` loop before/after fix)
+- `work/bench-experiments/bench_udq2_{minblk800,minblk400,smalliq3_0,smalliq3_4,smalliq3_10,smalliq3_24,smalliq3_999,prof6t,prof18t}_s4950.json` (matched-slot `5,199` A/Bs for `MINBLK`, `STRATA_SMALL_IQ3_XXS`, and `6t` vs `18t` profile)
