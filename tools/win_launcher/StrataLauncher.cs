@@ -77,7 +77,7 @@ namespace StrataLauncher
         }
     }
 
-    internal sealed class LauncherForm : Form
+    internal sealed partial class LauncherForm : Form
     {
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -868,13 +868,15 @@ namespace StrataLauncher
             _cbExpdecDown = MakeCheck("EXPDEC down", true);
             _cbLayerMajor = MakeCheck("Layer-major prefill", true);
             _cbShStreamOff = MakeCheck("SH_STREAM=0", true);
+            _cbDisableSdma = MakeCheck("PAL_DISABLE_SDMA=1", true);
             _cbDeterministic = MakeCheck("Deterministic", false);
             CheckBox[] kernToggles = new CheckBox[]
             {
                 _cbPrefillMmq, _cbExperimental, _cbDenseI8,
                 _cbProvenSafe, _cbExpdec, _cbExpdecDown,
-                _cbLayerMajor, _cbShStreamOff, _cbDeterministic
+                _cbLayerMajor, _cbShStreamOff, _cbDisableSdma, _cbDeterministic
             };
+            tips.SetToolTip(_cbDisableSdma, "Bypass WDDM SDMA copy engine via shader blits (+3.1% 16K prefill & avoids RDNA2 ROCm 10.x hangs; minor JSON tradeoff).");
             for (int i = 0; i < kernToggles.Length; i++)
             {
                 kernToggles[i].BackColor = BgDark;
@@ -905,12 +907,12 @@ namespace StrataLauncher
             InkButton[] toolBtns = new InkButton[]
             {
                 MakeButton("Auto-Detect…", ButtonKind.Secondary, delegate { AutoDetectModelFolder(); }),
+                MakeButton("Download GGUF…", ButtonKind.Secondary, delegate { ShowDownloadGgufDialog(); }),
                 MakeButton("Prepare GGUF…", ButtonKind.Secondary, delegate { PrepareRawGgufAsync(); }),
-                MakeButton("Unpack Files", ButtonKind.Secondary, delegate { EnsureComgrUnpackedAsync(); }),
+                MakeButton("Rebuild Profile", ButtonKind.Secondary, delegate { RebuildLearnedProfileAsync(); }),
+                MakeButton("Get Drafter…", ButtonKind.Secondary, delegate { ShowDownloadDrafterDialog(); }),
                 MakeButton("Check Device", ButtonKind.Secondary, delegate { RunUtilityExe("strata-device.exe", "", _binDir); }),
-                MakeButton("Parity Tests", ButtonKind.Secondary, delegate { RunUtilityBatch(Path.Combine(_binDir, "tests", "run_tests.bat")); }),
                 MakeButton("Load config…", ButtonKind.Secondary, delegate { LoadConfigDialog(); }),
-                MakeButton("Save config…", ButtonKind.Secondary, delegate { SaveConfigDialog(); }),
                 _btnBenchmark
             };
             for (int i = 0; i < toolBtns.Length; i++) toolBtns[i].Font = Fonts.UISemi(11f);
@@ -931,7 +933,7 @@ namespace StrataLauncher
                     expCells[i][0].SetBounds(i * (cw3 + gap), 10, cw3, 16);
                     expCells[i][1].SetBounds(i * (cw3 + gap), 30, cw3, 30);
                 }
-                // Row 0 full width for PREFILL_MMQ description; remaining 8 in 2-col or 3-col grid
+                // Row 0 full width for PREFILL_MMQ description; remaining toggles in 3-col grid
                 _cbPrefillMmq.SetBounds(0, 74, w, 24);
                 for (int i = 1; i < kernToggles.Length; i++)
                 {
@@ -2314,23 +2316,59 @@ namespace StrataLauncher
             };
 
             _cbEnableMtp = MakeCheck("MTP", true);
-            _nudSpec = MakeNum(0, 8, 3);
+            _nudSpec = MakeNum(0, 8, 6);
             var specField = new FieldBox(28);
             _tbSpecMinP = specField.Inner;
-            _tbSpecMinP.Text = "0.5";
+            _tbSpecMinP.Text = "0.6";
+            _cmbDraftMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Color.FromArgb(24, 27, 32), ForeColor = TextLight, Font = Fonts.UI(8.8f, FontStyle.Regular) };
+            _cmbDraftMode.Items.AddRange(new object[] { "MTP", "DFlash2", "Off" });
+            _cmbDraftMode.SelectedItem = "MTP";
+            _tbDraftPack = new TextBox { Text = "", Visible = false };
+            _tbDraftConf = new TextBox { Text = "0.60", Visible = false };
             _optRows[1].Extra.Controls.Add(_cbEnableMtp);
             _optRows[1].Extra.Controls.Add(_nudSpec);
             _optRows[1].Extra.Controls.Add(specField);
+            _optRows[1].Extra.Controls.Add(_cmbDraftMode);
             _optRows[1].Extra.Layout += delegate
             {
-                _cbEnableMtp.SetBounds(0, 0, 74, 28);
-                _nudSpec.SetBounds(80, 0, 52, 28);
-                specField.SetBounds(138, 0, 62, 28);
+                _cbEnableMtp.SetBounds(0, 0, 56, 28);
+                _nudSpec.SetBounds(58, 0, 44, 28);
+                specField.SetBounds(106, 0, 46, 28);
+                _cmbDraftMode.SetBounds(156, 3, 70, 24);
             };
+            _cmbDraftMode.SelectedIndexChanged += delegate
+            {
+                if (_updatingPreset || _isLoadingState) return;
+                string dm = Convert.ToString(_cmbDraftMode.SelectedItem);
+                if (dm == "DFlash2")
+                {
+                    if (string.IsNullOrWhiteSpace(_tbDraftPack.Text))
+                    {
+                        string guess = Path.Combine(DefaultLocalRoot(), "dflash2", "universal-stage1.pack");
+                        if (File.Exists(guess)) _tbDraftPack.Text = guess;
+                        else { ShowDownloadDrafterDialog(); return; }
+                    }
+                    _cbEnableMtp.Checked = false;
+                    SetNumClamped(_nudSpec, 8);
+                    _tbDraftConf.Text = "0.60";
+                }
+                else if (dm == "MTP")
+                {
+                    _cbEnableMtp.Checked = true;
+                    SetNumClamped(_nudSpec, 6);
+                    _tbSpecMinP.Text = "0.6";
+                }
+                else
+                {
+                    _cbEnableMtp.Checked = false;
+                }
+                UpdateCliPreview();
+            };
+            tips.SetToolTip(_cmbDraftMode, "Drafter mode: native MTP (default, s6/0.6), DFlash2 (s8/0.60, unlocked on gfx1031), or Off.");
             tips.SetToolTip(_cbEnableMtp, "Enable MTP speculative decoding.");
-            tips.SetToolTip(_nudSpec, "Speculative draft depth (tokens drafted per step).");
-            tips.SetToolTip(specField, "Speculative min-p threshold (--spec-min-p).");
-            tips.SetToolTip(_tbSpecMinP, "Speculative min-p threshold (--spec-min-p).");
+            tips.SetToolTip(_nudSpec, "Speculative draft depth (MTP default 6, DFlash2 default 8).");
+            tips.SetToolTip(specField, "Speculative min-p threshold (--spec-min-p, default 0.6).");
+            tips.SetToolTip(_tbSpecMinP, "Speculative min-p threshold (--spec-min-p, default 0.6).");
 
             _cbVision = MakeCheck("Enable --vision", false);
             _cbVision.Dock = DockStyle.Fill;
@@ -2525,6 +2563,7 @@ namespace StrataLauncher
             _nudExpdecMinB.Value = 4;
             _cbProvenSafe.Checked = true;
             _cbShStreamOff.Checked = true;
+            if (_cbDisableSdma != null) _cbDisableSdma.Checked = true;
             _cbDeterministic.Checked = false;
             _nudArenaPin.Value = 11;
             _nudRamKeep.Value = 4;
@@ -2552,6 +2591,7 @@ namespace StrataLauncher
             _nudExpdecMinB.Value = 4;
             _cbProvenSafe.Checked = true;
             _cbShStreamOff.Checked = true;
+            if (_cbDisableSdma != null) _cbDisableSdma.Checked = true;
             _cbDeterministic.Checked = false;
             _nudArenaPin.Value = 11;
             _nudRamKeep.Value = 4;
@@ -2679,6 +2719,9 @@ namespace StrataLauncher
             string mtpOut = Path.Combine(destDir, "mtp-rt-blk40");
             string profOut = Path.Combine(destDir, "expert-profile-40x256.bin");
 
+            string profMode = PromptProfileChoice();
+            if (string.IsNullOrEmpty(profMode)) return;
+
             _prepRunning = true;
             _prepDone = new bool[] { false, false, false, false };
             _prepCurrent = 0;
@@ -2734,9 +2777,21 @@ namespace StrataLauncher
                         if (!mtpOk) AppendLog("[prepare] Note: No in-file MTP block prepared (MTP will stay off unless supplied separately).");
                     }
 
-                    AppendLog("[prepare] 4/4 Writing 40x256 expert profile -> " + profOut);
-                    PostPrep(new bool[] { true, true, mtpOk, false }, 3);
-                    WriteUniformProfile(profOut, 40, 256);
+                    bool profOk = false;
+                    if (profMode == "6" || profMode == "18")
+                    {
+                        AppendLog(string.Format("[prepare] 4/4 Building {0}-trace learned expert profile -> {1}", profMode, profOut));
+                        PostPrep(new bool[] { true, true, mtpOk, false }, 3);
+                        string pleForTrace = _cbNoPle.Checked ? "" : _tbPle.Text.Trim();
+                        profOk = BuildLearnedProfileSync(py, packOut, trunkOut, pleForTrace, mtpOk ? mtpOut : "", destDir, profOut, profMode);
+                    }
+                    else
+                    {
+                        AppendLog("[prepare] 4/4 Writing neutral 40x256 expert profile -> " + profOut);
+                        PostPrep(new bool[] { true, true, mtpOk, false }, 3);
+                        WriteUniformProfile(profOut, 40, 256);
+                        profOk = true;
+                    }
 
                     BeginInvoke(new Action(delegate
                     {
@@ -3294,6 +3349,8 @@ namespace StrataLauncher
             }
             if (_cbShStreamOff.Checked)
                 env["STRATA_SH_STREAM"] = "0";
+            if (_cbDisableSdma != null && _cbDisableSdma.Checked)
+                env["PAL_DISABLE_SDMA"] = "1";
             env["STRATA_RAM_KEEP_GIB"] = ((int)_nudRamKeep.Value).ToString();
             int pinGib = (int)_nudArenaPin.Value;
             int parallelSlots = (int)_nudParallel.Value;
@@ -3361,7 +3418,25 @@ namespace StrataLauncher
                 cfg["parallel"] = (int)_nudParallel.Value;
 
             if (!string.IsNullOrEmpty(tokDir)) cfg["tokenizer"] = tokDir;
-            if (_cbEnableMtp.Checked && !string.IsNullOrWhiteSpace(_tbMtp.Text))
+            string draftMode = (_cmbDraftMode != null && _cmbDraftMode.SelectedItem != null) ? Convert.ToString(_cmbDraftMode.SelectedItem) : (_cbEnableMtp.Checked ? "MTP" : "Off");
+            if (draftMode == "DFlash2" && _tbDraftPack != null && !string.IsNullOrWhiteSpace(_tbDraftPack.Text) && File.Exists(_tbDraftPack.Text.Trim()))
+            {
+                string dfPack = _tbDraftPack.Text.Trim();
+                string dfConf = (_tbDraftConf != null && !string.IsNullOrWhiteSpace(_tbDraftConf.Text)) ? _tbDraftConf.Text.Trim() : "0.60";
+                string dfSpec = ((int)_nudSpec.Value > 0 ? (int)_nudSpec.Value : 8).ToString();
+                string latinVocab = Path.Combine(_repoRoot, "terminal", "data", "draft_vocab_latin.bin");
+                cfg["drafting"] = "dflash2";
+                cfg["dflash2"] = new Dictionary<string, object>
+                {
+                    { "pack", dfPack },
+                    { "family", "qwen4" },
+                    { "tap", "block-input" }
+                };
+                var uargs = new List<string> { "--draft", "dflash2", "--draft-model", dfPack, "--draft-conf", dfConf, "--draft-tap", "block-input", "--draft-fallback", "none", "--spec", dfSpec };
+                if (File.Exists(latinVocab)) { uargs.Add("--mtp-draft-vocab"); uargs.Add(latinVocab); }
+                cfg["user_args"] = uargs.ToArray();
+            }
+            else if (_cbEnableMtp.Checked && !string.IsNullOrWhiteSpace(_tbMtp.Text))
             {
                 cfg["qwen4_mtp"] = _tbMtp.Text.Trim();
                 cfg["qwen4_mtp_mode"] = "on";
@@ -3371,7 +3446,7 @@ namespace StrataLauncher
                 args.Add("--spec");
                 args.Add(((int)_nudSpec.Value).ToString());
                 args.Add("--spec-min-p");
-                args.Add(string.IsNullOrWhiteSpace(_tbSpecMinP.Text) ? "0.5" : _tbSpecMinP.Text.Trim());
+                args.Add(string.IsNullOrWhiteSpace(_tbSpecMinP.Text) ? "0.6" : _tbSpecMinP.Text.Trim());
                 cfg["args"] = args.ToArray();
             }
             if (_cbVision.Checked && !string.IsNullOrWhiteSpace(_tbMmproj.Text))
@@ -5339,6 +5414,10 @@ namespace StrataLauncher
                 { "expdec_down", _cbExpdecDown.Checked },
                 { "layer_major", _cbLayerMajor.Checked },
                 { "sh_stream_off", _cbShStreamOff.Checked },
+                { "disable_sdma", _cbDisableSdma != null && _cbDisableSdma.Checked },
+                { "draft_mode", (_cmbDraftMode != null && _cmbDraftMode.SelectedItem != null) ? Convert.ToString(_cmbDraftMode.SelectedItem) : "MTP" },
+                { "draft_pack", _tbDraftPack != null ? _tbDraftPack.Text.Trim() : "" },
+                { "draft_conf", _tbDraftConf != null ? _tbDraftConf.Text.Trim() : "0.60" },
                 { "deterministic", _cbDeterministic.Checked }
             };
         }
@@ -5390,6 +5469,10 @@ namespace StrataLauncher
                 if (f.Contains("expdec_down")) _cbExpdecDown.Checked = Convert.ToBoolean(f["expdec_down"]);
                 if (f.Contains("layer_major")) _cbLayerMajor.Checked = Convert.ToBoolean(f["layer_major"]);
                 if (f.Contains("sh_stream_off")) _cbShStreamOff.Checked = Convert.ToBoolean(f["sh_stream_off"]);
+                if (f.Contains("disable_sdma") && _cbDisableSdma != null) _cbDisableSdma.Checked = Convert.ToBoolean(f["disable_sdma"]);
+                if (f.Contains("draft_pack") && _tbDraftPack != null) _tbDraftPack.Text = Convert.ToString(f["draft_pack"]);
+                if (f.Contains("draft_conf") && _tbDraftConf != null) _tbDraftConf.Text = Convert.ToString(f["draft_conf"]);
+                if (f.Contains("draft_mode") && _cmbDraftMode != null && _cmbDraftMode.Items.Contains(Convert.ToString(f["draft_mode"]))) _cmbDraftMode.SelectedItem = Convert.ToString(f["draft_mode"]);
                 if (f.Contains("deterministic")) _cbDeterministic.Checked = Convert.ToBoolean(f["deterministic"]);
                 string preset = f.Contains("preset") ? Convert.ToString(f["preset"]) : "fast";
                 if (preset == "fast") ApplyPresetFast();

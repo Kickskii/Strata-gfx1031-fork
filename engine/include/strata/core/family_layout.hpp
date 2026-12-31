@@ -50,6 +50,12 @@ inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, i
     num("expert_count", g.n_expert);
     top_k = 10;
     num("expert_used_count", top_k);
+    if constexpr (kCompiledGeometry.n_expert_used == 16) {
+        if (family == strata::ModelFamily::Qwen4Exp && top_k == 8) {
+            std::fprintf(stderr, "[experiment] overriding qwen4exp.expert_used_count 8 -> 16\n");
+            top_k = 16;
+        }
+    }
     g.n_expert_used = top_k;
     num("expert_feed_forward_length", g.n_ff);
     num("expert_shared_feed_forward_length", g.n_ff_shexp);

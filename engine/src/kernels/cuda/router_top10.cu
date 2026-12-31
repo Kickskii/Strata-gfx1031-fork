@@ -65,10 +65,20 @@ namespace {
 
 constexpr int RT_MAX_THREADS = 512;
 
+/// EMNLP 2026 "Watch Your Norms" (arXiv:2612.13386): alpha = sum(top-k) / sum(top-base),
+/// so w_i = (p_i / sum_k) * alpha = p_i / sum_base.  STRATA_TOPK_NORM_BASE=0 selects naive sum_k renorm.
+inline int topk_norm_base(int k) {
+    static const int cfg = []() {
+        const char* v = std::getenv("STRATA_TOPK_NORM_BASE");
+        return (v && v[0]) ? std::atoi(v) : 8;
+    }();
+    return (cfg > 0 && cfg < k) ? cfg : k;
+}
+
 /// One BLOCK per token, so the reductions have somewhere to happen.  `n_tokens` is 1 in decode; the grid keeps
 /// the batch case working without a second code path.
 __global__ void router_top10_kernel(const float* __restrict__ logits, int n_tokens, int n_expert, int k,
-                                    int* __restrict__ ids, float* __restrict__ weights) {
+                                    int norm_base, int* __restrict__ ids, float* __restrict__ weights) {
     // **`s_taken` IS FIRST SO THE OTHER TWO KEEP THEIR ALIGNMENT WITHOUT AN OFFSET PARAMETER**, and `s_p`'s
     // existing `s_ex + n_expert` stays correct because it is relative to `s_ex`.  One byte per expert.
     extern __shared__ unsigned char s_raw[];
@@ -178,9 +188,11 @@ __global__ void router_top10_kernel(const float* __restrict__ logits, int n_toke
     __syncthreads();
 
     // ---- renormalise, with ggml's lower clamp.  Order preserved.
+    // norm_base < k applies alpha = sum(top-k)/sum(top-base) -> divide by sum(top-base).
     if (tid == 0) {
+        const int sn = (norm_base > 0 && norm_base < k) ? norm_base : k;
         double s = 0.0;
-        for (int i = 0; i < k; ++i) s += (double) weights[(size_t) t * k + i];
+        for (int i = 0; i < sn; ++i) s += (double) weights[(size_t) t * k + i];
         const double sc = fmax(s, 6.103515625e-05);       // 2**-14
         for (int i = 0; i < k; ++i)
             weights[(size_t) t * k + i] = (float) ((double) weights[(size_t) t * k + i] / sc);
@@ -282,7 +294,7 @@ __global__ void __launch_bounds__(64) router_top10_wave_kernel(const float* __re
 // kernel above.
 template <bool FORCE_SERIAL>
 __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n_tokens, int n_expert, int k,
-                                         int* __restrict__ ids, float* __restrict__ weights) {
+                                         int norm_base, int* __restrict__ ids, float* __restrict__ weights) {
     extern __shared__ unsigned char s_raw[];
     const size_t taken_bytes = ((size_t) n_expert + 15u) & ~(size_t) 15u;
     double* s_ex = (double*) (s_raw + taken_bytes);
@@ -363,8 +375,12 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
         nsel = i + 1;
     }
     if (nsel == k) {
+        const int sn = (norm_base > 0 && norm_base < k) ? norm_base : k;
         double s = 0.0;
-        for (int i = 0; i < k; ++i) s += (double) __shfl_sync(0xffffffffu, my_w, i);
+        for (int i = 0; i < k; ++i) {
+            const double wi = (double) __shfl_sync(0xffffffffu, my_w, i);
+            if (i < sn) s += wi;
+        }
         const double sc = fmax(s, 6.103515625e-05);       // 2**-14
         if (lane < k) {
             ids[(size_t) t * k + lane] = my_id;
@@ -377,8 +393,9 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
         __syncwarp();
 #endif
         if (lane == 0) {
+            const int sn = (norm_base > 0 && norm_base < k) ? norm_base : k;
             double s = 0.0;
-            for (int i = 0; i < k; ++i) s += (double) weights[(size_t) t * k + i];
+            for (int i = 0; i < sn; ++i) s += (double) weights[(size_t) t * k + i];
             const double sc = fmax(s, 6.103515625e-05);
             for (int i = 0; i < k; ++i)
                 weights[(size_t) t * k + i] = (float) ((double) weights[(size_t) t * k + i] / sc);
@@ -392,18 +409,19 @@ void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int*
     threads = (threads + 31) & ~31;
     const size_t taken_bytes = ((size_t) n_expert + 15u) & ~(size_t) 15u;
     const size_t smem = taken_bytes + (size_t) n_expert * sizeof(double) + (size_t) n_expert * sizeof(float);
+    const int norm_base = topk_norm_base(k);
     if (mode == 1) {
         router_top10_fast_kernel<false><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
-            logits, n_tokens, n_expert, k, ids, weights);
+            logits, n_tokens, n_expert, k, norm_base, ids, weights);
         return;
     }
     if (mode == 2) {
         router_top10_fast_kernel<true><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
-            logits, n_tokens, n_expert, k, ids, weights);
+            logits, n_tokens, n_expert, k, norm_base, ids, weights);
         return;
     }
     router_top10_kernel<<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
-        logits, n_tokens, n_expert, k, ids, weights);
+        logits, n_tokens, n_expert, k, norm_base, ids, weights);
 }
 #endif
 
@@ -500,7 +518,7 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
     const size_t smem =
         taken_bytes + (size_t) n_expert * sizeof(double) + (size_t) n_expert * sizeof(float);
     router_top10_kernel<<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
-        logits, n_tokens, n_expert, k, ids, weights);
+        logits, n_tokens, n_expert, k, topk_norm_base(k), ids, weights);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "router_top10 launch: %s\n", cudaGetErrorString(e));

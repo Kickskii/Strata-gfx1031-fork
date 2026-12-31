@@ -62,3 +62,24 @@ def test_switch_away_from_pinned_drafter(mode):
     assert drafting.apply(cfg, backend="cuda").drafter == mode
     assert "--draft-model" not in cfg["args"] and "--draft" not in cfg["args"]
     assert ("--mtp" in cfg["args"]) == (mode == "mtp")
+
+
+def test_qwen4_dflash2_unlocked_on_hip_gfx1031(tmp_path):
+    latin = tmp_path / "draft_vocab_latin.bin"
+    latin.write_bytes(bytes(4))
+    cfg = {
+        "arch": "qwen4exp_q4_lite",
+        "model_name": "qwen4-35b-a3b-ud-q2_k_xl",
+        "backend": "hip",
+        "drafting": "dflash2",
+        "args": ["--draft-model", "universal-stage1.pack", "--mtp", "mtp-rt-q4k"],
+        "user_args": [],
+    }
+    with mock.patch.object(drafting, "vocab_path", return_value=latin):
+        dec = drafting.apply(cfg, backend="hip", archs=["gfx1031"], data_dir=tmp_path)
+    assert dec.drafter == "dflash2"
+    args = cfg["args"]
+    assert args[args.index("--draft") + 1] == "dflash2"
+    assert args[args.index("--draft-model") + 1] == "universal-stage1.pack"
+    assert args[args.index("--mtp-draft-vocab") + 1] == str(latin)
+    assert "--mtp" not in args

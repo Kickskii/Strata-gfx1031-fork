@@ -6882,9 +6882,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     bool qkv16 = false, z16 = false;
                     if (!qkvz_cat_done) {
-                        if (!qkv_is_bf16 && pf_nowiden() && m.f16_io) m.gemm.keep_f16_next();
+#ifdef STRATA_WITH_LOOP
+                        const bool allow_nowiden = pf_nowiden() && !loop_on;
+#else
+                        const bool allow_nowiden = pf_nowiden();
+#endif
+                        if (!qkv_is_bf16 && allow_nowiden && m.f16_io) m.gemm.keep_f16_next();
                         if (!qkv_is_bf16 && !native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err, 0, 0, m.mixed_bf)) return false;
-                        qkv16 = !qkv_is_bf16 && pf_nowiden() && m.gemm.kept_f16();
+                        qkv16 = !qkv_is_bf16 && allow_nowiden && m.gemm.kept_f16();
 #ifdef STRATA_WITH_LOOP
                         if (loop_on) {
                             if (qkv16) { widen16_rows(m.qkv, C, C, T, m.cs); qkv16 = false; }
@@ -6894,14 +6899,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (z_side) {
                             cudaEventRecord(m.sh_fork2, m.cs);
                             cudaStreamWaitEvent(m.sh_s, m.sh_fork2, 0);
-                            if (pf_nowiden() && m.f16_io) m.gemm_sh.keep_f16_next();
+                            if (allow_nowiden && m.f16_io) m.gemm_sh.keep_f16_next();
                             if (!native_proj(m.gemm_sh, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
-                            z16 = pf_nowiden() && m.gemm_sh.kept_f16();
+                            z16 = allow_nowiden && m.gemm_sh.kept_f16();
                             cudaEventRecord(m.sh_join2, m.sh_s);
                         } else if (!z_is_bf16 && do_z) {
-                            if (pf_nowiden() && m.f16_io) m.gemm.keep_f16_next();
+                            if (allow_nowiden && m.f16_io) m.gemm.keep_f16_next();
                             if (!native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
-                            z16 = pf_nowiden() && m.gemm.kept_f16();
+                            z16 = allow_nowiden && m.gemm.kept_f16();
                         }
                     }
 #ifdef STRATA_WITH_LOOP

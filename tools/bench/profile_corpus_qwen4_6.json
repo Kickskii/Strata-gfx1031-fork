@@ -1,0 +1,8 @@
+[
+  {"d": "code", "p": "Write a clean Python implementation of an LRU cache with TTL expiration using collections.OrderedDict, plus unit tests covering eviction and expiry."},
+  {"d": "json", "p": "Output a JSON array of 40 products with keys id, sku, name, category, price_usd, in_stock, rating, tags. No prose."},
+  {"d": "math", "p": "Solve step by step: A tank is filled by pipe A in 6 hours and pipe B in 8 hours, and drained by pipe C in 12 hours. If all three open together, how long to fill the tank? Then verify by computing each pipe's fraction."},
+  {"d": "multi", "p": "Compare REST, gRPC, and GraphQL in English, then summarize the key tradeoff in one paragraph each in Spanish, French, and German."},
+  {"d": "prose", "p": "Write a vivid historical essay about the Bronze Age collapse and how trade networks, migration, and drought interacted across the eastern Mediterranean."},
+  {"d": "systems", "p": "Explain how virtual memory, page tables, TLBs, and copy-on-write fork work in a modern OS kernel, with concrete examples."}
+]

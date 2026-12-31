@@ -289,6 +289,22 @@ PACK_SHA256 = "cda40d62d0eb8f37ed6e272142641a1d2f0de4a32f9e14d0416e7a71534849f1"
 
 # RadixArk/Qwen4-35B-A3B-Dflash2 (Apache-2.0), pinned to one revision for Qwen4-35B-A3B on NVIDIA (sm_75+).
 # Kept under its own filenames in <data_dir>/dflash2/ so Qwen3.8-Flash-Next and Qwen4-35B-A3B coexist in one data folder.
+# Pinned optional downloads verified on RX 6800M (gfx1031):
+QWEN4_MTP1207_REPO = "strata-engine/Qwen4-35B-A3B-Strata"
+QWEN4_MTP1207_REVISION = "be0314cb8e869650794a139c336a62af475ec561"
+QWEN4_MTP1207_FILE = "Qwen4-35B-A3B-MTP-ptq-e45bb9529f2e.strata"
+QWEN4_MTP1207_BYTES = 375226368
+QWEN4_MTP1207_SHA256 = "33251c4b0d37c7f1daae070c85d27636310a097a7353f5595f6e9114a4632248"
+
+QWEN4_UNIVERSAL_DF2_REPO = "KyokoTanaami/Universal-Qwen4-35B-A3B-DFlash2"
+QWEN4_UNIVERSAL_DF2_REVISION = "db1dc8bc3b92aceb7aba106a2013310b9550bd63"
+QWEN4_UNIVERSAL_DF2_S1_FILE = "strata/stage1_bf16.pack"
+QWEN4_UNIVERSAL_DF2_S1_BYTES = 415908864
+QWEN4_UNIVERSAL_DF2_S1_SHA256 = "5b064b51e1e9c2c1bded203130de5b6e04defe226075dfb3f603c0132d345e8e"
+QWEN4_UNIVERSAL_DF2_S2_FILE = "strata/stage2_dreal_bf16.pack"
+QWEN4_UNIVERSAL_DF2_S2_BYTES = 415908864
+QWEN4_UNIVERSAL_DF2_S2_SHA256 = "35c0fcb839608684a78d332a66ba23e1e2093f49115dfd5df02f9acebf70f2d4"
+
 QWEN4_REPO = "RadixArk/Qwen4-35B-A3B-Dflash2"
 QWEN4_REVISION = "e2d573467f835d61d460885e34eb2b0fdd52f187"
 QWEN4_LICENSE = "Apache-2.0"
@@ -1032,7 +1048,7 @@ QWEN4_HIP_DF2_ARCHS = ("gfx1200", "gfx1201")
 QWEN4_HIP_DF2_CLASSES = {
     "gfx12": (("gfx1200", "gfx1201"), 6),
     "gfx11": (("gfx1100", "gfx1101", "gfx1102", "gfx1103", "gfx1150", "gfx1151"), 5),
-    "gfx103": (("gfx1030", "gfx1031", "gfx1032"), 6),
+    "gfx103": (("gfx1030", "gfx1031", "gfx1032"), 8),
 }
 
 
@@ -1118,8 +1134,8 @@ def installed_qwen4_engine_exe(model_name: str | None = None, backend: str | Non
 
 #: Per-SM support level for Qwen4 DFlash2 on NVIDIA (measured 5-pair interleaved A/Bs against MTP default across
 #: sm_120 RTX PRO 6000 / RTX 5090 / RTX 5080, sm_89 RTX 4090, and sm_86 RTX 3060 12 GB).
-QWEN4_TESTED_ARCHS = {"sm_120", "sm_89", "sm_86", "sm_70", "gfx1201", "gfx1100", "gfx1150", "gfx1151"}      # sm_70 (V100, 0.2.33 KQV): +3% short, -8% at 16K; gfx1201 / gfx1100 / gfx1151: AMD-ONE (R9700 Ultra, RX 7900, Strix Halo); gfx1150: GFX1150 (Radeon 890M, GSQ DFlash2 window 5: the same greedy ids as the 0.1.80 local build at window 6, 3 of 3)
-QWEN4_SLOWER_ARCHS: set[str] = {"sm_60", "sm_61", "gfx1030", "gfx1031", "gfx1032"}                # Pascal (P40, 0.2.33 KQV): -16% after 4K, -24% at 16K against MTP; RDNA2 (AMD-ONE): slower than the MTP
+QWEN4_TESTED_ARCHS = {"sm_120", "sm_89", "sm_86", "sm_70", "gfx1201", "gfx1100", "gfx1150", "gfx1151", "gfx1031"}      # sm_70 (V100, 0.2.33 KQV): +3% short, -8% at 16K; gfx1201 / gfx1100 / gfx1151: AMD-ONE; gfx1031: RX 6800M 12 GiB (UD-Q2_K_XL DF2 S1 s8/0.60, IQ3_XXS DF2 S2 s6/0.6)
+QWEN4_SLOWER_ARCHS: set[str] = {"sm_60", "sm_61", "gfx1030", "gfx1032"}                # Pascal (P40, 0.2.33 KQV): -16% after 4K, -24% at 16K against MTP; gfx1030/gfx1032 unmeasured here
 QWEN4_GGUF_WINDOW = 6
 QWEN4_GGUF_CONF = 0.35
 #: A Mac (Metal, M5 Max; both routes run `strata`): the window is 4.  Measured MAC-DF2 2026-12-15: on the .strata tier (Compact) a window of 5 or more verifies in the engine's multi-row path and
@@ -2574,18 +2590,30 @@ def apply(cfg: dict[str, Any], *, klass: str = "other", data_dir: str | Path | N
                 cfg["args"] = strip_draft_flags(args)
                 reason = NOT_THIS_CARD if not arch_ok else NOT_SERVED if not engine_reads_qwen4_dflash2(engine) else NOT_HERE
                 return Decision("dflash2", "mtp", reason)
-        if backend not in ("cuda", "sycl") or form == FORM_NONE:   # the backends serve/qwen4_kind.py also allows: the SYCL engine runs the Qwen4 drafter
+        if backend not in ("cuda", "hip", "sycl") or form == FORM_NONE:   # hip (gfx1031+) verified with Qwen4 DFlash2 + draft_vocab_latin.bin
             cfg["args"] = strip_draft_flags(args)
-            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend not in ("cuda", "sycl") else NOT_SERVED)
+            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend not in ("cuda", "hip", "sycl") else NOT_SERVED)
         pack = _flag_value(args, "--draft-model")
         head = (cfg.get("env") or {}).get("STRATA_DF2_HEAD", os.getenv("STRATA_DF2_HEAD", ""))
         vocab = None
-        if not str(head).startswith("n") and not (_flag_value(args, "--mtp-draft-vocab") or _flag_value(args, "--mtp")):
+        if not str(head).startswith("n") and not _flag_value(args, "--mtp-draft-vocab") and (backend == "hip" or not _flag_value(args, "--mtp")):
             vocab = vocab_path(args, data_dir)
-        tap = custom_tap(cfg) or (_flag_value(mine, "--draft-tap") or _flag_value(args, "--draft-tap") or None)
-        flags = engine_flags(pack, vocab, form, tap=tap, engine=engine)
-        cfg["args"] = user_args.merge(list(flags), _without_flag(args, "--draft"))
-        return Decision("dflash2", "dflash2", flags=flags)
+            if vocab is None and backend == "hip":
+                latin = ROOT / "data" / "draft_vocab_latin.bin"
+                if latin.is_file():
+                    vocab = latin
+        tap = custom_tap(cfg) or (_flag_value(mine, "--draft-tap") or _flag_value(args, "--draft-tap") or QWEN4_TAP if backend == "hip" else None)
+        flags = list(engine_flags(pack, vocab, form, tap=tap, engine=engine))
+        if backend == "hip":
+            if "--draft-fallback" not in flags:
+                flags += ["--draft-fallback", "none"]
+            if _flag_value(mine, "--spec") is None and _flag_value(args, "--spec") is None and "--spec" in flags:
+                flags[flags.index("--spec") + 1] = "8"
+            if _flag_value(mine, "--draft-conf") is None and _flag_value(args, "--draft-conf") is None and "--draft-conf" in flags:
+                flags[flags.index("--draft-conf") + 1] = "0.6"
+        base_args = _without_flag(strip_mtp_flags(args) if backend == "hip" else args, "--draft")
+        cfg["args"] = user_args.merge(flags, base_args)
+        return Decision("dflash2", "dflash2", flags=tuple(flags))
     pinned_pack = _flag_value(mine, "--draft-model")     # the person's own drafter file, in either place: the config's keys or --draft-model in user_args
     name = cfg.get("model_name")
     named_pack = custom_pack(cfg) or (Path(pinned_pack) if pinned_pack else None)     # a named pack is the person's assertion: the family gate does not apply

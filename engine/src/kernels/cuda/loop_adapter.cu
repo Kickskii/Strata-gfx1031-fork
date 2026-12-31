@@ -245,6 +245,8 @@ struct CrossPassMixerStepDev {
 struct LoopAdapterStore {
     bool ready = false;
     int device = -1;
+    bool s_hat_rms = false;
+    bool delta_rms = false;
     cublasHandle_t blas = nullptr;
     std::vector<void*> dev_allocs;
     WorkspaceEntryDev we;
@@ -586,6 +588,73 @@ __global__ void mixer_combine_delta_kernel(const float* __restrict__ x, const fl
     const size_t idx = (size_t) t * (size_t) hc_dim + (size_t) j;
     const float xv = x[idx];
     R_out[idx] = xv + dk_eff[j] * xv + g_eff[j] * delta[idx];
+}
+
+// Compute delta[t, o] = sum_r tmp[t, r] * b[o, r] (for non-cuBLAS alesha-v3 RMS-matched combine)
+__global__ void v22_proj_b_kernel(const float* __restrict__ tmp, const float* __restrict__ b,
+                                  float* __restrict__ delta, int out_dim, int rank) {
+    const int o = blockIdx.x * blockDim.x + threadIdx.x;
+    const int t = blockIdx.y;
+    if (o >= out_dim) return;
+    const float* tr = tmp + (size_t) t * (size_t) rank;
+    const float* br = b + (size_t) o * (size_t) rank;
+    float acc = 0.0f;
+    for (int r = 0; r < rank; ++r) acc += tr[r] * br[r];
+    delta[(size_t) t * (size_t) out_dim + (size_t) o] = acc;
+}
+
+// Exact alesha-v3 v2.2 per-stream RMS-matched combine (matches aiordanescu/Strata q4_loop.cu:250-279)
+//   ENTRY: out = b + g1 * (ns * sh - b) + g2 * d * ds
+//   MIXER: out = b + g1 * b + g2 * d * ds
+//   sh = rms(b) / rms(ns) when s_hat_rms else rms(b); ds = rms(b) / rms(d) when delta_rms else 1.0f
+template <bool ENTRY>
+__global__ void v22_stream_combine_kernel(const float* base, const float* __restrict__ ns,
+                                          const float* __restrict__ d, const float* __restrict__ g1,
+                                          const float* __restrict__ g2, float* out, int n_embd, int hc,
+                                          int s_hat_rms, int delta_rms, float eps) {
+    __shared__ float sm[8];
+    const int c = blockIdx.x;
+    const int t = blockIdx.y;
+    const int tid = threadIdx.x;
+    const size_t off = ((size_t) t * (size_t) hc + (size_t) c) * (size_t) n_embd;
+    float sb = 0.0f, sn = 0.0f, sd = 0.0f;
+    for (int i = tid; i < n_embd; i += blockDim.x) {
+        const float bv = base[off + i], dv = d[off + i];
+        sb += bv * bv;
+        sd += dv * dv;
+        if constexpr (ENTRY) { const float nv = ns[off + i]; sn += nv * nv; }
+    }
+    const int warp = tid >> 5, lane = tid & 31;
+    sb = warp_sum_f(sb); sd = warp_sum_f(sd);
+    if constexpr (ENTRY) sn = warp_sum_f(sn);
+    if (lane == 0) sm[warp] = sb;
+    __syncthreads();
+    if (warp == 0) { float v = (lane < 8) ? sm[lane] : 0.0f; v = warp_sum_f(v); if (lane == 0) sm[0] = v; }
+    __syncthreads();
+    sb = sm[0];
+    if (lane == 0) sm[warp] = sd;
+    __syncthreads();
+    if (warp == 0) { float v = (lane < 8) ? sm[lane] : 0.0f; v = warp_sum_f(v); if (lane == 0) sm[0] = v; }
+    __syncthreads();
+    sd = sm[0];
+    if constexpr (ENTRY) {
+        if (lane == 0) sm[warp] = sn;
+        __syncthreads();
+        if (warp == 0) { float v = (lane < 8) ? sm[lane] : 0.0f; v = warp_sum_f(v); if (lane == 0) sm[0] = v; }
+        __syncthreads();
+        sn = sm[0];
+    }
+    const float inv_n = 1.0f / (float) n_embd;
+    const float rb = sqrtf(sb * inv_n + eps);
+    const float sh = ENTRY ? (s_hat_rms ? rb / sqrtf(sn * inv_n + eps) : rb) : 0.0f;
+    const float ds = delta_rms ? rb / sqrtf(sd * inv_n + eps) : 1.0f;
+    for (int i = tid; i < n_embd; i += blockDim.x) {
+        const size_t idx = off + i;
+        const int j = c * n_embd + i;
+        const float bv = base[idx];
+        if constexpr (ENTRY) out[idx] = bv + g1[j] * (ns[idx] * sh - bv) + g2[j] * d[idx] * ds;
+        else out[idx] = bv + g1[j] * bv + g2[j] * d[idx] * ds;
+    }
 }
 
 // GDN alpha/beta epilogue: gate = softplus(alpha + dt) * ssm_a; beta = sigmoid(beta)
@@ -991,10 +1060,15 @@ bool upload_dual_parts(LoopAdapterStore& st, const std::map<std::string, HostTen
     return true;
 }
 
+bool g_v22_s_hat_rms = false;
+bool g_v22_delta_rms = false;
+
 bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, HostTensor>& tensors, LoopAdapter& cfg,
                      bool per_pass_cond, std::string& err) {
     st.reset();
     st.device = dev;
+    st.s_hat_rms = g_v22_s_hat_rms;
+    st.delta_rms = g_v22_delta_rms;
     if (cfg.dual_coda) {
         int total_hooks = 0, max_in_dim = (int) cfg.n_embd;
         if (!upload_dual_parts(st, tensors, cfg, total_hooks, max_in_dim, err)) { st.reset(); return false; }
@@ -1066,6 +1140,7 @@ bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, 
                 }
             }
             for (float& v : gs) v = std::tanh(v);
+            if (st.delta_rms) for (float& v : gm) v = std::tanh(v);
             st.we.gs_eff[(size_t) p_idx] = st.upload_f32(gs, err);
             st.we.gm_eff[(size_t) p_idx] = st.upload_f32(gm, err);
             if (!st.we.gs_eff[(size_t) p_idx] || !st.we.gm_eff[(size_t) p_idx]) {
@@ -1075,16 +1150,19 @@ bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, 
         }
     }
 
-    // 2. CrossPassMixers [core_len]
+    // 2. CrossPassMixers [core_len] (sparse alesha-v3 v2.2 checkpoints only store active mixer_layers, e.g. 3/7/11/15)
     st.mixers.resize((size_t) core_len);
+    int n_mixers = 0;
     for (int i = 0; i < core_len; ++i) {
         const std::string pfx = "core_steps." + std::to_string(i) + ".mixer.";
+        if (tensors.find(pfx + "norm.weight") == tensors.end()) continue;
         const HostTensor* nw = req(pfx + "norm.weight");
         const HostTensor* ma = req(pfx + "mix_a");
         const HostTensor* mb = req(pfx + "mix_b");
         const HostTensor* gm = req(pfx + "gamma");
         const HostTensor* dk = req(pfx + "delta_kappa");
         if (!nw || !ma || !mb || !gm || !dk) { st.reset(); return false; }
+        ++n_mixers;
         if ((int64_t) nw->data.size() != cfg.hc_dim || ma->shape.size() != 2 || ma->shape[1] != cfg.hc_dim ||
             mb->shape.size() != 2 || mb->shape[0] != cfg.hc_dim || mb->shape[1] != ma->shape[0]) {
             err = "loop_adapter: mixer shape mismatch at core step " + std::to_string(i);
@@ -1120,10 +1198,19 @@ bool upload_to_store(LoopAdapterStore& st, int dev, const std::map<std::string, 
                                       it_dr->second.data[(size_t) ri * (size_t) cfg.hc_dim + (size_t) j];
                 }
             }
+            if (st.delta_rms) {
+                for (float& v : gv) v = std::tanh(v);
+                for (float& v : dv) v = std::tanh(v);
+            }
             mx.g_eff[(size_t) p_idx] = st.upload_f32(gv, err);
             mx.dk_eff[(size_t) p_idx] = st.upload_f32(dv, err);
             if (!mx.g_eff[(size_t) p_idx] || !mx.dk_eff[(size_t) p_idx]) { st.reset(); return false; }
         }
+    }
+    if (n_mixers == 0) {
+        err = "loop_adapter: no core_steps.*.mixer.norm.weight tensors found";
+        st.reset();
+        return false;
     }
 
     // 3. Core per-pass LoRAs
@@ -1250,21 +1337,24 @@ bool loop_adapter_load(const std::string& safetensors_path, int num_passes, floa
             std::string jtxt((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
             JsonVal jroot;
             if (parse_json(jtxt, jroot) && jroot.type == JsonVal::kObj) {
+                const JsonVal* jcfg = &jroot;
+                auto it_lc = jroot.obj.find("loop_config");
+                if (it_lc != jroot.obj.end() && it_lc->second.type == JsonVal::kObj) jcfg = &it_lc->second;
                 auto get_int = [&](const char* k, int& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kNum) dst = (int) it->second.num;
+                    auto it = jcfg->obj.find(k);
+                    if (it != jcfg->obj.end() && it->second.type == JsonVal::kNum) dst = (int) it->second.num;
                 };
                 auto get_flt = [&](const char* k, float& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kNum) dst = (float) it->second.num;
+                    auto it = jcfg->obj.find(k);
+                    if (it != jcfg->obj.end() && it->second.type == JsonVal::kNum) dst = (float) it->second.num;
                 };
                 auto get_bool = [&](const char* k, bool& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kBool) dst = it->second.b;
+                    auto it = jcfg->obj.find(k);
+                    if (it != jcfg->obj.end() && it->second.type == JsonVal::kBool) dst = it->second.b;
                 };
                 auto get_str = [&](const char* k, std::string& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kStr) dst = it->second.str;
+                    auto it = jcfg->obj.find(k);
+                    if (it != jcfg->obj.end() && it->second.type == JsonVal::kStr) dst = it->second.str;
                 };
                 get_int("core_start", cfg.core_start);
                 get_int("core_end", cfg.core_end);
@@ -1273,6 +1363,10 @@ bool loop_adapter_load(const std::string& safetensors_path, int num_passes, floa
                 get_flt("lora_alpha", cfg.lora_alpha);
                 get_bool("per_pass_conditioning", per_pass_cond);
                 get_str("mode", cfg.mode);
+                std::string s_hat_mode;
+                get_str("s_hat_mode", s_hat_mode);
+                g_v22_s_hat_rms = (s_hat_mode == "rms_match");
+                get_bool("delta_rms_match", g_v22_delta_rms);
             }
         }
     }
@@ -1615,15 +1709,29 @@ void loop_workspace_entry(const float* anchor, const float* m_prev, float* R_out
             // Reuse st.d_ws_na as delta [nt, hc_dim] = tmp @ entry_b^T
             cublasSgemm(st.blas, CUBLAS_OP_T, CUBLAS_OP_N, hc_dim, nt, rank, &one, st.we.entry_b, rank, st.d_lora_tmp,
                         rank, &zero, st.d_ws_na, hc_dim);
-            workspace_combine_delta_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
-                a_ptr, st.d_ws_ns, st.d_ws_rms, st.d_ws_na, st.we.gs_eff[(size_t) pass_idx],
-                st.we.gm_eff[(size_t) pass_idx], o_ptr, n_embd, hc, hc_dim);
+            if (st.s_hat_rms || st.delta_rms) {
+                v22_stream_combine_kernel<true><<<dim3((unsigned) hc, (unsigned) nt), 256, 0, cs>>>(
+                    a_ptr, st.d_ws_ns, st.d_ws_na, st.we.gs_eff[(size_t) pass_idx], st.we.gm_eff[(size_t) pass_idx],
+                    o_ptr, n_embd, hc, st.s_hat_rms ? 1 : 0, st.delta_rms ? 1 : 0, kRmsEps);
+            } else {
+                workspace_combine_delta_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    a_ptr, st.d_ws_ns, st.d_ws_rms, st.d_ws_na, st.we.gs_eff[(size_t) pass_idx],
+                    st.we.gm_eff[(size_t) pass_idx], o_ptr, n_embd, hc, hc_dim);
+            }
         } else {
             workspace_proj_a_kernel<<<dim3((unsigned) rank, (unsigned) nt), 256, 0, cs>>>(
                 st.d_ws_ns, st.d_ws_na, st.we.entry_a, st.d_lora_tmp, hc_dim, rank);
-            workspace_combine_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
-                a_ptr, st.d_ws_ns, st.d_ws_rms, st.d_lora_tmp, st.we.entry_b, st.we.gs_eff[(size_t) pass_idx],
-                st.we.gm_eff[(size_t) pass_idx], o_ptr, n_embd, hc, hc_dim, rank);
+            if (st.s_hat_rms || st.delta_rms) {
+                v22_proj_b_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    st.d_lora_tmp, st.we.entry_b, st.d_ws_na, hc_dim, rank);
+                v22_stream_combine_kernel<true><<<dim3((unsigned) hc, (unsigned) nt), 256, 0, cs>>>(
+                    a_ptr, st.d_ws_ns, st.d_ws_na, st.we.gs_eff[(size_t) pass_idx], st.we.gm_eff[(size_t) pass_idx],
+                    o_ptr, n_embd, hc, st.s_hat_rms ? 1 : 0, st.delta_rms ? 1 : 0, kRmsEps);
+            } else {
+                workspace_combine_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    a_ptr, st.d_ws_ns, st.d_ws_rms, st.d_lora_tmp, st.we.entry_b, st.we.gs_eff[(size_t) pass_idx],
+                    st.we.gm_eff[(size_t) pass_idx], o_ptr, n_embd, hc, hc_dim, rank);
+            }
         }
     }
 }
@@ -1636,6 +1744,7 @@ void loop_cross_pass_mixer(const float* x, const float* m_prev, float* R_out, in
     if (!st.ready) return;
     cudaStream_t cs = static_cast<cudaStream_t>(stream);
     const auto& mx = st.mixers[(size_t) core_step];
+    if (!mx.norm_w) return;
     const int hc_dim = (int) la.hc_dim;
     const int n_embd = (int) la.n_embd;
     const int hc = (int) la.hc;
@@ -1685,14 +1794,28 @@ void loop_cross_pass_mixer(const float* x, const float* m_prev, float* R_out, in
                         hc_dim, &zero, st.d_lora_tmp, rank);
             cublasSgemm(st.blas, CUBLAS_OP_T, CUBLAS_OP_N, hc_dim, nt, rank, &one, mx.mix_b, rank, st.d_lora_tmp, rank,
                         &zero, st.d_ws_na, hc_dim);
-            mixer_combine_delta_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
-                x_ptr, st.d_ws_na, mx.g_eff[(size_t) pass_idx], mx.dk_eff[(size_t) pass_idx], o_ptr, hc_dim);
+            if (st.delta_rms) {
+                v22_stream_combine_kernel<false><<<dim3((unsigned) hc, (unsigned) nt), 256, 0, cs>>>(
+                    x_ptr, nullptr, st.d_ws_na, mx.dk_eff[(size_t) pass_idx], mx.g_eff[(size_t) pass_idx],
+                    o_ptr, n_embd, hc, 0, 1, kRmsEps);
+            } else {
+                mixer_combine_delta_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    x_ptr, st.d_ws_na, mx.g_eff[(size_t) pass_idx], mx.dk_eff[(size_t) pass_idx], o_ptr, hc_dim);
+            }
         } else {
             lora_proj_a_f32_kernel<<<dim3((unsigned) rank, (unsigned) nt), 256, 0, cs>>>(
                 st.d_ws_ns, hc_dim, mx.mix_a, st.d_lora_tmp, hc_dim, rank);
-            mixer_combine_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
-                x_ptr, st.d_lora_tmp, mx.mix_b, mx.g_eff[(size_t) pass_idx], mx.dk_eff[(size_t) pass_idx], o_ptr,
-                hc_dim, rank);
+            if (st.delta_rms) {
+                v22_proj_b_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    st.d_lora_tmp, mx.mix_b, st.d_ws_na, hc_dim, rank);
+                v22_stream_combine_kernel<false><<<dim3((unsigned) hc, (unsigned) nt), 256, 0, cs>>>(
+                    x_ptr, nullptr, st.d_ws_na, mx.dk_eff[(size_t) pass_idx], mx.g_eff[(size_t) pass_idx],
+                    o_ptr, n_embd, hc, 0, 1, kRmsEps);
+            } else {
+                mixer_combine_kernel<<<dim3((unsigned) ((hc_dim + 255) / 256), (unsigned) nt), 256, 0, cs>>>(
+                    x_ptr, st.d_lora_tmp, mx.mix_b, mx.g_eff[(size_t) pass_idx], mx.dk_eff[(size_t) pass_idx], o_ptr,
+                    hc_dim, rank);
+            }
         }
     }
 }

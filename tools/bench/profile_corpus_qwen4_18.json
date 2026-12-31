@@ -1,0 +1,20 @@
+[
+  {"d": "code", "p": "Write a clean Python implementation of an LRU cache with TTL expiration using collections.OrderedDict, plus unit tests covering eviction and expiry."},
+  {"d": "json", "p": "Output a JSON array of 40 products with keys id, sku, name, category, price_usd, in_stock, rating, tags. No prose."},
+  {"d": "math", "p": "Solve step by step: A tank is filled by pipe A in 6 hours and pipe B in 8 hours, and drained by pipe C in 12 hours. If all three open together, how long to fill the tank? Then verify by computing each pipe's fraction."},
+  {"d": "multi", "p": "Compare REST, gRPC, and GraphQL in English, then summarize the key tradeoff in one paragraph each in Spanish, French, and German."},
+  {"d": "prose", "p": "Write a vivid historical essay about the Bronze Age collapse and how trade networks, migration, and drought interacted across the eastern Mediterranean."},
+  {"d": "systems", "p": "Explain how virtual memory, page tables, TLBs, and copy-on-write fork work in a modern OS kernel, with concrete examples."},
+  {"d": "typescript", "p": "Write a TypeScript generic React hook useDebouncedQuery<T> that cancels stale AbortController requests, caches results by key, and handles error states cleanly. Include types and a brief usage example."},
+  {"d": "rust_sys", "p": "Implement a lock-free bounded SPSC ring buffer in Rust using AtomicUsize with Acquire/Release ordering and MaybeUninit. Explain why each memory ordering is sufficient and where false sharing can occur."},
+  {"d": "sql_design", "p": "Design a PostgreSQL schema and indexed queries for a multi-tenant time-series metrics store with hourly rollups, retention pruning, and tenant isolation. Explain the composite index column ordering."},
+  {"d": "devops_sh", "p": "Write a defensive Bash deployment script that validates checksums, performs an atomic symlink swap, runs a health-check loop with exponential backoff, and rolls back automatically on failure."},
+  {"d": "debug_trace", "p": "Diagnose this production crash and give the exact fix: asyncio.CancelledError leaves a pooled psycopg connection in INTRANS state, causing subsequent requests to fail with InFailedSqlTransaction. Show the fixed context manager."},
+  {"d": "tool_agent", "p": "You have tools search_docs(query), read_file(path, start, end), and apply_patch(diff). Plan and emit a sequence of strict JSON tool calls to locate where auth middleware refreshes JWTs and fix an off-by-one expiry check."},
+  {"d": "spanish", "p": "Explica paso a paso como funciona la atencion con cache KV paginada en modelos de lenguaje grandes y que compromisos existen entre latencia, ancho de banda de memoria y precision al cuantizar el cache a 4 bits."},
+  {"d": "hip_kernel", "p": "Write a Wave32 HIP/CUDA kernel for fused RMSNorm + residual add + int8 per-row quantization over hidden size 2048 using warp shuffle reductions. Discuss register pressure and bank conflicts."},
+  {"d": "physics", "p": "A 2.5 kg block slides down a 32-degree incline with kinetic friction coefficient 0.22 and compresses a spring (k = 450 N/m) at the bottom after traveling 1.8 m. Find the maximum compression step by step."},
+  {"d": "fiction", "p": "Write an atmospheric opening scene of a sci-fi novella set aboard a drifting orbital relay station where the lone archivist notices an unexplained drift in the pulsar timing clock."},
+  {"d": "extract", "p": "Extract all entities, deadlines, risks, and action items from this memo into a clean structured Markdown table: \"Q3 migration freezes schema on May 14; Atlas team owns backfill by May 28; rollback window is 4 hours; risk: replication lag above 200ms during peak EU traffic.\""},
+  {"d": "logic_proof", "p": "Prove by strong induction that every integer n >= 12 can be written as 4a + 5b for non-negative integers a, b. State the base cases clearly and verify the inductive step."}
+]

@@ -10221,7 +10221,9 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         } else if (strata::core::rdna23_active() || strata::core::r9700_q4_active()) {
 #if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
         static const bool exp_iq2s = [] { const char* v = std::getenv("STRATA_EXP_IQ2S"); return v && v[0] == '1'; }();
-        const bool small_iq3 = L.gu_type == 18 ? cap_entries <= 10 : L.gu_type == 21 && cap_entries <= 20;
+        static const int small_iq3_xxs = [] { const char* v = std::getenv("STRATA_SMALL_IQ3_XXS"); return v ? std::atoi(v) : 10; }();
+        static const int small_iq3_s = [] { const char* v = std::getenv("STRATA_SMALL_IQ3_S"); return v ? std::atoi(v) : 20; }();
+        const bool small_iq3 = L.gu_type == 18 ? cap_entries <= small_iq3_xxs : L.gu_type == 21 && cap_entries <= small_iq3_s;
         if (exp_iq2s && !small_iq3 && (L.gu_type == 22 || L.gu_type == 18 || L.gu_type == 21)) {
             switch (L.gu_type) {
                 case 18: native_gu_iq2s_kernel<18><<<gl, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, hq); break;

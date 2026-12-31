@@ -50,6 +50,7 @@ if exist "%HERE%\assets\notensorstrata.ico" set ICON_ARG=/win32icon:"%HERE%\asse
     "%HERE%\src\GettingStartedScreen.cs" ^
     "%HERE%\src\GettingStartedScreenPaint.cs" ^
     "%HERE%\src\ShareCardAndBench.cs" ^
+    "%HERE%\src\Phase1Setup.cs" ^
     "%HERE%\src\LaunchedScreen.cs" || exit /b %ERRORLEVEL%
 
 echo Built "%ROOT%\bin\StrataLauncher.exe" successfully.

@@ -34,8 +34,17 @@ def load_tokenizer(tdir):
     toks = [None] * len(vocab)
     for t, i in vocab.items():
         toks[i] = t
-    return ST.Tokenizer(toks, (tdir / "merges.txt").read_text(encoding="utf-8").split("\n"),
-                        json.loads((tdir / "token_type.json").read_text()))
+    merges = [m for m in (tdir / "merges.txt").read_text(encoding="utf-8").split("\n") if m]
+    types = json.loads((tdir / "token_type.json").read_text(encoding="utf-8"))
+    tcfg = {}
+    tcfg_path = tdir / "tokenizer.json"
+    if tcfg_path.is_file():
+        try:
+            tcfg = json.loads(tcfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tcfg = {}
+    return ST.Tokenizer(toks, merges, types, tcfg.get("pre") or "qwen35",
+                        tcfg.get("special_ids") or None, normalizer=tcfg.get("normalizer"))
 
 
 def drop(args, flag, with_value=False):
@@ -64,6 +73,9 @@ def main():
     only = {int(x) for x in a.only.split(",")} if a.only else None
     env0 = dict(os.environ)
     env0.update({k: str(v) for k, v in cfg.get("env", {}).items()})
+    lib_dirs = [str(d) for d in (cfg.get("lib_dirs") or []) if d]
+    if lib_dirs:
+        env0["PATH"] = os.pathsep.join(lib_dirs + [env0.get("PATH", "")])
     for n, c in enumerate(corpus):
         if only is not None and n not in only:
             continue
