@@ -93,3 +93,28 @@ cmake --build build-0196-gfx1031 --target strata strata-device
 
 - `STRATA_SELECT_SIMT=2` was slightly slower than `SIMT=1` at every depth (`-2.8` to `-14.4 tok/s`), so `STRATA_SELECT_SIMT=1` stays default.
 - At `512K` (`497,333` tokens), Turn 2 cached `200`-token decode read `971.2 MiB` from pinned host RAM (`86.55%` KV VRAM hit, `80.3%` expert hit, `100/165` drafts accepted) and still hit `needle_ok=True` (`58.6 tok/s` vs `60.9 tok/s` before `LM=1`, within draft/hit variance).
+
+---
+
+## Phase 1 Update (`fork/main` `1497df055`, 2027-01-01)
+
+Full experiment logs and raw benchmarks: **[`docs/experiments/README.md`](experiments/README.md)** and **[`docs/experiments/2027-01-01-phase1-wins-summary.md`](experiments/2027-01-01-phase1-wins-summary.md)**.
+
+### Merged Engine & Control Changes (`q4_lite.hpp` stays at `g.n_expert_used = 8;`)
+- **Titus `v2.2` loop adapter (`loop_adapter.cu`):** ported `v2.2` RMS-matched mixer math, sparse `alesha-v3` mixers, and nested `"loop_config"` JSON parsing.
+- **Root-cause `#879` loop NaN fix (`prefill.cpp`):** guarded `STRATA_PF_NOWIDEN` with `!loop_on` under `#ifdef STRATA_WITH_LOOP` (`allow_nowiden = pf_nowiden() && !loop_on`).
+- **`STRATA_TOPK_NORM_BASE` & `STRATA_SMALL_IQ3_*`:** router norm scaling support across 5 files (zero impact on `k=8`) and runtime knob in `iq_kernels.cu` (defaults `10/20`).
+- **16 MiB Windows stack reserve (`strata_gpu_engine.cmake:620-628`):** moved `LINKER:/STACK:16777216` out of `if(MSVC)` into `if(WIN32 AND NOT MINGW)` so Windows `clang++` HIP builds (`lld-link`) receive it (verified `PE SizeOfStackReserve = 16,777,216 B`).
+- **Qwen4 DFlash2 unlocked on `hip` / `gfx1031` (`terminal/strata_control/drafting.py`):** default `--spec 8 --draft-conf 0.6 --draft-fallback none`, pinned HF constants for `MTP 1207` and `Universal DF2 S1/S2`.
+- **`PAL_DISABLE_SDMA=1` default ON in `StrataLauncher.exe`** (Fast & Strict presets, with checkbox toggle). Keep `GPU_MAX_HW_QUEUES=3` **OFF** on Windows (`−11% to −16%` 16K prefill).
+- **In-launcher GGUF → Pack → Profile (`tools/win_launcher/src/Phase1Setup.cs`):** resumable SHA-256 HF GGUF + shared PLE downloader, optional `MTP 1207` / `Universal DF2 S1/S2` downloader, and `6t` (default) / `18t` / `skip` learned profile builder + `Rebuild Profile`.
+
+### Live GPU Verification (`build-main-phase1-gfx1031/strata.exe`, `k=8`, `5,199` slots)
+| Check | Result |
+|---|---|
+| `UD-Q2_K_XL` `mtp-rt-q4k s6/0.6` + `PAL_DISABLE_SDMA=1` | **`97.2` conv / `180.5` struct / `84.7` prose / `1,618.9` 16K prefill** |
+| `UD-Q2_K_XL` `Universal DF2 S1 s8/0.60` (unlocked `drafting.py`, 106K `draft_vocab.bin`) | **`94.0` conv / `184.2` struct / `78.9` prose / `1,617.9` 16K prefill** |
+| Titus `v2.2` `T=2` **with `STRATA_PF_NOWIDEN=1`** | **`6/6 passed` · `2,991 tok` · `38.26 s` (`72.7–98.3 tok/s`), zero `#879`/NaN** |
+| `collect_profile_traces.py --only 0` + `make_profile.py` | **`smoke.bin` `81,944 B`** (`10,240` ranked pairs, `4,040` from traces) |
+
+*Note: `k=16` active experts (`q4_lite.hpp = 16`) remains on research branch `experiment` (`736e701a9`) only. No new GitHub Release has been cut yet after `v0.1.96-rdna2`.*

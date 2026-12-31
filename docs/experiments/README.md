@@ -1,6 +1,6 @@
 # Experiments Index (`experiment` worktree)
 
-Branch: `experiment` (branched off `fork/main` at `3e75d9a10`) — **Phase 1 complete (2027-01-01)**.  
+Branch: `fork/main` (`1497df055`, **Phase 1 merged 2027-01-01**, `k=8` default) · Research branch: `fork/experiment` (`736e701a9`, `k=16` preserved).  
 Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12 GiB VRAM (`gfx1031`, WDDM budget 11,474 MiB), Windows 11, TheRock ROCm 10 (fork `rocBLAS 5.8.0.efafc1c1` / NoTensorStrata `rocBLAS 5.10.0.cd3e9b1-dirty`).
 
 ## Scoreboard (`Qwen4-35B-A3B`, 4-workload ShareCard benchmark)
@@ -39,6 +39,8 @@ Hardware: AMD Ryzen 9 5980HX (8C/16T AVX2), 31.4 GiB RAM, AMD Radeon RX 6800M 12
 | `UD-Q2_K_XL` + `Universal` DF2 S1 `s6/0.55` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,104` (`6.15 GiB`) | 93.4 | **188.4** | 84.4 | 1,550.9 |
 | **`UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.60`** *(new all-round best)* | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,079` (`6.12 GiB`) | **96.7** | 187.5 | 83.8 | 1,551.8 |
 | `UD-Q2_K_XL` + `Universal` DF2 S2 `s6/0.6` | `0.1.96-rdna2-hotfix` | `DFlash2` (`521 MiB`) | Own (6 traces) | `5,020` (`6.05 GiB`) | 92.1 | 184.4 | 80.2 | 1,524.9 |
+| **`UD-Q2_K_XL` + `mtp-rt-q4k` `s6/0.6` + `PAL_DISABLE_SDMA=1`** | **`main-phase1` (`k=8`, `16 MiB` stack)** | Native `Q4_K` MTP (`527 MiB`) | Own (6 traces) | `5,199` (`6.27 GiB`) | **97.2** | 180.5 | 84.7 | **1,618.9** |
+| `UD-Q2_K_XL` + `Universal` DF2 S1 `s8/0.60` + `PAL_DISABLE_SDMA=1` | **`main-phase1` (`k=8`, unlocked `drafting.py`)** | `DFlash2` (`593 MiB`, 106K vocab) | Own (6 traces) | `5,199` (`6.27 GiB`) | 94.0 | 184.2 | 78.9 | 1,617.9 |
 
 ## Experiment Logs
 
@@ -71,3 +73,4 @@ Stored under `work/bench-experiments/` (fork & `experiment` runs) and `work/note
 - `work/bench-experiments/bench_udq2_k16_mmq_norm8.json`, `work/bench-experiments/think_udq2_{k8_baseline,k16_mmq_norm8,k16_mmq_norm0,loop_t2,loop_t3,loop_v22_clean_t2,v22fix_clean_t2,v22fix_clean_t3,v22fix_fast_mtp_t2,v22fix_fast_mtp_t3}.json` (`k=16` MMQ + thinking suite + Titus `v2.2` loop before/after fix)
 - `work/bench-experiments/bench_udq2_{minblk800,minblk400,smalliq3_0,smalliq3_4,smalliq3_10,smalliq3_24,smalliq3_999,prof6t,prof18t,hwq_default,hwq_3,pal_nosdma,hwq3_nosdma}_s4950.json` (matched-slot `5,199` A/Bs for `MINBLK`, `STRATA_SMALL_IQ3_XXS`, `6t` vs `18t` profile, and `GPU_MAX_HW_QUEUES=3` / `PAL_DISABLE_SDMA=1`)
 - `work/bench-experiments/bench_q2_mtp_sdma_{on_r2,off_r2,on_r3,off_r3}.json`, `work/bench-experiments/bench_iq3_mtp1207_sdma_{on_r1,off_r1,on_r2,off_r2}.json`, `work/bench-experiments/bench_q2_df2s1_sdma_{on,off}.json` (6-pair interleaved `PAL_DISABLE_SDMA=1` repeatability matrix)
+- `work/bench-experiments/bench_mp1_q2_mtp.json`, `work/bench-experiments/bench_mp1_q2_df2.json`, `work/bench-experiments/think_mp1_v22_nowiden1.json` (`fork/main` `1497df055` Phase 1 live GPU sanity checks)

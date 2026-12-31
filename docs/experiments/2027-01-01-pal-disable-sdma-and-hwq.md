@@ -49,10 +49,12 @@ Forces AMD's Windows PAL layer to stop dispatching `hipMemcpy` / `cudaMemcpyAsyn
 - **`prose` won 5 / 6 pairs (+0.2 to +4.2 tok/s)** across both models.
 - **`conv` (`temp=0.6`)** averaged **`+1.3`** (`Q2 MTP`), **`+0.4`** (`Q2 DF2 S1`), and **`−0.5`** (`IQ3_XXS MTP 1207`) — the initial `+7.2` spike on `Q2 MTP r1` was mostly sampling variance, caught cleanly by the 3-run average.
 - **`struct` showed the exact CU-contention tradeoff we predicted:** `−0.3` (`Q2 MTP`), `−1.4` (`Q2 DF2 S1`), **`−4.1` (`IQ3_XXS MTP 1207`)** — minor (~0.2%–2.1%) on already-182–192 tok/s repetitive JSON.
-- **Recommendation:** **Enable `PAL_DISABLE_SDMA=1` as a Windows RDNA2 (`gfx1031` / ROCm 10.x) launcher option/default candidate** (deterministic `+3.1%` prefill, slight prose lift, and SDMA-hang immunity for a tiny JSON decode cost). **Do NOT set `GPU_MAX_HW_QUEUES=3`** on Windows (`−11% to −16%` prefill).
+- **Recommendation:** **Enable `PAL_DISABLE_SDMA=1` as a Windows RDNA2 (`gfx1031` / ROCm 10.x) launcher default** (deterministic `+3.1%` prefill, slight prose lift, and SDMA-hang immunity for a tiny JSON decode cost). **Do NOT set `GPU_MAX_HW_QUEUES=3`** on Windows (`−11% to −16%` prefill).
+- **Shipped in `fork/main` (`1497df055`):** `StrataLauncher.exe` now sets `PAL_DISABLE_SDMA=1` **ON by default** in both **Fast** and **Strict** presets (with a Setup checkbox toggle to turn it off) and keeps `GPU_MAX_HW_QUEUES=3` **OFF**. Post-merge verification (`bench_mp1_q2_mtp.json`, `UD-Q2_K_XL` `mtp-rt-q4k s6/0.6`, `5,199` slots) hit **`97.2 / 180.5 / 84.7 / 1,618.9`** (new `16K prefill` record); unlocked DF2 (`bench_mp1_q2_df2.json`) hit **`94.0 / 184.2 / 78.9 / 1,617.9`**.
 
 ## Raw Artifacts
 - `work/bench-experiments/bench_udq2_{hwq_default,hwq_3,pal_nosdma,hwq3_nosdma}_s4950.json`
 - `work/bench-experiments/bench_q2_mtp_sdma_{on_r2,off_r2,on_r3,off_r3}.json`
 - `work/bench-experiments/bench_iq3_mtp1207_sdma_{on_r1,off_r1,on_r2,off_r2}.json`
 - `work/bench-experiments/bench_q2_df2s1_sdma_{on,off}.json`
+- `work/bench-experiments/bench_mp1_q2_{mtp,df2}.json` (`fork/main` `1497df055` verification)

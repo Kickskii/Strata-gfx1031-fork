@@ -50,6 +50,7 @@ What `build_launcher.bat` does:
 | `src\ConsoleHardwarePane.cs` | Launched screen `Hardware` tab (GPU/CPU/RAM/disk live gauges, history, engine metadata) |
 | `src\ExpertHexMap.cs` | `Basalt` palette ramps (`HeatAt`, `MintHeatAt`) and the 16×36 (576-tile) `ExpertHexMap` residency grid, hover tooltip, shift pulse, and launch/stop sweep animations |
 | `src\ShareCardAndBench.cs` | `BenchDialog` built-in benchmark runner, `ShareCardDialog`, and `1200×630` procedural `ShareCardRenderer` (Session Peak, Bench Editorial, and 6-edition Collector Silicon Die Spec Card) |
+| `src\Phase1Setup.cs` | Resumable SHA-256 HF GGUF + shared PLE downloader (`ShowDownloadGgufDialog`), optional `MTP 1207` / `Universal DF2 S1/S2` downloader (`ShowDownloadDrafterDialog`), and `6t`/`18t`/`skip` learned profile builder (`PromptProfileChoice`, `BuildLearnedProfileSync`, `RebuildLearnedProfileAsync`) |
 | `assets\notensorstrata-logo.png` | Standalone `512×512` 4-band logo mark |
 | `assets\notensorstrata.ico` | Multi-size PNG-in-ICO app icon (`16–256 px`) embedded via `/win32icon` |
 | `fonts\*.ttf` & `fonts\OFL-*.txt` | Bundled SIL OFL fonts (`Onest`, `JetBrains Mono`, `Doto`) and license texts |

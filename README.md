@@ -16,6 +16,7 @@
   <a href="#credits--lineage">Credits</a> ·
   <a href="docs/GFX1031_WINDOWS_PORT.md">0.1.96 Guide</a> ·
   <a href="docs/GFX1031_CHANGES_VS_V2.md">Changes vs V2</a> ·
+  <a href="docs/experiments/README.md">Phase 1 Experiments</a> ·
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license" align="center"></a>
 </p>
 
@@ -32,7 +33,8 @@ Windows 11 (`WDDM`) RDNA2 fork of Strata rebased onto **upstream [`Niko1221/Stra
 
 | Branch | Engine Base | Purpose |
 |---|---|---|
-| **`main`** | **`0.1.96` (`v0.2.44`)** | Current tree with `0.1.96` source, docs, carried-over `bin/rocm/` runtime & tools, and prebuilt `gfx1031` `strata.exe.zip` / `strata-device.exe` |
+| **`main`** | **`0.1.96` (`v0.2.44`) + Phase 1 (`1497df055`)** | Current tree (`k=8` default): `0.1.96` + Titus `v2.2` loop + `!loop_on` `#879` fix + `16 MiB` Windows HIP stack + unlocked `hip/gfx1031` DFlash2 + `PAL_DISABLE_SDMA=1` default + upgraded `StrataLauncher.exe` (`Phase1Setup.cs`) + [`docs/experiments/`](docs/experiments/README.md) *(no new Release cut after `v0.1.96-rdna2` yet)* |
+| `experiment` | `0.1.96` (`v0.2.44`) + `k=16` (`736e701a9`) | Research branch preserving `q4_lite.hpp` `n_expert_used = 16` experiments & Phase 1 logs |
 | `gfx1031-port-0196` | `0.1.96` (`v0.2.44`) | Clean `0.1.96` source-only port (no bundled binaries) |
 | `gfx1031-port-0189` | `0.1.89` | Previous `0.1.89` port (`S20`: `1277.60` PP / `93.15` dec) |
 | [`v2-0.1.75.2`](https://github.com/Kickskii/Strata-gfx1031-fork/tree/v2-0.1.75.2) | `0.1.75.2` | Legacy Fork V2 (`273191b5b`) preserved intact (includes multi-arch `gfx1030;gfx1031;gfx1032` binaries and legacy `engine/src` files) |

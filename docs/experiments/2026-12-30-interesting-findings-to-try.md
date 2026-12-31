@@ -1,7 +1,7 @@
 # Interesting Findings & Ideas to Try Out
 
-## Status: Phase 1 Complete (2027-01-01)
-All high-priority and minor kernel/profiling audits below are closed on `fork/experiment`. Remaining items are under **Phase 2 / Paused**.
+## Status: Phase 1 Complete & Merged to `fork/main` (`1497df055`, 2027-01-01)
+All high-priority and minor kernel/profiling audits below are closed, and the approved Phase 1 set (`k=8` default preserved, `loop_adapter.cu v2.2`, `!loop_on` `STRATA_PF_NOWIDEN` fix, `16 MiB` Windows HIP stack reserve, `drafting.py` RDNA2 DFlash2 unlock, `PAL_DISABLE_SDMA=1` default, and `Phase1Setup.cs` launcher upgrade) is merged to `fork/main` (`1497df055`). Remaining items are under **Phase 2 / Paused**.
 
 ## High-value Qwen4 / `gfx1031` follow-ups (Phase 1 — DONE)
 1. **✅ DONE — Native compact `Q4_K` MTP drafter for `UD-Q2_K_XL`:**
@@ -25,7 +25,7 @@ All high-priority and minor kernel/profiling audits below are closed on `fork/ex
 
 ## Ideas noted from `arcosianIzeHakai/RDNA2-AgenticMemory.cpp` audit
 Audited `d85ed81d` (Windows-native HIP fork of `llama.cpp` / `BeeLlama.cpp`, ROCm 10.2, `gfx1030`, targeting dense 9B models like `Qwen3.8-9B Q8_0`: `54 tok/s` decode / `962 tok/s` prefill on RX 6800 XT). Not drop-in for Strata, but three clean design ideas worth remembering:
-- **✅ CHECKED — 8 MiB Windows executable stack (`strata_gpu_engine.cmake:622`):** Strata already links with `LINKER:/STACK:8388608` (matching Linux's 8 MiB default, not Windows' 1 MiB) — only bump to `16 MiB` if a stack overflow ever occurs on giant pasted prompts.
+- **✅ DONE & BUMPED TO `16 MiB` (`fork/main` `1497df055`):** Previously `strata_gpu_engine.cmake:622` had `LINKER:/STACK:8388608` inside `if(MSVC)`, which is false for Windows `clang++` HIP builds (`PE SizeOfStackReserve` was still `1 MiB`). Moved `LINKER:/STACK:16777216` (`16 MiB`) into `if(WIN32 AND NOT MINGW)` and verified `16,777,216 B` in the built `strata.exe` PE optional header.
 - **✅ TESTED (`EXPDEC_MINB` / `MINBLK` / `STRATA_SMALL_IQ3_XXS`) — MoE small-batch crossovers:**
   - `STRATA_EXPDEC_MINB=2`: `90.2 / 179.6 / 85.9 / 1,552.4` (`5,148` slots) → **keep default `4`**.
   - `STRATA_EXPDEC_MINBLK`: initial auto-slot `400` (`95.6 / 182.9 / 84.9 / 1,563.7`, `5,246` slots) was VRAM slot jitter (`+285` slots). **Matched-slot A/B (`5,199` vs `5,199` slots):** **`MINBLK=800`** **`94.1 / 187.1 / 82.1 / 1,576.8`** vs `400` `84.1 (−10.0!) / 183.3 / 85.1 / 1,561.8` → **keep default `800`**.
@@ -48,3 +48,11 @@ MIT-licensed 14-patch RDNA2 (`gfx1030`) `llama.cpp` stack (ROCm 7.2, RX 6900 XT;
 - **`dardeaw/basalt-rocm`** (MIT, `C++`, pushed `2026-12-31`, 12★): unofficial AMD ROCm / RDNA4 (`gfx1200`/`gfx1201`; experimental `gfx1100`/`gfx1101`, Linux-only so far) port of `jesdga95/basalt` (via `basalt-volta`) with native WMMA and **single-stream `hipGraph`** optimizations. Ready-to-build hipified source tree; all 9 model families compile (`BASALT_ROCM=ON`, `BASALT_MODELS=all`). On RX 9070 16 GiB (`gfx1201`, ROCm 7.2.4, `Agent-Venus-35BA3B-NVFP4.basalt`, `--kv int8 --ple-io ram`): **4.76K–6.77K tok/s** PP (2K–32K), **118–179 tok/s** generate decode, **128–173 tok/s** `serve` decode (repeated sentence `355–383 tok/s`). No RDNA2 (`gfx1031`) support yet — worth checking `CHANGELOG.md` (including reverted experiments) and `docs/rocm_build_handoff.md` for `hipGraph` / ROCm ideas transferable to Strata.
 - **`BelialAtrocious/strata-hybrid`** (pushed `2026-12-31`): independent Windows WPF manager built on `Kickskii/Strata-gfx1031-fork` `v0.1.96-rdna2-hotfix` adding mixed gate/up expert quants (`engine-patches/0001-native-mixed-experts.patch`, now `native_experts v7` to avoid colliding with upstream Q4S `v6`; uncompiled/unverified on `0.1.96`), 3-engine routing (`Strata-Qwen`, `llama.cpp b13791` HIP 7.2, `strata-glimmer` `dot2-1536`), standalone pre-load LoRA merge (`src/lora_support.py`, re-encodes modified QSA/GDN/shexp matrices to `Q8_0` in `backend/lora-cache`, `3.2–3.6 GiB` each; no routed experts/MTP/DoRA/hot-swap), KVMem-style process lifecycle monitor, and bilingual CN/EN UI (`src/Localization.cs` + `src/English.json`). HIP stability tip (`THREE-ENGINES.md`): `PAL_DISABLE_SDMA=1`, `GPU_MAX_HW_QUEUES=2`, `AMD_SERIALIZE_COPY=3` — scoped **only** to `llama.cpp` Muse-Glimmer GPU under `q8_0` KV (keep off globally on `nvfp4` Strata-Qwen since `AMD_SERIALIZE_COPY=3` serializes async transfers).
 - **`NemoChonk-Nano-95B-A7B-IQ2_XXS`** on `NoTensorStrata`: report `moe_router: device kernel image is invalid` on native `gfx1031` to `fgroo` alongside the 6 `qwen4` Windows bugs. **Caution:** avoid relying on `HSA_OVERRIDE_GFX_VERSION=10.3.0` on `gfx1031` — per `r/LocalLLM/1vpz336` (RX 6700 XT, TheRock ROCm 7.14), spoofing `10.3.0` broke Flash Attention, silently pushed `top_k` onto CPU, and caused random crashes; prefer native `gfx1031` kernel builds.
+
+## Next Session / Phase 2 Starting Checklist
+- [ ] Decide whether to test & cut a **GitHub Release** from `fork/main` (`1497df055+`, multi-arch `gfx1030;gfx1031;gfx1032` rebuild vs `gfx1031`-only) — run live UI smoke test of `Phase1Setup.cs` dialogs (`Download GGUF…`, `Get Drafter…`, `Rebuild Profile`).
+- [ ] Check `drafting.py` on `hip`: decide if direct `serve.server` calls should prefer `draft_vocab_latin.bin` over `draft_vocab.bin` (`−71 MiB` VRAM on 12 GiB cards; `StrataLauncher.exe` already passes `draft_vocab_latin.bin`).
+- [ ] Audit `yassinsolim/caldera` `2026-12-31` commits (`#119` `HcPeek2Read` lookahead prefetch, `#120` beside grid fusion, `#121` barrier-free sparse MQA, `#122` Cauchy-Schwarz bit-plane `lm_head` verifier).
+- [ ] Check `dardeaw/basalt-rocm` `CHANGELOG.md` + `docs/rocm_build_handoff.md` for transferable single-stream `hipGraph` / ROCm ideas.
+- [ ] Watch for tighter `Agnes-AI/Agnes-3.1-Flash` quants (`IQ3_XXS` / `UD-Q2_K_XL` + split PLE) before investing in a `48L` geometry build.
+- [ ] Revisit `BelialAtrocious/strata-hybrid` `native_experts v7` / `lora_support.py` only if mixed gate/up quants or pre-load LoRA merging are wanted.

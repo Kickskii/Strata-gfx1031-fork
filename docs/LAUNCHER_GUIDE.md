@@ -129,3 +129,15 @@ Click **`Show Optional Paths...`** to reveal these 5 fields (the launcher rememb
 - **`VirtualAlloc error 1314` / `using 4 KB pages` in the log:** Click **`Large Pages (Admin)`** in Section 4 (or run [`bin/enable_large_pages.bat`](../bin/enable_large_pages.bat)), then **sign out and sign back in** (or reboot) once to activate 2 MiB Large Pages in your Windows token.
 - **Port `8179` already in use:** Change **`Port:`** in Section 3 (e.g. `8180`) or stop any existing background `strata.exe` / Python server first.
 - **Different GPU (`gfx1030` RX 6800/6900 XT or `gfx1032` RX 6600):** Shipped binaries in `bin\` already target **`gfx1030;gfx1031;gfx1032`** out of the box. Because `bin\` only includes a pre-measured table for `gfx1031` (`mp=20`), click **`Tune rocBLAS`** in Section 4 (or run `bin\tune_rocblas.bat --to-cache` from CLI) once so your GPU uses calibrated FP16 prefill kernels instead of slower rocBLAS defaults. See [`GFX1031_FORK.md`](GFX1031_FORK.md#4-how-to-run-bin--rebuilding-on-windows) to rebuild from source if desired.
+
+---
+
+## Phase 1 Additions (`fork/main` `1497df055`, 2027-01-01)
+
+- **`Download GGUF…`** (Tools): resumable HuggingFace downloader with SHA-256 verification and disk-space precheck for `Qwen4-35B-A3B-UD-Q2_K_XL` (`16.16 GB`), `GSQ-RCO-IQ3_XXS` (`15.54 GB`), custom URLs, and the shared PLE `ngram-BF16.gguf` (`40.96 GB`).
+- **Learned Profile Builder (`Prepare GGUF…` / `Rebuild Profile`):** after building the pack and native `Q4_K/Q4_K` MTP drafter, choose **Fast 6-trace (~2.5 min, default)**, **Thorough 18-trace (~7.5 min)**, or **Skip (neutral)** using `tools/bench/profile_corpus_qwen4_{6,18}.json`.
+- **Drafter Selector & Optional Downloaders (`Get Drafter…`):**
+  - Default **MTP** mode: **`--spec 6 --spec-min-p 0.6`** (native `Q4_K/Q4_K` MTP out of the box).
+  - Unlocked **DFlash2** mode on `hip` / `gfx1031`: **`--spec 8 --draft-conf 0.60 --draft-fallback none`**, automatically passing `draft_vocab_latin.bin` (`~99.5 MiB` head, saves `71 MiB` VRAM on 12 GiB cards).
+  - **`Get Drafter…`** downloads pinned **`MTP 1207 (q4s)`** (+ `qwen4_mtp_strata_rt.py` conversion) or **`Universal DF2 S1/S2`** packs with SHA-256 checks.
+- **`PAL_DISABLE_SDMA=1` toggle:** **ON by default** in both **Fast** and **Strict** presets (deterministic `+3.1%` 16K prefill, minor prose lift, and avoids ROCm 10.x RDNA2 SDMA queue stalls; `GPU_MAX_HW_QUEUES=3` stays **OFF** on Windows). See [`docs/experiments/2027-01-01-pal-disable-sdma-and-hwq.md`](experiments/2027-01-01-pal-disable-sdma-and-hwq.md).
