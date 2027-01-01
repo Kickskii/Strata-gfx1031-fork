@@ -15511,6 +15511,39 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_EXPDEC_GU",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/kernels/cuda/iq_kernels.cu",
+          "line": 5295,
+          "backend": "cuda-hip",
+          "fn": "env_int_or"
+        }
+      ],
+      "parse": "int",
+      "default_state": "on",
+      "code_default": "1",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "default",
+      "owner": "kernels/cuda",
+      "note": "RDNA2 fork: fused EXPDEC gate/up kernel toggle (default on).",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_EXPDEC_MINB",
       "backends": [
         "cuda-hip"
@@ -16138,6 +16171,72 @@
       "status": "opt-in",
       "owner": "kernels/cuda",
       "note": "[reviewed] Documented opt-in for UD-Q4_K_XL decode, bitwise, 8-31% faster layer experts. [phaseA-tests/AURORA-ROADMAP.md:175]",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_EXP_DOWN_EXPDEC",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/kernels/cuda/iq_kernels.cu",
+          "line": 10438,
+          "backend": "cuda-hip",
+          "fn": "env_int_or"
+        }
+      ],
+      "parse": "int",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "kernels/cuda",
+      "note": "RDNA2 fork: EXPDEC down-projection mode (gfx103 default 2).",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_EXP_IQ2S",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/kernels/cuda/iq_kernels.cu",
+          "line": 10223,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "kernels/cuda",
+      "note": "RDNA2 fork: enable IQ2_S fast decode path (gfx103 default 1).",
       "retire_after": "",
       "retired_in": ""
     },
@@ -25234,6 +25333,39 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_HEAD_SAMPLE",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/verify.cpp",
+          "line": 1655,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/verify.cpp",
+      "note": "RDNA2 fork: opt-in sampled head path.",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_HEAD_WIDE2",
       "backends": [
         "cuda-hip"
@@ -32197,6 +32329,39 @@
       "status": "research",
       "owner": "prefill",
       "note": "[reviewed] Code: debug check, \"Debug: syncs per layer\". [src/prefill/prefill.cpp]",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_IDX_PAIR",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/verify.cpp",
+          "line": 308,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/verify.cpp",
+      "note": "RDNA2 fork: paired index lookup optimization.",
       "retire_after": "",
       "retired_in": ""
     },
@@ -57888,6 +58053,39 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_MMVQ_SET",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/verify.cpp",
+          "line": 307,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/verify.cpp",
+      "note": "RDNA2 fork: batched MMVQ set optimization.",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_MMVQ_SG",
       "backends": [
         "sycl"
@@ -58987,6 +59185,39 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_MTP_HEAD_PROXY",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/mtp.cpp",
+          "line": 1281,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "on",
+      "code_default": "auto",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "default",
+      "owner": "core/mtp.cpp",
+      "note": "RDNA2 fork: compact 2-bit MTP draft head proxy (exact verifier).",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_MTP_HIP_PRIO",
       "backends": [
         "cuda-hip"
@@ -59910,6 +60141,39 @@
       "status": "opt-in",
       "owner": "kernels/cuda",
       "note": "[auto] documented for users (docs/OLDER_GPUS.md:242)",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_NODE_FUSE",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/verify.cpp",
+          "line": 309,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/verify.cpp",
+      "note": "RDNA2 fork: fused node graph dispatch.",
       "retire_after": "",
       "retired_in": ""
     },
@@ -83056,6 +83320,39 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_QSA_FUSE_GATE_Q8",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/verify.cpp",
+          "line": 310,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/verify.cpp",
+      "note": "RDNA2 fork: fuse QSA gate with Q8 activation.",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_QSA_FUSE_NR",
       "backends": [
         "cuda-hip"
@@ -83085,6 +83382,39 @@
       "status": "rollback",
       "owner": "prefill",
       "note": "[reviewed] STRATA_QSA_FUSE_NR default on; exact fusion with parity test. [notes-strix-pf.md:10]",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_QSA_GATE_Q8",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/core/mtp.cpp",
+          "line": 2125,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "flag",
+      "default_state": "off",
+      "code_default": "0",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "464a7bde8c",
+      "first_date": "2026-12-26",
+      "since": null,
+      "last_commit": "464a7bde8c",
+      "last_date": "2026-12-26",
+      "status": "opt-in",
+      "owner": "core/mtp.cpp",
+      "note": "RDNA2 fork: Q8 QSA gate projection in MTP.",
       "retire_after": "",
       "retired_in": ""
     },
@@ -96027,6 +96357,72 @@
       "retired_in": ""
     },
     {
+      "name": "STRATA_SMALL_IQ3_S",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/kernels/cuda/iq_kernels.cu",
+          "line": 10225,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "int",
+      "default_state": "off",
+      "code_default": "20",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "1497df055b",
+      "first_date": "2027-01-01",
+      "since": null,
+      "last_commit": "1497df055b",
+      "last_date": "2027-01-01",
+      "status": "opt-in",
+      "owner": "kernels/cuda",
+      "note": "Phase 1: small-batch IQ3_S crossover threshold (default 20).",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_SMALL_IQ3_XXS",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/kernels/cuda/iq_kernels.cu",
+          "line": 10224,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "int",
+      "default_state": "off",
+      "code_default": "10",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "1497df055b",
+      "first_date": "2027-01-01",
+      "since": null,
+      "last_commit": "1497df055b",
+      "last_date": "2027-01-01",
+      "status": "opt-in",
+      "owner": "kernels/cuda",
+      "note": "Phase 1: small-batch IQ3_XXS crossover threshold (default 10).",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
       "name": "STRATA_SMALL_UNR",
       "backends": [
         "cuda-hip"
@@ -102884,6 +103280,39 @@
       "status": "research",
       "owner": "kernels/qsa_select_long_parity.cpp",
       "note": "[auto] not documented for users; code default not readable from the call",
+      "retire_after": "",
+      "retired_in": ""
+    },
+    {
+      "name": "STRATA_TOPK_NORM_BASE",
+      "backends": [
+        "cuda-hip"
+      ],
+      "reads": [
+        {
+          "file": "engine/src/prefill/kernels.cu",
+          "line": 6736,
+          "backend": "cuda-hip",
+          "fn": "getenv"
+        }
+      ],
+      "parse": "int",
+      "default_state": "off",
+      "code_default": "8",
+      "engine_sets": [],
+      "engine_defaults": [],
+      "launch_files": [],
+      "launch_sets": [],
+      "launch_reads": [],
+      "doc_mentions": [],
+      "first_commit": "1497df055b",
+      "first_date": "2027-01-01",
+      "since": null,
+      "last_commit": "1497df055b",
+      "last_date": "2027-01-01",
+      "status": "opt-in",
+      "owner": "kernels/router",
+      "note": "Phase 1: EMNLP 2026 router top-k norm base (0 = naive sum_k).",
       "retire_after": "",
       "retired_in": ""
     },

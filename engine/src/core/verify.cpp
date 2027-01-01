@@ -120,9 +120,7 @@ bool batch_wide_commit_groups_enabled() {
 #endif
 }  // namespace
 #include "strata/core/halo_q4.hpp"
-#ifdef STRATA_WITH_LOOP
 #include "strata/kernels/router_top10.hpp"
-#endif
 #include "strata/kernels/native_moe.hpp"
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_USE_SYCL)
 #include "strata/kernels/dense_i8_tc.hpp"
