@@ -34,7 +34,7 @@ namespace StrataLauncher
         private const long HfDf2Bytes = 415908864L;
 
         private CheckBox _cbDisableSdma;
-        private ComboBox _cmbDraftMode;
+        private InkCombo _cmbDraftMode;
         private TextBox _tbDraftPack;
         private TextBox _tbDraftConf;
 

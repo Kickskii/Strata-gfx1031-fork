@@ -2287,7 +2287,7 @@ namespace StrataLauncher
 
             _optRows[0] = MakePathRow(_optionalPanel, tips, "Expert profile", false, "Profile (*.bin)|*.bin|All (*.*)|*.*", 200,
                 "Expert profile (--expert-profile): optional .bin written by Auto-Detect or Prepare.");
-            _optRows[1] = MakePathRow(_optionalPanel, tips, "MTP draft dir", true, null, 200,
+            _optRows[1] = MakePathRow(_optionalPanel, tips, "MTP draft dir", true, null, 232,
                 "MTP draft directory (--mtp): prepared draft model used for speculative decoding.");
             _optRows[2] = MakePathRow(_optionalPanel, tips, "Tokenizer dir", true, null, 200,
                 "Tokenizer directory. Defaults to <pack>\\tokenizer when left empty.");
@@ -2315,13 +2315,12 @@ namespace StrataLauncher
                 if (!string.IsNullOrEmpty(pick)) _tbVisionExe.Text = pick;
             };
 
-            _cbEnableMtp = MakeCheck("MTP", true);
+            _cbEnableMtp = MakeCheck("", true);
             _nudSpec = MakeNum(0, 8, 6);
             var specField = new FieldBox(28);
             _tbSpecMinP = specField.Inner;
             _tbSpecMinP.Text = "0.6";
-            _cmbDraftMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, BackColor = Color.FromArgb(24, 27, 32), ForeColor = TextLight, Font = Fonts.UI(8.8f, FontStyle.Regular) };
-            _cmbDraftMode.Items.AddRange(new object[] { "MTP", "DFlash2", "Off" });
+            _cmbDraftMode = MakeCombo("MTP", "DFlash2", "Off");
             _cmbDraftMode.SelectedItem = "MTP";
             _tbDraftPack = new TextBox { Text = "", Visible = false };
             _tbDraftConf = new TextBox { Text = "0.60", Visible = false };
@@ -2331,10 +2330,10 @@ namespace StrataLauncher
             _optRows[1].Extra.Controls.Add(_cmbDraftMode);
             _optRows[1].Extra.Layout += delegate
             {
-                _cbEnableMtp.SetBounds(0, 0, 56, 28);
-                _nudSpec.SetBounds(58, 0, 44, 28);
-                specField.SetBounds(106, 0, 46, 28);
-                _cmbDraftMode.SetBounds(156, 3, 70, 24);
+                _cbEnableMtp.SetBounds(0, 0, 38, 28);
+                _nudSpec.SetBounds(42, 0, 44, 28);
+                specField.SetBounds(90, 0, 46, 28);
+                _cmbDraftMode.SetBounds(140, 0, 90, 28);
             };
             _cmbDraftMode.SelectedIndexChanged += delegate
             {
